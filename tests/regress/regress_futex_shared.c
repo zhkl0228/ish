@@ -132,9 +132,16 @@ static atomic_int *child_file_word(void) {
 static volatile sig_atomic_t got_signal;
 static atomic_int sig_word, sig_ready, sig_done;
 
+// The word changed too: a handler run between the waiter's look at
+// got_signal and its futex call (iSH runs one between any two blocks, as
+// Linux does anywhere) would leave it waiting on, with no signal to come
+// (2026-11-28, CI's mac-regress of 855: 1 not ended in 2 s). Its wait then
+// ends at once (EAGAIN); one the signal comes in still ends only if the
+// signal interrupts it, the handler run after.
 static void on_usr1(int sig) {
     (void) sig;
     got_signal = 1;
+    atomic_store(&sig_word, 1);
 }
 
 static void *sig_waiter(void *arg) {
@@ -213,6 +220,7 @@ int main(void) {
     int late = 0;
     for (int i = 0; i < 200; i++) {
         got_signal = 0;
+        atomic_store(&sig_word, 0);
         atomic_store(&sig_ready, 0);
         atomic_store(&sig_done, 0);
         pthread_t thread;
