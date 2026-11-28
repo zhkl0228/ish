@@ -82,6 +82,9 @@ struct WorkedTime: View {
 
 // The tab told of in a row: its state's icon, its title over the status, and
 // the time worked at the end. The Lock Screen's, and the expanded island's.
+// The status on one line, smaller where it is too long for it: 2026-11-29,
+// 856, the foldable's island expanded, folded, "Claude stopped · 1 working"
+// took two, after the "·", and the card three.
 struct AgentRow: View {
     let state: AgentActivityAttributes.ContentState
 
@@ -90,7 +93,11 @@ struct AgentRow: View {
             StateIcon(state: state).font(.title2)
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.title).font(.headline).lineLimit(1)
-                Text(state.status).font(.subheadline).foregroundStyle(.secondary)
+                Text(state.status)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
             Spacer(minLength: 8)
             WorkedTime(state: state)
