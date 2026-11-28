@@ -1113,8 +1113,15 @@ static NSURL *SavedTabsDirectory(void) {
     // latter we should fall back to the input accessory view instead of the
     // keyboard. Docked, it is as wide as the scene (its part over the view
     // is), which a resized scene's (Split View, a foldable's screens) is not
-    // the main screen's width.
-    if (pad != keyboardFrame.size.height && keyboardFrame.size.width < self.view.bounds.size.width) {
+    // the main screen's width. A frame of no height over the view is no
+    // keyboard on it: no pad. Unfolding (2026-11-29, 858) told of the put
+    // away keyboard mid-way, {{273, 466}, {662.4, 0}}, narrower than the
+    // view, which was taken for an undocked one's: the extra keys' 76 points,
+    // not in a window, the pad, the terminal's last lines under it till the
+    // keyboard next moved.
+    if (keyboardFrame.size.height == 0) {
+        pad = 0;
+    } else if (pad != keyboardFrame.size.height && keyboardFrame.size.width < self.view.bounds.size.width) {
         pad = MAX(self.view.safeAreaInsets.bottom, self.termView.inputAccessoryView.frame.size.height);
     }
     // What the terminal's bottom is set from, and where the extra keys are:
