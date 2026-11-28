@@ -107,10 +107,13 @@ int main(void) {
         sleep_ms(5000);
         _exit(0);
     }
+    // computing only, no system call (burn() asks the clocks between rounds,
+    // and a task in a system call is S: 2026-11-28, CI's mac-regress read it
+    // so, the JIT's rounds short against the clock's call), till killed
     pid_t spinner = fork();
     if (spinner == 0) {
-        burn(5);
-        _exit(0);
+        for (;;)
+            sink++;
     }
     sleep_ms(300);
     char sleeping = proc_stat(sleeper, &time, &children);
