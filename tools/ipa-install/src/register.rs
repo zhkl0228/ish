@@ -390,19 +390,25 @@ fn step(start: Instant, what: &str) {
     eprintln!("[{:6.1} s] {what}", start.elapsed().as_secs_f64());
 }
 
-/// Signs the .ipa for this device, and installs it on this device
+/// Signs the .ipa for this device, and installs it on this device: the tunnel to the
+/// device's services up from the first to the last, as long as it all takes
 pub async fn install(args: InstallArgs) -> Result<()> {
     let start = Instant::now();
+    let tunnel = Tunnel::up()?;
+    step(start, &format!("The tunnel is up: {}", tunnel.describe()));
+    let installed = sign_and_install(&tunnel, args, start).await;
+    // Not seen after an install of iSH itself, which ends iSH as iOS replaces it
+    let down = tunnel.down();
+    installed?;
+    down
+}
+
+async fn sign_and_install(tunnel: &Tunnel, args: InstallArgs, start: Instant) -> Result<()> {
     let ipa = args
         .ipa
         .expect("clap asks for the .ipa when no command is given");
     // This device's UDID, as the device says it: the app is signed for it only
-    let tunnel = Tunnel::up()?;
-    step(start, &format!("The tunnel is up: {}", tunnel.describe()));
-    let udid = tunnel.udid().await;
-    let down = tunnel.down();
-    let udid = udid?;
-    down?;
+    let udid = tunnel.udid().await?;
     let developer = account::restore().await?;
     let team_id = account::team(&developer, args.team).await?;
     step(start, &format!("Signing for team {team_id}, device {udid}"));
@@ -466,16 +472,10 @@ pub async fn install(args: InstallArgs) -> Result<()> {
     sign_targets(&targets, &identity)?;
     step(start, &format!("Signed {} targets", targets.len()));
 
-    // An install of iSH itself ends iSH as iOS replaces it: what follows is not seen then
-    let tunnel = Tunnel::up()?;
-    step(
-        start,
-        &format!("The tunnel is up again: installing, {}", tunnel.describe()),
-    );
-    let installed = tunnel.install(&app).await;
-    let down = tunnel.down();
-    installed?;
-    down?;
+    // The device's services reached anew through the tunnel: the connection the UDID came
+    // by is not kept idle for as long as a large app takes to sign
+    step(start, "Installing");
+    tunnel.install(&app).await?;
     step(start, &format!("Installed {identifier}"));
     Ok(())
 }
