@@ -201,7 +201,10 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 // the kernel log): state=idle:app=claude-code, state=working:app=claude-code,
 // the same with msg=<base64 of what it does> (a tool call's description, or
 // "1 shell still running": it says it works while a background task of its
-// runs, its turn over), and state=done:app=claude-code as its turn ends. Pairs of key=value by ':'. Those of the program as a
+// runs, its turn over), state=done:app=claude-code as its turn ends, and
+// state=blocked:app=claude-code:kind=permission:msg=<base64 of what it asks
+// to be allowed> (2026-11-28, 854: "trust this folder") while it waits for
+// the person to allow it. Pairs of key=value by ':'. Those of the program as a
 // whole have no id=; those of one of its tasks do, Claude Code's background
 // shells' (2026-11-28): state=working:app=claude-code:id=<the task's
 // id>:title=<base64 of its description> as one starts, state=clear:id=<the
@@ -226,12 +229,12 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     static NSDictionary<NSString *, NSSet<NSString *> *> *states;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        keys = [NSSet setWithArray:@[@"state", @"app", @"msg"]];
+        keys = [NSSet setWithArray:@[@"state", @"app", @"kind", @"msg"]];
         taskStartKeys = [NSSet setWithArray:@[@"state", @"app", @"id", @"title"]];
         taskEndKeys = [NSSet setWithArray:@[@"state", @"id"]];
         states = @{
             @"kimi-code": [NSSet setWithArray:@[@"idle", @"working", @"done"]],
-            @"claude-code": [NSSet setWithArray:@[@"idle", @"working", @"done"]],
+            @"claude-code": [NSSet setWithArray:@[@"idle", @"working", @"done", @"blocked"]],
         };
     });
     NSString *state = pairs[@"state"];
@@ -246,8 +249,12 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
                    report.UTF8String);
         return;
     }
+    // kind=, blocked's alone: what it waits for, permission the only one
+    // recorded
+    BOOL blocked = [state isEqualToString:@"blocked"];
     if (![reportKeys isSubsetOfSet:keys] ||
-            (clear ? pairs.count != 1 : ![states[pairs[@"app"]] containsObject:state])) {
+            (clear ? pairs.count != 1 : ![states[pairs[@"app"]] containsObject:state]) ||
+            (blocked ? ![pairs[@"kind"] isEqualToString:@"permission"] : pairs[@"kind"] != nil)) {
         printk("program status (OSC 7501) of a key, a state or an app not recorded, taken for nothing: %s\n",
                report.UTF8String);
         return;

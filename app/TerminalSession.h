@@ -30,12 +30,12 @@ typedef NS_ENUM(NSInteger, TerminalSessionActivity) {
 // (for a prompt, or to be allowed a tool), ◐ or ◑ (in turn, a turning glyph)
 // while it works, and no title once it exits; or, the terminal answering its
 // query as iSH's does since 851, in its program status reports (2026-11-28,
-// Terminal's programStatus): working, and idle or done (its turn over) while
-// it waits. Kimi Code in its reports: working, and idle or done (finished,
-// not yet seen) while it waits.
+// Terminal's programStatus): working, and idle or done (its turn over), or
+// blocked (to be allowed), while it waits. Kimi Code in its reports:
+// working, and idle or done (finished, not yet seen) while it waits.
 typedef NS_ENUM(NSInteger, TerminalSessionAgent) {
     TerminalSessionAgentNone,    // no agent it can tell of owns the terminal
-    TerminalSessionAgentWaiting, // ✳; idle, done
+    TerminalSessionAgentWaiting, // ✳; idle, done, blocked
     TerminalSessionAgentWorking, // ◐ ◑; working
 };
 

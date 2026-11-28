@@ -74,8 +74,8 @@ static NSDictionary<NSString *, NSNumber *> *ClaudeTitleGlyphs(void) {
 }
 
 // An agent's state, as it reports it (Terminal's programStatus: recorded
-// working, idle, and done, its turn over), while the job that reported it
-// owns the terminal
+// working, idle, and done, its turn over, and Claude Code's blocked, waiting
+// to be allowed), while the job that reported it owns the terminal
 - (TerminalSessionAgent)reportedAgent {
     NSString *status = self.terminal.programStatus;
     if (status == nil || self.terminal.programStatusGroup != self.terminal.foregroundProcessGroup)
