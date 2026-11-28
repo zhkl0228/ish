@@ -11,79 +11,79 @@
     "bash": {
       "module": "/bin/bash",
       "object": "aot_bash_ios.o",
-      "sha256": "00d66c29a69190cd4381256f1b56b4785afc7fd9ee53ce83ad672146445ffbbb",
-      "size": 7053848,
-      "xz_size": 1022492
+      "sha256": "3ae62e7810f409f404b825593c70b184587822f350a43bebf90ff66c3e2898c9",
+      "size": 7053800,
+      "xz_size": 1020480
     },
     "busybox": {
       "module": "/bin/busybox",
       "object": "aot_busybox_ios.o",
-      "sha256": "a22e98752cca7637eee869df591b451fb2b264ee90ba1f8cbe0adadc124ee6d8",
-      "size": 5036752,
-      "xz_size": 750804
+      "sha256": "f070d4be6a27fa30cca6e3b5ecb9de1eb971a2ac8085accb27d700060bc57975",
+      "size": 5039864,
+      "xz_size": 757296
     },
     "claude": {
       "module": "claude.exe",
       "object": "aot_claude_ios.o",
-      "sha256": "d3fa5edbbf27f7209835611f21e95e20aaae873481c21b138899fb54bfa02042",
-      "size": 186316480,
-      "xz_size": 23148232
+      "sha256": "dd1e5bccb10315859a57597a8db356e3f71a4473f6e7434c5e0f1cc5de214a0f",
+      "size": 186018456,
+      "xz_size": 23354240
     },
     "crypto": {
       "module": "libcrypto.so",
       "object": "aot_crypto_ios.o",
-      "sha256": "0b6adc974993af0291a80607a9d5a7f6a2647c77e6af86fbfe166fb3e94b29f9",
-      "size": 19335576,
-      "xz_size": 2589812
+      "sha256": "bd3f10a5b5873b61ac974c716e62e859f8f36bd285d9d178f113fbec94909203",
+      "size": 19328256,
+      "xz_size": 2603680
     },
     "gh": {
       "module": "/usr/bin/gh",
       "object": "aot_gh_ios.o",
-      "sha256": "a46567f32e3142458cd0d0b237aeefe9987653056b8a8d2996150aee87db1461",
-      "size": 77213264,
-      "xz_size": 9258012
+      "sha256": "bfa12af0b30c64cf3d1aee11b28f90c1200e8e2b6cb1dbc5018ee3a6571dc020",
+      "size": 77831056,
+      "xz_size": 9340696
     },
     "git": {
       "module": "/usr/bin/git",
       "object": "aot_git_ios.o",
-      "sha256": "0f76c997aae7c6ead1694af91b3e85ff3e935f273cf5e13c9944b571c4b0abe8",
-      "size": 28182504,
-      "xz_size": 3923412
+      "sha256": "7b4bf30b480378f37c18aabac681b9621558cceda8fa90fdb7b29c246d009913",
+      "size": 28189072,
+      "xz_size": 3928864
     },
     "jvm": {
       "module": "libjvm.so",
       "object": "aot_jvm_ios.o",
-      "sha256": "e82e67a77886648432b84f05d2fd02814e102c61081cae7731656a61c09b9a94",
-      "size": 173317016,
-      "xz_size": 21229132
+      "sha256": "255515d2ccf9d97ef093581a415e6220e13c79480bea2eb71ffcf57b61782f45",
+      "size": 173044584,
+      "xz_size": 21938348
     },
     "musl": {
       "module": "ld-musl",
       "object": "aot_musl_ios.o",
-      "sha256": "55ccd0496f5781aa741f7dd47d70e47e02ed20a9d6aff7a08e6cf3889d7ff983",
-      "size": 5005600,
-      "xz_size": 767408
+      "sha256": "44c2229ae1f4718565a9d594a5255f750cce2894bac78f1c1539d431804e376c",
+      "size": 4983264,
+      "xz_size": 766716
     },
     "node": {
       "module": "/usr/bin/node",
       "object": "aot_node_ios.o",
-      "sha256": "0a87a9b0a2cce25fc15568542500bc3e55140e966a0a3f9df6854adb65afed84",
-      "size": 222833424,
-      "xz_size": 27030908
+      "sha256": "6c47692a9db61d2fdfb1afd6fe9fd2e52078b579818883887c92d4a99987dd1e",
+      "size": 223617008,
+      "xz_size": 27085472
     },
     "python": {
       "module": "libpython3",
       "object": "aot_python_ios.o",
-      "sha256": "8e803bff8bdc39cde19e44ff32ef4d442a4797f21cf6084ce3dcdc6dc9b34939",
-      "size": 39183128,
-      "xz_size": 5143644
+      "sha256": "0c4e7ad591ecc8f22224f556bd642dad7c2d1ba74a15bf2de9b9dec4074f896f",
+      "size": 39190296,
+      "xz_size": 5170384
     },
     "ssh": {
       "module": "/usr/bin/ssh",
       "object": "aot_ssh_ios.o",
-      "sha256": "ff3e260c9b7a9b978f81ec89635d183df8e33f105b5106cbfc42aa72714b44fb",
-      "size": 6679488,
-      "xz_size": 940284
+      "sha256": "85dad4e6a98b6dbd19e0442f454ffd0d157b8931459b863fa90f33ae45586c9f",
+      "size": 6677376,
+      "xz_size": 936016
     }
   },
   "recorded": {
@@ -100,7 +100,7 @@
       "openssh-client-default": "10.3_p1-r2",
       "python3": "3.14.10-r2"
     },
-    "inputs": "1e9c1fd9ec8ccb48",
+    "inputs": "3eb577cf44ccacd3",
     "npm": {
       "@anthropic-ai/claude-code": "2.1.332",
       "@moonshot-ai/kimi-code": "2.8.1"
@@ -111,5 +111,5 @@
     "sha256": "6d6ee01668af8c120ce44bd8ec3da1b42e6301a9eb090783fc7ed232da3aeded",
     "size": 30239249
   },
-  "set": "879c54ce-20261128-b2017f85"
+  "set": "879c54ce-20261128-e51e8527"
 }
