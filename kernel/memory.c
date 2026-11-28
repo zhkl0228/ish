@@ -36,7 +36,7 @@ static struct mmu_ops mem_mmu_ops;
 // ============================================================
 
 static void asbestos_page_changing(struct mem *mem, page_t page, struct pt_entry *entry);
-static void mem_code_written(struct mem *mem, struct pt_entry *entry, page_t page);
+static void mem_code_written(struct mem *mem, struct pt_entry *entry, page_t page, bool code);
 
 static void mem_nudge_readers(void *mmu) {
     mmu_poke_tlbs(mmu);
@@ -1471,15 +1471,19 @@ have_entry:
             entry->flags |= P_WRITE | P_COW;
             entry->code_tag = 0;
         }
-        // get rid of any compiled blocks in this page
-        mem_code_written(mem, entry, page);
-        // W^X: the page holds compiled guest code. Unprotect it and bump
-        // mmu->changes so every thread's cached writable TLB entry for the
-        // page goes stale — later stores keep coming back through here while
-        // blocks exist. The invalidate above happened first, so a compile
-        // racing with this store either finished inserting (its block was
-        // just invalidated) or is still reading bytes (it will see the bump /
-        // cleared flag and discard its possibly-torn block).
+        // W^X: the page holds compiled guest code. Its mark goes and
+        // mmu->changes moves (the running threads' entries of the page taken
+        // out), then its blocks (mem_code_written): in that order. A
+        // translation checks the mark and the count after it read the page
+        // and inserts its block, under asbestos->lock
+        // (fiber_block_compile_protected): it sees them change and discards
+        // the block, or it checked before and inserted it before this takes
+        // the lock, and the block goes. The blocks taken first, a block
+        // checked then but inserted after stayed, the page unmarked and
+        // writable: a store after it never came back here, and the old code
+        // ran on (2026-11-28, CI's regress_tlb_cross_thread, the gadgets'
+        // build, 1 of 500 rounds).
+        bool code = false;
         if (__atomic_load_n(&entry->flags, __ATOMIC_RELAXED) & P_CODE) {
             __atomic_fetch_and(&entry->flags, ~P_CODE, __ATOMIC_ACQ_REL);
             atomic_fetch_add_explicit(&st_wx_clears, 1, memory_order_relaxed);
@@ -1488,7 +1492,10 @@ have_entry:
             // that observes the (torn) store bytes must also observe the
             // bump when it verifies.
             __atomic_thread_fence(__ATOMIC_SEQ_CST);
+            code = true;
         }
+        // get rid of any compiled blocks in this page
+        mem_code_written(mem, entry, page, code);
         // if page is cow, ~~milk~~ copy it, into a host page, with the others
         // of that host page that can go with it (cow_cluster)
         if (entry->flags & P_COW) {
@@ -1717,27 +1724,30 @@ void mem_asbestos_page_unmapping(struct mem *mem, page_t page, struct pt_entry *
     asbestos_invalidate_page(mem->mmu.asbestos, page);
 }
 
-// A store to a page that may have blocks: they go. An address space that
+// A store to a page that may have blocks (code: it was marked P_CODE, the
+// mark taken off before this, mem_ptr): they go. An address space that
 // shares its asbestos and writes an executable page of a file (ptrace), or
 // one it has blocks of (P_CODE), leaves it before it runs more of it (its
 // threads poked out of what they run, INT_ASBESTOS_DETACH); others' blocks
 // of what it has not there stay (see mem_asbestos_page_unmapping).
-static void mem_code_written(struct mem *mem, struct pt_entry *entry, page_t page) {
+static void mem_code_written(struct mem *mem, struct pt_entry *entry, page_t page, bool code) {
     struct asbestos *asbestos = mem->mmu.asbestos;
     if (asbestos == NULL || !asbestos_shared(asbestos)) {
         // Of an asbestos of its own, a page has blocks only while it is marked
-        // P_CODE: fiber_block_compile_protected marks it before it reads it,
-        // and mem_ptr clears the mark only after this. Unmarked, the store
-        // has none to take away. Every write miss came here: a look at the
-        // page's bucket of the block hash, which is never empty with thousands
-        // of blocks, then asbestos->lock, which the run loop compiles under. A
-        // GC's stores over a heap larger than the TLB covers (Claude Code's
-        // 600 MB) queued on it.
-        if (__atomic_load_n(&entry->flags, __ATOMIC_ACQUIRE) & P_CODE)
-            asbestos_invalidate_page(asbestos, page);
+        // P_CODE: fiber_block_compile_protected marks it before it reads it.
+        // Unmarked, the store has none to take away. Every write miss came
+        // here: a look at the page's bucket of the block hash, which is never
+        // empty with thousands of blocks, then asbestos->lock, which the run
+        // loop compiles under. A GC's stores over a heap larger than the TLB
+        // covers (Claude Code's 600 MB) queued on it. Marked, its blocks go
+        // under the lock, with no look at the bucket first
+        // (asbestos_invalidate_page): one checked before the mark went may be
+        // on its way in, the bucket empty till it is.
+        if (code)
+            asbestos_invalidate_range(asbestos, page, page + 1);
         return;
     }
-    if (!(entry->flags & (P_CODE | P_EXEC)) || (entry->flags & P_ANONYMOUS))
+    if (!(code || (entry->flags & P_EXEC)) || (entry->flags & P_ANONYMOUS))
         return;
     asbestos_invalidate_page(asbestos, page);
     if (!atomic_exchange(&mem->mmu.detach_requested, true))
@@ -1751,7 +1761,7 @@ void mmu_code_written(struct mmu *mmu, page_t page) {
     if (entry == NULL || mmu->asbestos == NULL || !asbestos_shared(mmu->asbestos))
         asbestos_invalidate_page(mmu->asbestos, page);
     else
-        mem_code_written(mem, entry, page);
+        mem_code_written(mem, entry, page, __atomic_load_n(&entry->flags, __ATOMIC_ACQUIRE) & P_CODE);
 }
 
 void mem_asbestos_share(struct mem *src, struct mem *dst) {
