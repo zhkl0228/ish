@@ -80,46 +80,47 @@ struct WorkedTime: View {
     }
 }
 
+// The tab told of in a row: its state's icon, its title over the status, and
+// the time worked at the end. The Lock Screen's, and the expanded island's.
+struct AgentRow: View {
+    let state: AgentActivityAttributes.ContentState
+
+    var body: some View {
+        HStack(spacing: 12) {
+            StateIcon(state: state).font(.title2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(state.title).font(.headline).lineLimit(1)
+                Text(state.status).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            WorkedTime(state: state)
+                .font(.headline)
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .frame(width: 72, alignment: .trailing)
+        }
+    }
+}
+
 struct AgentLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: AgentActivityAttributes.self) { context in
-            HStack(spacing: 12) {
-                StateIcon(state: context.state).font(.title2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(context.state.title).font(.headline).lineLimit(1)
-                    Text(context.state.status).font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                WorkedTime(state: context.state)
-                    .font(.headline)
-                    .monospacedDigit()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 72, alignment: .trailing)
-            }
-            .padding(16)
+            AgentRow(state: context.state)
+                .padding(16)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    StateIcon(state: context.state).font(.title2)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    WorkedTime(state: context.state)
-                        .monospacedDigit()
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 64, alignment: .trailing)
-                }
+                // The row alone, in the bottom region, the leading and
+                // trailing ones empty. Each region is masked by a rounded
+                // shape inside the island's, which cut off what was at its
+                // corners (2026-11-28, the foldable's island expanded: 852,
+                // the bottom region's lower left, the C of "Claude is
+                // working"; 854, the trailing region's upper right, the last
+                // digit of the time worked, then alone in it, the leading
+                // one the icon alone, the row below them both): in from the
+                // ends, the icon and the time centred on the two lines.
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(context.state.title).font(.headline).lineLimit(1)
-                        Text(context.state.status).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    // In from the island's ends: the region is masked by a
-                    // rounded shape inside the island's, which cut off the
-                    // second line's first letter at its lower left (2026-11-28,
-                    // 852, the foldable's island expanded: the C of "Claude is
-                    // working")
-                    .padding(.horizontal, 12)
+                    AgentRow(state: context.state)
+                        .padding(.horizontal, 12)
                 }
             } compactLeading: {
                 StateIcon(state: context.state)
