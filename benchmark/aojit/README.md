@@ -58,8 +58,7 @@ mode, 88.8% in the session, 85.6% in a long session resumed on the screen and 81
 session no faster, 10.8 s either way; the image's size is not what counts.)
 
 Claude Code runs with JavaScriptCore's tiers as iSH runs (the app's `/usr/libexec/claude-wrapper`
-chooses unless a `BUN_JSC_` setting of them is given already, as kernel/exec.c chooses node's), and
-its workloads record it in the mode it runs in with iSH translating:
+chooses unless a `BUN_JSC_` setting of them is given already, as kernel/exec.c chooses node's):
 - iSH translating (`/proc/ish/jit`'s `mode: JIT`): its JITs but FTL (`BUN_JSC_useFTLJIT=0`). What
   they write at run time no image serves, but iSH translates it once hot. On a Mac (2026-11-28, the
   app's images linked into the CLI, PIC, a 512 MB code region), Claude Code resuming a long session
@@ -70,6 +69,13 @@ its workloads record it in the mode it runs in with iSH translating:
   in the app then (2026-11-24, iPhone, its images, two runs each): print mode 6.6 -> 6.1 s of CPU, a
   `[session]` 5.0 -> 4.5 s, in the same wall time or less; [anon] blocks 78-88K a run -> 200-1500;
   claude.exe's image serves 99% of its blocks with the JIT and 98% without.
+
+Its workloads record it with the JIT off (`BUN_JSC_useJIT=0`) either way: a recording translates
+every block of claude.exe it runs into one arena of 128 MB (a recording takes one arena: its code
+has one base), which the interpreter's code alone nearly fills (850's image: `aot_claude_ios.o`
+186 MB), and with its compilers' code too (`BUN_JSC_useFTLJIT=0`) the AOT images' run of 854 filled
+it (2026-11-28, `the 128 MB code region filled up`, no image made). What the compilers run on the
+phone iSH translates once hot.
 
 busybox (what a session's commands are on Alpine: ls, grep, sed, find and the rest), ssh (git over
 ssh) and libcrypto (ssh's, and TLS's) came in the same day (`guest/busybox/busybox_train.sh`,
