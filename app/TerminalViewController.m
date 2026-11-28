@@ -235,6 +235,10 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // loop is to act on it (keyboardDidSomething:)
 @property (nullable) NSNotification *pendingKeyboardNotice;
 @property BOOL keyboardNoticeScheduled;
+// The pending notice came while the scene was in the background (the app
+// switcher's snapshots, the screen locked), kept for sceneDidActivate: said
+// with it in the kernel log (keyboardMoved:)
+@property BOOL keyboardNoticeKept;
 @property (nonatomic) BOOL hasExternalKeyboard;
 
 @end
@@ -1059,8 +1063,10 @@ static NSURL *SavedTabsDirectory(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         self.keyboardNoticeScheduled = NO;
         // kept for sceneDidActivate:
-        if (self.view.window.windowScene.activationState == UISceneActivationStateBackground)
+        if (self.view.window.windowScene.activationState == UISceneActivationStateBackground) {
+            self.keyboardNoticeKept = YES;
             return;
+        }
         NSNotification *notice = self.pendingKeyboardNotice;
         self.pendingKeyboardNotice = nil;
         [self keyboardMoved:notice];
@@ -1112,10 +1118,18 @@ static NSURL *SavedTabsDirectory(void) {
         pad = MAX(self.view.safeAreaInsets.bottom, self.termView.inputAccessoryView.frame.size.height);
     }
     // What the terminal's bottom is set from, and where the extra keys are:
-    // if they cover its last line, these say which was off.
+    // if they cover its last line, these say which was off. To the kernel
+    // log, each one: back from the home screen (2026-11-29, unfolded), the
+    // terminal's bottom some 80 points over where it goes, its last lines
+    // out of sight, till the keyboard went up and down
     UIView *extraKeys = self.termView.inputAccessoryView;
-    NSLog(@"%@ keyboard %@ -> pad %.1f; extra keys at %@ (window %@)", notification.name, @(keyboardFrame), pad,
-          @([self.view convertRect:extraKeys.bounds fromView:extraKeys]), extraKeys.window != nil ? @"yes" : @"no");
+    printk("keyboard: %s, its frame %s on the screen, %s over the view %s -> pad %.1f%s; extra keys at %s%s\n",
+           notification.name.UTF8String, NSStringFromCGRect(screenKeyboardFrame).UTF8String,
+           NSStringFromCGRect(keyboardFrame).UTF8String, NSStringFromCGSize(self.view.bounds.size).UTF8String, pad,
+           self.keyboardNoticeKept ? " (kept from the background)" : "",
+           NSStringFromCGRect([self.view convertRect:extraKeys.bounds fromView:extraKeys]).UTF8String,
+           extraKeys.window != nil ? "" : " (not in a window)");
+    self.keyboardNoticeKept = NO;
     self.keyboardPad = pad;
     // The on-screen keyboard up (100 points of it or more over the terminal,
     // as hasExternalKeyboard tells it from the bar of extra keys alone, or a
@@ -1148,6 +1162,17 @@ static NSURL *SavedTabsDirectory(void) {
     }
 }
 
+// For the kernel log: the scene's state, a state not known by its number
+static const char *SceneActivationStateName(UISceneActivationState state) {
+    switch (state) {
+        case UISceneActivationStateUnattached: return "unattached";
+        case UISceneActivationStateForegroundActive: return "active";
+        case UISceneActivationStateForegroundInactive: return "inactive";
+        case UISceneActivationStateBackground: return "in the background";
+    }
+    return [NSString stringWithFormat:@"in a state not known (%ld)", (long) state].UTF8String;
+}
+
 // The terminal's bottom: above the keyboard, and with it away (put down, or
 // none on screen) above the home indicator, whose bar would be over the last
 // line. Whether that moved it. The column keys' room, the keyboard up, ends
@@ -1160,6 +1185,11 @@ static NSURL *SavedTabsDirectory(void) {
         self.columnKeysAboveKeyboard.constant = -(pad + 8);
     if (self.bottomConstraint.constant == pad)
         return NO;
+    // with the keyboard's notices (keyboardMoved:), each change in the kernel log
+    printk("terminal's bottom: %.1f over the view's (the keyboard's pad %.1f, the safe area's bottom %.1f), view %s, the scene %s\n",
+           pad, self.keyboardPad, self.view.safeAreaInsets.bottom,
+           NSStringFromCGSize(self.view.bounds.size).UTF8String,
+           SceneActivationStateName(self.view.window.windowScene.activationState));
     self.bottomConstraint.constant = pad;
     return YES;
 }
