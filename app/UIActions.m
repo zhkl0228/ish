@@ -12,6 +12,9 @@
 //    tab N                the Nth tab
 //    keyboard show|hide   the keyboard, given to the terminal or taken
 //    clipboard show|hide  the clipboard's shelf
+//    page reload          the shown tab's page loaded again, as when iOS
+//                         ends its web content process (Terminal.m), the
+//                         program in it made to draw its screen again
 //
 //  Done without animation; the write returns once the window shows it: a
 //  page presented or dismissed once that has ended, the keyboard's moves
@@ -25,6 +28,7 @@
 #import "SceneDelegate.h"
 #import "TerminalViewController.h"
 #import "BuiltinJITViewController.h"
+#import "Terminal.h"
 #include "kernel/errno.h"
 #include "util/sync.h"
 
@@ -191,6 +195,12 @@ static void Perform(NSArray<NSString *> *words, TerminalViewController *terminal
     }
     if ([words isEqualToArray:@[@"clipboard", @"hide"]]) {
         [terminal hideClipboard];
+        done(0);
+        return;
+    }
+    if ([words isEqualToArray:@[@"page", @"reload"]]) {
+        Terminal *shown = terminal.terminal;
+        [(id<WKNavigationDelegate>) shown webViewWebContentProcessDidTerminate:shown.webView];
         done(0);
         return;
     }

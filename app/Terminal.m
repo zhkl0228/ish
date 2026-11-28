@@ -17,9 +17,12 @@ extern struct tty_driver ios_pty_driver;
 
 typedef struct tty *tty_t;
 
-@interface Terminal () <WKScriptMessageHandler> {
+@interface Terminal () <WKScriptMessageHandler, WKNavigationDelegate> {
     lock_t _dataLock;
     cond_t _dataConsumed;
+    // under dataLock: the page's loads since its web content process first
+    // ended; a write's answer from a page that ended is not this one's
+    unsigned _pageGeneration;
 }
 
 @property BOOL loaded;
@@ -39,6 +42,12 @@ typedef struct tty *tty_t;
 @property DelayedUITask *scrollToBottomTask;
 
 @property BOOL applicationCursor;
+// The modes the program set, as the escape sequences that set them (term.js's
+// modesToRestore), for a page loaded again (webViewWebContentProcessDidTerminate:)
+@property NSString *modes;
+// The page loading again, its web content process having ended: the modes and
+// a redraw to come once it has (redrawAfterReload)
+@property BOOL reloading;
 
 @property NSNumber *terminalsKey;
 @property NSUUID *uuid;
@@ -86,6 +95,8 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
 
         if (self = [super init]) {
             self.pendingData = [[NSMutableData alloc] initWithCapacity:BUF_SIZE];
+            // none set yet
+            self.modes = @"";
             self.refreshTask = [[DelayedUITask alloc] initWithTarget:self action:@selector(refresh)];
             self.scrollToBottomTask = [[DelayedUITask alloc] initWithTarget:self action:@selector(scrollToBottom)];
             lock_init(&_dataLock);
@@ -125,10 +136,15 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         if (@available(macOS 13.3, iOS 16.4, tvOS 16.4, *))
             _webView.inspectable = YES;
         _webView.scrollView.scrollEnabled = NO;
-        NSURL *xtermHtmlFile = [NSBundle.mainBundle URLForResource:@"term" withExtension:@"html"];
-        [_webView loadFileURL:xtermHtmlFile allowingReadAccessToURL:xtermHtmlFile];
+        _webView.navigationDelegate = self;
+        [self loadPage];
     }
     return _webView;
+}
+
+- (void)loadPage {
+    NSURL *xtermHtmlFile = [NSBundle.mainBundle URLForResource:@"term" withExtension:@"html"];
+    [_webView loadFileURL:xtermHtmlFile allowingReadAccessToURL:xtermHtmlFile];
 }
 
 + (Terminal *)createPseudoTerminal:(struct tty **)tty {
@@ -155,12 +171,24 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 
 - (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
     if ([message.name isEqualToString:@"load"]) {
+        BOOL reloaded = self.reloading;
+        if (reloaded) {
+            // the modes before the output that came since
+            self.reloading = NO;
+            lock(&_dataLock);
+            NSMutableData *data = [[self.modes dataUsingEncoding:NSASCIIStringEncoding] mutableCopy];
+            [data appendData:_pendingData];
+            _pendingData = data;
+            unlock(&_dataLock);
+        }
         self.loaded = YES;
         [self.refreshTask schedule];
         // the tty's size, which it may not have had (setTty:)
         [self syncWindowSize];
         // make sure this setting works if it's set before loading
         self.enableVoiceOverAnnounce = self.enableVoiceOverAnnounce;
+        if (reloaded)
+            [self redrawAfterReload];
     } else if ([message.name isEqualToString:@"log"]) {
         NSLog(@"%@", message.body);
     } else if ([message.name isEqualToString:@"sendInput"]) {
@@ -264,6 +292,65 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     [NSNotificationCenter.defaultCenter postNotificationName:TerminalProgramStatusDidChangeNotification object:self];
 }
 
+// Its page's web content process ended (iOS ends one, of a tab not shown,
+// as the memory runs short): the page is loaded again, given the modes the
+// program had set before its output goes on, and the program is made to draw
+// its screen again (redrawAfterReload). What the page showed, the scrollback
+// too, is gone. Without this WebKit loaded the page again of itself, blank:
+// 2026-11-28, Claude Code in full screen, its output went on over a normal
+// screen, as repeated and overlapping lines, its scrollback the drags'
+// (mouse reporting gone), its history out of their reach.
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+    lock(&_dataLock);
+    _pageGeneration++;
+    // the write it was given as it ended has no answer to wait for
+    _outputInProgress = NO;
+    NSUInteger waiting = _pendingData.length;
+    unlock(&_dataLock);
+    printk("terminal %s: its page's web content process ended; the page loaded again, %lu bytes of output waiting, the modes given back: %s\n",
+           self.uuid.UUIDString.UTF8String, (unsigned long) waiting,
+           [self.modes stringByReplacingOccurrencesOfString:@"\x1b" withString:@"\\e"].UTF8String);
+    self.loaded = NO;
+    self.reloading = YES;
+    [self loadPage];
+}
+
+// The program owning the terminal made to draw its screen again, the page
+// loaded again: the terminal a row shorter till a program has asked for its
+// size (its SIGWINCH's TIOCGWINSZ), or for 3 seconds, then as tall as the
+// page again, as a resize would, which a full-screen program draws its
+// screen again for. A SIGWINCH alone, the size as it was, it may not: Claude
+// Code 2.1.332 draws again only for a size that changed.
+- (void)redrawAfterReload {
+    [self.webView evaluateJavaScript:@"exports.getSize()" completionHandler:^(NSArray<NSNumber *> *dimensions, NSError *error) {
+        int cols = dimensions[0].intValue;
+        int rows = dimensions[1].intValue;
+        if (self.tty == NULL)
+            return;
+        lock(&self.tty->lock);
+        unsigned reads = self.tty->winsize_reads;
+        tty_set_winsize(self.tty, (struct winsize_) {.col = cols, .row = rows - 1});
+        unlock(&self.tty->lock);
+        [self syncWindowSizeOnceRead:reads waited:0];
+    }];
+}
+
+// waited: in 50 ms
+- (void)syncWindowSizeOnceRead:(unsigned)reads waited:(int)waited {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (self.tty == NULL)
+            return;
+        lock(&self.tty->lock);
+        BOOL read = self.tty->winsize_reads != reads;
+        unlock(&self.tty->lock);
+        if (!read && waited < 60) {
+            [self syncWindowSizeOnceRead:reads waited:waited + 1];
+            return;
+        }
+        [self syncWindowSize];
+    });
+}
+
 - (void)syncWindowSize {
     [self.webView evaluateJavaScript:@"exports.getSize()" completionHandler:^(NSArray<NSNumber *> *dimensions, NSError *error) {
         int cols = dimensions[0].intValue;
@@ -359,6 +446,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     NSData *data = _pendingData;
     _pendingData = [[NSMutableData alloc] initWithCapacity:BUF_SIZE];
     _outputInProgress = YES;
+    unsigned generation = _pageGeneration;
     notify(&self->_dataConsumed);
     unlock(&_dataLock);
 
@@ -373,7 +461,8 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
                        inContentWorld:WKContentWorld.pageWorld
                     completionHandler:^(id result, NSError *error) {
         lock(&self->_dataLock);
-        self->_outputInProgress = NO;
+        if (self->_pageGeneration == generation)
+            self->_outputInProgress = NO;
         unlock(&self->_dataLock);
         if (error != nil) {
             NSLog(@"error sending bytes to the terminal: %@", error);

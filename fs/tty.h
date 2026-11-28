@@ -131,6 +131,10 @@ struct tty {
     cond_t output_restarted;
 
     struct winsize_ winsize;
+    // TIOCGWINSZ's so far: the app, which set a size to make the program
+    // owning the terminal draw its screen again, tells by it that a program
+    // has asked for that size (app/Terminal.m's redrawAfterReload)
+    unsigned winsize_reads;
     struct termios_ termios;
     int type;
     int num;

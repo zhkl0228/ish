@@ -121,6 +121,7 @@ exports.write = (data) => new Promise((resolve) => {
         bytes[i] = data.charCodeAt(i);
     term.write(bytes, () => {
         syncProp('applicationCursor', term.modes.applicationCursorKeysMode);
+        syncProp('modes', modesToRestore());
         resolve();
     });
 });
@@ -205,15 +206,38 @@ let themeDark;
 function reportTheme() {
     native.sendInput(`\x1b[?997;${themeDark ? 1 : 2}n`);
 }
+// The modes a program sets that xterm.js keeps but does not tell of
+// (modesToRestore): the mouse's reports' encoding, 1006 (SGR) or 1016 (SGR
+// in pixels), undefined for the default; and the cursor hidden (25 reset).
+// As xterm.js takes them: the last of a sequence's wins.
+let mouseEncoding;
+let cursorHidden = false;
 // set or reset with other modes: xterm.js's own handler goes on to them
 term.parser.registerCsiHandler({prefix: '?', final: 'h'}, (params) => {
-    if (params.includes(2031))
-        themeNotify = true;
+    for (const mode of params) {
+        if (mode === 2031)
+            themeNotify = true;
+        else if (mode === 1006 || mode === 1016)
+            mouseEncoding = mode;
+        else if (mode === 25)
+            cursorHidden = false;
+    }
     return false;
 });
 term.parser.registerCsiHandler({prefix: '?', final: 'l'}, (params) => {
-    if (params.includes(2031))
-        themeNotify = false;
+    for (const mode of params) {
+        if (mode === 2031)
+            themeNotify = false;
+        else if (mode === 1006 || mode === 1016)
+            mouseEncoding = undefined;
+        else if (mode === 25)
+            cursorHidden = true;
+    }
+    return false;
+});
+// a soft reset (DECSTR) shows the cursor, as xterm.js's does
+term.parser.registerCsiHandler({intermediates: '!', final: 'p'}, () => {
+    cursorHidden = false;
     return false;
 });
 term.parser.registerCsiHandler({prefix: '?', final: 'n'}, (params) => {
@@ -222,11 +246,48 @@ term.parser.registerCsiHandler({prefix: '?', final: 'n'}, (params) => {
     reportTheme();
     return true;
 });
-// a reset (RIS) resets it, as it does the modes xterm.js keeps
+// a reset (RIS) resets them, as it does the modes xterm.js keeps
 term.parser.registerEscHandler({final: 'c'}, () => {
     themeNotify = false;
+    mouseEncoding = undefined;
+    cursorHidden = false;
     return false;
 });
+
+// The modes the program has set, as the escape sequences that set them: what
+// the page, loaded again as its web content process ended, is given before
+// the program's output goes on (Terminal.m), the program then drawing its
+// screen again. The screen it draws on, the keys' and the mouse's reports,
+// the cursor shown or not, the theme's reports.
+const mouseTrackingModes = {none: null, x10: 9, vt200: 1000, drag: 1002, any: 1003};
+function modesToRestore() {
+    const modes = term.modes;
+    let sequences = term.buffer.active.type == 'alternate' ? '\x1b[?1049h' : '';
+    if (modes.applicationCursorKeysMode)
+        sequences += '\x1b[?1h';
+    if (modes.applicationKeypadMode)
+        sequences += '\x1b=';
+    if (!modes.wraparoundMode)
+        sequences += '\x1b[?7l';
+    if (modes.reverseWraparoundMode)
+        sequences += '\x1b[?45h';
+    if (modes.bracketedPasteMode)
+        sequences += '\x1b[?2004h';
+    if (modes.sendFocusMode)
+        sequences += '\x1b[?1004h';
+    const tracking = mouseTrackingModes[modes.mouseTrackingMode];
+    if (tracking === undefined)
+        native.log(`modesToRestore: mouse tracking mode ${modes.mouseTrackingMode} not known, not restored`);
+    else if (tracking !== null)
+        sequences += `\x1b[?${tracking}h`;
+    if (mouseEncoding !== undefined)
+        sequences += `\x1b[?${mouseEncoding}h`;
+    if (cursorHidden)
+        sequences += '\x1b[?25l';
+    if (themeNotify)
+        sequences += '\x1b[?2031h';
+    return sequences;
+}
 
 // focus: the app's. A tap on the terminal asks it for the keyboard; one while
 // there is a selection is the selection's. Whether there was one is taken as

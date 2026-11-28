@@ -41,6 +41,7 @@ struct tty *tty_alloc(struct tty_driver *driver, int type, int num) {
     // from include/asm-generic/termios.h
     memcpy(tty->termios.cc, "\003\034\177\025\004\0\1\0\021\023\032\0\022\017\027\026\0\0\0", 19);
     memset(&tty->winsize, 0, sizeof(tty->winsize));
+    tty->winsize_reads = 0;
 
     lock_init(&tty->lock);
     lock_init(&tty->fds_lock);
@@ -780,6 +781,7 @@ static int tty_mode_ioctl(struct tty *in_tty, int cmd, void *arg) {
 
         case TIOCGWINSZ_:
             *(struct winsize_ *) arg = tty->winsize;
+            tty->winsize_reads++;
             break;
         case TIOCSWINSZ_:
             tty_set_winsize(tty, *(struct winsize_ *) arg);
