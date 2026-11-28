@@ -3,9 +3,10 @@
 //  iSH
 //
 //  What other apps share with iSH (Share → iSH, app/Share): the share
-//  extension, which cannot reach the app's Documents, leaves it in the app
-//  group's container (SHARE_INBOX_STAGING) and says so (SHARE_INBOX_NOTIFIED);
-//  the app moves it into its Documents' inbox, the guest's
+//  extension, which cannot reach the app's Documents, leaves it in its first
+//  app group's container (SHARE_INBOX_STAGING) and says so
+//  (SHARE_INBOX_NOTIFIED); the app moves it, from the container of any group
+//  it is signed with, into its Documents' inbox, the guest's
 //  /root/Documents/inbox.
 //
 
