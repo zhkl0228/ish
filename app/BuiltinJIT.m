@@ -9,6 +9,7 @@
 //  answers when the script ends.
 //
 
+#import <Network/Network.h>
 #import <NetworkExtension/NetworkExtension.h>
 #import <arpa/inet.h>
 #import <ifaddrs.h>
@@ -19,8 +20,10 @@
 #import <unistd.h>
 #import "BuiltinJIT.h"
 #include "fs/proc/ish.h"
+#include "kernel/errno.h"
 #include "kernel/mm.h"
 #include "platform/platform.h"
+#include "util/sync.h"
 
 NSNotificationName const BuiltinJITChangedNotification = @"BuiltinJITChangedNotification";
 
@@ -88,6 +91,94 @@ static bool LoopbackUp(void) {
     }
     freeifaddrs(interfaces);
     return up;
+}
+
+// StikJIT's default address of the device's services, the tunnel's other end,
+// and port of its Remote Pairing service, which StikJIT goes on with when
+// Bonjour finds none (StikJIT.Configuration)
+static NSString *const kDeviceAddress = @"10.7.0.1";
+static const uint16_t kRemotePairingDefaultPort = 49152;
+
+// The port of the device's Remote Pairing service, found as StikJIT finds it
+// (RemotePairingPortResolver): Bonjour's _remotepairing._tcp (the app's
+// NSBonjourServices), the one on a loopback interface rather than another,
+// resolved by a connection to it, in 5 seconds; 0 if none was. `from` says
+// which it was.
+static uint16_t RemotePairingPort(NSString **from) {
+    dispatch_queue_t queue = dispatch_queue_create("app.ish.BuiltinJIT.RemotePairing", DISPATCH_QUEUE_SERIAL);
+    dispatch_semaphore_t found = dispatch_semaphore_create(0);
+    // Not peer to peer: the service is this device's own (StikJIT's reason)
+    nw_parameters_t parameters = nw_parameters_create_secure_tcp(NW_PARAMETERS_DISABLE_PROTOCOL,
+                                                                 NW_PARAMETERS_DEFAULT_CONFIGURATION);
+    nw_parameters_set_include_peer_to_peer(parameters, false);
+    nw_browser_t browser = nw_browser_create(
+        nw_browse_descriptor_create_bonjour_service("_remotepairing._tcp", "local."), parameters);
+    // On the queue
+    __block nw_connection_t connection = nil;
+    __block BOOL loopback = NO;
+    __block NSString *interface = nil;
+    __block BOOL finished = NO;
+    __block uint16_t port = 0;
+    void (^record)(nw_connection_t) = ^(nw_connection_t from_connection) {
+        if (finished || from_connection != connection)
+            return;
+        nw_path_t path = nw_connection_copy_current_path(from_connection);
+        nw_endpoint_t remote = path == nil ? nil : nw_path_copy_effective_remote_endpoint(path);
+        if (remote == nil || nw_endpoint_get_port(remote) == 0)
+            return;
+        port = nw_endpoint_get_port(remote);
+        finished = YES;
+        dispatch_semaphore_signal(found);
+    };
+    nw_browser_set_browse_results_changed_handler(browser, ^(nw_browse_result_t old_result, nw_browse_result_t new_result,
+                                                             bool batch_complete) {
+        // A result gone has none new
+        if (finished || new_result == nil)
+            return;
+        __block BOOL on_loopback = NO;
+        __block NSString *name = nil;
+        nw_browse_result_enumerate_interfaces(new_result, ^bool(nw_interface_t candidate) {
+            NSString *candidate_name = @(nw_interface_get_name(candidate));
+            if (name == nil || [candidate_name hasPrefix:@"lo"])
+                name = candidate_name;
+            if ([candidate_name hasPrefix:@"lo"])
+                on_loopback = YES;
+            return true;
+        });
+        if (connection != nil && (loopback || !on_loopback))
+            return;
+        if (connection != nil)
+            nw_connection_cancel(connection);
+        loopback = on_loopback;
+        interface = name;
+        nw_connection_t made = nw_connection_create(nw_browse_result_copy_endpoint(new_result), parameters);
+        connection = made;
+        nw_connection_set_queue(made, queue);
+        nw_connection_set_path_changed_handler(made, ^(nw_path_t path) {
+            if (nw_path_get_status(path) == nw_path_status_satisfied)
+                record(made);
+        });
+        nw_connection_set_state_changed_handler(made, ^(nw_connection_state_t state, nw_error_t error) {
+            if (state == nw_connection_state_ready || state == nw_connection_state_waiting)
+                record(made);
+        });
+        nw_connection_start(made);
+    });
+    nw_browser_set_queue(browser, queue);
+    nw_browser_start(browser);
+    dispatch_semaphore_wait(found, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    __block uint16_t result = 0;
+    __block NSString *where = nil;
+    dispatch_sync(queue, ^{
+        finished = YES;
+        nw_browser_cancel(browser);
+        if (connection != nil)
+            nw_connection_cancel(connection);
+        result = port;
+        where = interface;
+    });
+    *from = result != 0 ? [NSString stringWithFormat:@"Bonjour, _remotepairing._tcp on %@", where] : nil;
+    return result;
 }
 
 // The private NSExtension: an app can start an extension of its own on
@@ -192,13 +283,27 @@ static char *BuiltinJITReport(void) {
     return strdup(text.UTF8String);
 }
 
+static char *TunnelReport(void);
+static int TunnelAction(const char *bytes, size_t size);
+
 @implementation BuiltinJIT {
     dispatch_queue_t _queue;
     NSMutableArray<NSString *> *_steps;
+    // A program's tunnel (/proc/ish/tunnel), under @synchronized (self):
+    // whether one has it up, iSH's own started for it (to stop at its
+    // "down"), the Remote Pairing service's port and where that came from,
+    // and why its last "up" failed
+    BOOL _programHasTunnel;
+    BOOL _programStartedTunnel;
+    uint16_t _programPort;
+    NSString *_programPortFrom;
+    NSString *_programFailure;
 }
 
 + (void)load {
     get_builtin_jit_report = BuiltinJITReport;
+    get_tunnel_report = TunnelReport;
+    do_tunnel_action = TunnelAction;
 }
 
 + (instancetype)shared {
@@ -506,6 +611,20 @@ static BOOL ScriptStays(void) {
         return nil;
     }
     [self step:@"Starting iSH's loopback tunnel"];
+    NSString *failure = [self startOwnTunnel];
+    if (failure != nil)
+        return failure;
+    *ownTunnel = YES;
+    return nil;
+}
+
+- (void)tunnelDown {
+    [self stopOwnTunnel];
+    [self step:@"iSH's loopback tunnel stopped"];
+}
+
+// iSH's tunnel, started and connected in 15 seconds: why not, or nil
+- (nullable NSString *)startOwnTunnel {
     NSString *failure = nil;
     NETunnelProviderManager *manager = [self tunnelManager:&failure];
     if (manager == nil)
@@ -520,14 +639,12 @@ static BOOL ScriptStays(void) {
         return [NSString stringWithFormat:@"the loopback tunnel did not connect in 15 seconds (status %ld)",
                 (long) manager.connection.status];
     }
-    *ownTunnel = YES;
     return nil;
 }
 
-- (void)tunnelDown {
+- (void)stopOwnTunnel {
     NETunnelProviderManager *manager = [self tunnelManager:NULL];
     [manager.connection stopVPNTunnel];
-    [self step:@"iSH's loopback tunnel stopped"];
 }
 
 - (NSString *)tunnelIdentifier {
@@ -592,4 +709,128 @@ static BOOL ScriptStays(void) {
     return manager;
 }
 
+#pragma mark The tunnel, for a program
+
+// /proc/ish/tunnel: the tunnel to the device's services the JIT uses, for a
+// program to reach them by (ipa-install installs an app so). "up" brings it up
+// as the JIT does (one up already, or iSH's, started) and finds the Remote
+// Pairing service's port as StikJIT finds it; "down" stops iSH's if "up"
+// started it. On the JIT's queue: its own uses come before or after, and find
+// the tunnel up, which they then leave up. What a read says:
+//   tunnel: up, or down
+//   started: iSH's, for a program; or one up already (up)
+//   address: the device's, the tunnel's other end (up)
+//   remote pairing port: its Remote Pairing service's (up)
+//   remote pairing port from: Bonjour, or StikJIT's default with why (up)
+//   why: why the last "up" did not bring it up (down, after one failed)
+- (int)programTunnelUp {
+    NSString *failure = nil;
+    BOOL started = NO;
+    if (!LoopbackUp()) {
+        failure = [self startOwnTunnel];
+        started = failure == nil;
+    }
+    uint16_t port = 0;
+    NSString *from = nil;
+    if (failure == nil) {
+        port = RemotePairingPort(&from);
+        if (port == 0) {
+            // As StikJIT goes on: its default, which a connection then tells
+            port = kRemotePairingDefaultPort;
+            from = @"StikJIT's default, as Bonjour found no _remotepairing._tcp in 5 seconds";
+            NSLog(@"Built-in JIT: a program's tunnel: %@", from);
+        }
+    }
+    @synchronized (self) {
+        _programHasTunnel = failure == nil;
+        _programStartedTunnel = _programStartedTunnel || started;
+        _programPort = port;
+        _programPortFrom = from;
+        _programFailure = failure;
+    }
+    return failure == nil ? 0 : _EIO;
+}
+
+- (int)programTunnelDown {
+    BOOL started;
+    @synchronized (self) {
+        started = _programStartedTunnel;
+        _programHasTunnel = NO;
+        _programStartedTunnel = NO;
+        _programFailure = nil;
+    }
+    if (started)
+        [self stopOwnTunnel];
+    return 0;
+}
+
+- (NSString *)programTunnelReport {
+    @synchronized (self) {
+        if (!_programHasTunnel) {
+            return _programFailure == nil ? @"tunnel: down\n"
+                                          : [NSString stringWithFormat:@"tunnel: down\nwhy: %@\n", _programFailure];
+        }
+        if (!LoopbackUp())
+            return @"tunnel: down\nwhy: it went down after it was brought up\n";
+        return [NSString stringWithFormat:@"tunnel: up\nstarted: %@\naddress: %@\nremote pairing port: %u\n"
+                                          "remote pairing port from: %@\n",
+                _programStartedTunnel ? @"iSH's, for a program" : @"one up already",
+                kDeviceAddress, _programPort, _programPortFrom];
+    }
+}
+
+// A program's "up" or "down", on the JIT's queue, which the write waits for
+// (a signal ends the wait, as the write's error)
+- (int)programTunnelAction:(NSString *)action {
+    int (^body)(void);
+    if ([action isEqualToString:@"up"])
+        body = ^int {
+            return [self programTunnelUp];
+        };
+    else if ([action isEqualToString:@"down"])
+        body = ^int {
+            return [self programTunnelDown];
+        };
+    else
+        return _EINVAL;
+    static lock_t tunnel_lock = LOCK_INITIALIZER;
+    static cond_t tunnel_cond = COND_INITIALIZER;
+    __block int result = 1;
+    __block BOOL done = NO;
+    dispatch_async(_queue, ^{
+        int outcome = body();
+        lock(&tunnel_lock);
+        result = outcome;
+        done = YES;
+        notify(&tunnel_cond);
+        unlock(&tunnel_lock);
+    });
+    lock(&tunnel_lock);
+    while (!done) {
+        int err = wait_for(&tunnel_cond, &tunnel_lock, NULL);
+        if (err < 0) {
+            unlock(&tunnel_lock);
+            return err;
+        }
+    }
+    unlock(&tunnel_lock);
+    return result;
+}
+
 @end
+
+static char *TunnelReport(void) {
+    @autoreleasepool {
+        return strdup([BuiltinJIT.shared programTunnelReport].UTF8String);
+    }
+}
+
+static int TunnelAction(const char *bytes, size_t size) {
+    @autoreleasepool {
+        NSString *action = [[NSString alloc] initWithBytes:bytes length:size encoding:NSUTF8StringEncoding];
+        // echo's newline taken off
+        if ([action hasSuffix:@"\n"])
+            action = [action substringToIndex:action.length - 1];
+        return [BuiltinJIT.shared programTunnelAction:action];
+    }
+}

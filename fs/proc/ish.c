@@ -35,6 +35,8 @@ int (*get_clipboard_image)(void **png, size_t *size);
 char *(*get_network_report)(void);
 char *(*get_power_report)(void);
 int (*get_device_report)(char **report);
+char *(*get_tunnel_report)(void);
+int (*do_tunnel_action)(const char *action, size_t size);
 int (*get_thermal_state)(void);
 char *(*get_builtin_jit_report)(void);
 
@@ -454,6 +456,24 @@ static int proc_ish_show_device(struct proc_entry *UNUSED(entry), struct proc_da
     return 0;
 }
 
+static int proc_ish_show_tunnel(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    if (get_tunnel_report == NULL)
+        return _ENODEV;
+    char *report = get_tunnel_report();
+    proc_printf(buf, "%s", report);
+    free(report);
+    return 0;
+}
+
+// "up" or "down", one write for the whole of it; the write returns once it is
+// done
+static ssize_t proc_ish_write_tunnel(struct proc_entry *UNUSED(entry), struct proc_data *data, off_t UNUSED(off)) {
+    if (do_tunnel_action == NULL)
+        return _ENODEV;
+    int err = do_tunnel_action(data->data, data->size);
+    return err < 0 ? err : (ssize_t) data->size;
+}
+
 static int proc_ish_show_power(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
     if (get_power_report == NULL)
         return _ENODEV;
@@ -482,6 +502,7 @@ struct proc_children proc_ish_children = PROC_CHILDREN({
     {"thermal", .show = proc_ish_show_thermal},
     {"threads", .show = proc_ish_show_threads},
     {"translations", S_IFREG | 0644, .show = proc_ish_show_translations, .pwrite = proc_ish_write_translations},
+    {"tunnel", S_IFREG | 0644, .show = proc_ish_show_tunnel, .pwrite = proc_ish_write_tunnel},
     {"ui", S_IFREG | 0222, .pwrite = proc_ish_write_ui},
     {"version", .show = proc_ish_show_version},
 });

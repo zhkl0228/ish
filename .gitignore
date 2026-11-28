@@ -7,6 +7,8 @@ cross-*.txt
 root.tar.gz
 # Built by tools/build-rootfs.sh for the ARM64 app targets
 /deps/rootfs/
+# Built by tools/ipa-install/build.sh into the root's files (RootfsPatch.bundle)
+/app/RootfsPatch.bundle/files/usr/local/bin/ipa-install
 
 node_modules
 app/xtermjs/xterm-dist

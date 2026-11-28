@@ -121,6 +121,9 @@ jobs:
       - name: idevice
         # The on-device pairing's library (app/idevice/build.sh)
         run: app/idevice/build.sh
+      - name: ipa-install
+        # The root's ipa-install, built into RootfsPatch.bundle (tools/ipa-install/build.sh)
+        run: tools/ipa-install/build.sh
       - name: Build
         run: |
           # ARCHS, not -arch: xcodebuild refuses -arch with a destination

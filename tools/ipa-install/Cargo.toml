@@ -1,0 +1,41 @@
+# ipa-install: signs an iOS app with an Apple Account, in iSH, and installs it on the device.
+# Feather's Apple Account signing (its Plume library, github.com/zhkl0228/feather) and its
+# idevice installer, as a command: plume_core (Impactor, MPL-2.0) signs in and registers the
+# app with Apple, and signs it; idevice (MIT) installs it.
+#
+# Built for the guest, aarch64-unknown-linux-musl, by tools/ipa-install/build.sh.
+[package]
+name = "ipa-install"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MPL-2.0"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.6", features = ["derive"] }
+futures = "0.3"
+# iSH's fork, the one its JIT helper links (deps/idevice): RemotePairing's tunnel to the
+# device's services, and the app's upload (AFC) and install (installation_proxy) over RSD
+idevice = { git = "https://github.com/zhkl0228/idevice", rev = "8293a9b856320354f9f10ee5d01f728fdbeedab5", default-features = false, features = ["ring", "remote_pairing", "rsd", "tunnel_tcp_stack", "afc", "installation_proxy"] }
+plist = "1.8"
+plume_core = { git = "https://github.com/claration/Impactor", rev = "2ba32ea43246bd4db0265eb3120d3c72e39f5b22", features = ["tweaks"] }
+rpassword = "7"
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1.43", features = ["rt-multi-thread", "macros"] }
+walkdir = "2.5"
+zip = { version = "2.6", default-features = false, features = ["deflate"] }
+
+# plume_core's fork of apple-codesign, as Feather's Plume has it
+[patch.crates-io]
+apple-codesign = { git = "https://github.com/claration/Impactor", rev = "2ba32ea43246bd4db0265eb3120d3c72e39f5b22" }
+
+# Signing hashes every byte of the app, under iSH's emulation: for speed, not size
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = "symbols"

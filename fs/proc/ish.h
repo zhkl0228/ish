@@ -46,6 +46,13 @@ extern char *(*get_power_report)(void);
 // gives, _EAGAIN while no terminal window is in front. NULL in the command
 // line tool.
 extern int (*get_device_report)(char **report);
+// The tunnel to the device's services the built-in JIT uses (app/BuiltinJIT.m),
+// for a program to reach them by (/proc/ish/tunnel, ipa-install): do_tunnel_action
+// with the bytes written, "up" or "down", returns once it is done, 0 or the
+// error the write gives; get_tunnel_report the text a read gives, malloc'd for
+// the caller to free. NULL in the command line tool.
+extern char *(*get_tunnel_report)(void);
+extern int (*do_tunnel_action)(const char *action, size_t size);
 // The processes the meters' details list, those taking the most of the CPUs
 // (app/MonitorSampler.m). Each process (its leader) but init and the zombies:
 // its pid, when it started (a pid used again is another process: start_ticks

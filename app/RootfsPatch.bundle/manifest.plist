@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>39</integer>
+    <integer>40</integer>
     <key>files</key>
     <array>
         <dict>
@@ -171,6 +171,18 @@
             <string>files/usr/local/bin/ish-paste-image</string>
             <key>dst</key>
             <string>/usr/local/bin/ish-paste-image</string>
+            <!-- 0755 -->
+            <key>mode</key>
+            <integer>493</integer>
+        </dict>
+        <!-- signs an app with an Apple Account for this device and installs it on the device,
+             through the built-in JIT's tunnel (/proc/ish/tunnel): tools/ipa-install/build.sh
+             builds it here, as CI does, and a build without it leaves it out -->
+        <dict>
+            <key>src</key>
+            <string>files/usr/local/bin/ipa-install</string>
+            <key>dst</key>
+            <string>/usr/local/bin/ipa-install</string>
             <!-- 0755 -->
             <key>mode</key>
             <integer>493</integer>
