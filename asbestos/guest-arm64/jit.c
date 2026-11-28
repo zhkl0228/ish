@@ -3833,6 +3833,33 @@ static unsigned idx_take(int mod) {
     return l->n != 0 ? l->v[--l->n] : CTX_MAX;
 }
 
+// A module's indices all taken (idx_take()): the translations that have
+// them are in the region, and only an eviction frees them, which nothing
+// asked for while the region had room. JavaScriptCore writes code all along,
+// in one module ([anon]) for every process: on the device (856, a 512MB
+// region 308MB used, no arena evicted yet) its indices were all taken, and of
+// 5464 blocks hot in 20 s 22 got native code, the rest gadgets for good. The
+// oldest arena that may have code, but the one in use, is evicted as one is
+// when the region nears its end, its translations' indices free. With none
+// but the one in use, the block runs as gadgets: a flush took every index to
+// have them all taken again at once, the hot code translated again (bltx,
+// CTX_MAX 2^16 to try it: the region flushed again and again, 24K
+// translations a second, 20% more CPU a turn of Claude Code's). reg_lock
+// held.
+static _Atomic uint64_t st_idx_out;
+static void idx_ran_out(void) {
+    atomic_fetch_add_explicit(&st_idx_out, 1, memory_order_relaxed);
+    unsigned now = arena_at(atomic_load(&region_used));
+    for (unsigned i = 1; i < n_arenas; i++) {
+        unsigned k = (now + i) % n_arenas;
+        if (atomic_load(&arena_held[k])) {
+            int none = -1;
+            atomic_compare_exchange_strong(&evict_wanted, &none, (int) k);
+            return;
+        }
+    }
+}
+
 static void idx_free(int mod, unsigned idx) {
     if ((unsigned) mod >= mod_next_cap || idx >= CTX_MAX)
         return;
@@ -4352,8 +4379,12 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
         return JIT_LATER;
     }
     unsigned idx = 0;
-    if (!r && reg_table)
-        idx = mod_tables_fit(mod) ? idx_take(mod) : CTX_MAX;
+    if (!r && reg_table) {
+        bool fit = mod_tables_fit(mod);
+        idx = fit ? idx_take(mod) : CTX_MAX;
+        if (fit && idx >= CTX_MAX)
+            idx_ran_out();
+    }
     pthread_mutex_unlock(&reg_lock);
     if (r) {
         bool native = reg_install(b, ctx, r);
@@ -5144,6 +5175,10 @@ size_t jit_describe(char *buf, size_t size) {
             (unsigned long long) st_flushes, region_how);
     else if (region == NULL && region_how[0] != '\0')
         OUT("code region: none: %s\n", region_how);
+    if (on && !images_only)
+        OUT("translation indices: a module's %u all taken at %llu translations (the oldest arena but the one in "
+            "use evicted then, its translations' indices free; none: the block runs as gadgets)\n", CTX_MAX,
+            (unsigned long long) st_idx_out);
     OUT("AOT: %s (echo on|off > /proc/ish/jit; affects blocks compiled afterwards, i.e. new processes)\n",
         aot_off ? "off" : "on");
     OUT("blocks translated or looked up: %llu, AOT installs: %llu (moved: %llu, with pc-relative immediates "
