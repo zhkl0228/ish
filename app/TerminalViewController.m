@@ -100,12 +100,14 @@
 // What the column's two middle keys are, by the program in the foreground
 // (columnProfileForSession:): tab and / for a shell, an AI agent and most
 // programs; : and / for vi; space and q for a pager. An AI agent's pad and
-// Ctrl-C key are its up and down arrows instead (columnKeysAlways).
+// Ctrl-C key are its up and down arrows instead (columnKeysAlways). top's
+// first key is q, its quit, where esc is for the others (columnKeysAlways).
 typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
     ColumnKeyProfileDefault,
     ColumnKeyProfileEditor,
     ColumnKeyProfilePager,
     ColumnKeyProfileAgent,
+    ColumnKeyProfileTop,
 };
 
 @interface TerminalViewController () <UIGestureRecognizerDelegate, TabBarViewDelegate, ClipboardShelfDelegate>
@@ -178,9 +180,9 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // keys in it without a key's color of their own, until pressed, a hairline
 // between each two (ColumnKeysView). Hidden with none of its keys shown.
 @property UIVisualEffectView *columnKeysGlass;
-// With the keyboard down: esc and return whatever runs
-// (columnKeysEveryProfile), the profile's two keys (columnProfileKeys) and two
-// more by the profile (columnKeysAlways): the
+// With the keyboard down: return whatever runs (columnKeysEveryProfile),
+// the profile's two keys (columnProfileKeys) and three more by the profile
+// (columnKeysAlways): esc (for top its quit, q), the
 // arrows' pad and Ctrl-C, or for an AI agent the up and down arrows, the up
 // one Ctrl-C held: there the prompt's history and a menu's choices go up and
 // down more often than what runs is interrupted, and the pad's up and down
@@ -1453,7 +1455,9 @@ static const CGFloat kColumnKeysSpacing = 4;
 static const CGFloat kColumnKeysBottom = 24;
 
 // One over another right under the column's meters, on their middle, in a
-// capsule of glass: esc; tab, for a shell, an AI agent and most programs;
+// capsule of glass: esc, or for top its quit, q, in esc's place (2026-11-29,
+// the person's wish: top quits on q, takes no esc); tab, for a shell, an AI
+// agent and most programs;
 // return, toward the column's middle, where the thumb of the hand holding
 // the phone reaches it more easily than at the capsule's end, where it was;
 // : for vi, space and q for a pager; the arrows' pad (arrowPadKey) and Ctrl-C,
@@ -1493,6 +1497,9 @@ static const CGFloat kColumnKeysBottom = 24;
              send:^{ [weakSelf.termView insertSequence:@"\x15"]; }];
     BarButton *quit = [self columnKeyNamed:@"q" name:NSLocalizedString(@"Q", @"The column's q key (a pager's quit), read aloud")];
     [quit addTarget:self action:@selector(pressColumnText:) forControlEvents:UIControlEventTouchUpInside];
+    // top's quit, first, where esc is for the others
+    BarButton *topQuit = [self columnKeyNamed:@"q" name:NSLocalizedString(@"Q", @"The column's q key (a pager's quit), read aloud")];
+    [topQuit addTarget:self action:@selector(pressColumnText:) forControlEvents:UIControlEventTouchUpInside];
     BarButton *pad = [self arrowPadKey];
     BarButton *interrupt = [self columnKeyNamed:@"⌃C" name:NSLocalizedString(@"Control-C", @"The column's Ctrl-C key, read aloud")];
     [interrupt addTarget:self action:@selector(pressInterrupt:) forControlEvents:UIControlEventTouchUpInside];
@@ -1509,8 +1516,8 @@ static const CGFloat kColumnKeysBottom = 24;
     BarButton *enter = [self columnKey:@"return" name:NSLocalizedString(@"Return", @"The column's return key, read aloud")];
     [enter addTarget:self action:@selector(pressReturn:) forControlEvents:UIControlEventTouchUpInside];
 
-    ColumnKeysView *keys = [[ColumnKeysView alloc] initWithArrangedSubviews:@[escape, tab, enter, colon, space, quit, pad,
-                                                                              interrupt, previous, next, slash]];
+    ColumnKeysView *keys = [[ColumnKeysView alloc] initWithArrangedSubviews:@[escape, topQuit, tab, enter, colon, space,
+                                                                              quit, pad, interrupt, previous, next, slash]];
     keys.axis = UILayoutConstraintAxisVertical;
     keys.spacing = kColumnKeysSpacing;
     keys.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1522,18 +1529,20 @@ static const CGFloat kColumnKeysBottom = 24;
     [self.view addSubview:glass];
     self.columnKeys = keys;
     self.columnKeysGlass = glass;
-    self.columnKeysEveryProfile = @[escape, enter];
+    self.columnKeysEveryProfile = @[enter];
     self.columnProfileKeys = @{
         @(ColumnKeyProfileDefault): @[tab, slash],
         @(ColumnKeyProfileEditor): @[colon, slash],
         @(ColumnKeyProfilePager): @[space, quit],
         @(ColumnKeyProfileAgent): @[tab, slash],
+        @(ColumnKeyProfileTop): @[tab, slash],
     };
     self.columnKeysAlways = @{
-        @(ColumnKeyProfileDefault): @[pad, interrupt],
-        @(ColumnKeyProfileEditor): @[pad, interrupt],
-        @(ColumnKeyProfilePager): @[pad, interrupt],
-        @(ColumnKeyProfileAgent): @[previous, next],
+        @(ColumnKeyProfileDefault): @[escape, pad, interrupt],
+        @(ColumnKeyProfileEditor): @[escape, pad, interrupt],
+        @(ColumnKeyProfilePager): @[escape, pad, interrupt],
+        @(ColumnKeyProfileAgent): @[escape, previous, next],
+        @(ColumnKeyProfileTop): @[topQuit, pad, interrupt],
     };
     self.columnKeysUp = @[escape, tab];
     // The keys in their capsule, kColumnKeysInset from its ends. Its room, as
@@ -1846,9 +1855,9 @@ static NSString *ArrowGlyph(char direction) {
 // The profile of what runs in a session: a pager's while any program of its
 // foreground job is one (git log's less), else vi's while one is vi (an
 // agent's editor for its prompt too), else an AI agent's while one is, else
-// the default; the default too where the keys are not to follow. The agents
-// by their names as they run: claude's own, and kimi's process title (node,
-// then MainThread as it starts, then kimi-code).
+// top's while it runs, else the default; the default too where the keys are
+// not to follow. The agents by their names as they run: claude's own, and
+// kimi's process title (node, then MainThread as it starts, then kimi-code).
 - (ColumnKeyProfile)columnProfileForSession:(TerminalSession *)session {
     if (!UserPreferences.shared.columnKeysFollowProgram)
         return ColumnKeyProfileDefault;
@@ -1876,6 +1885,8 @@ static NSString *ArrowGlyph(char direction) {
     for (NSString *program in programs)
         if ([agents containsObject:program])
             return ColumnKeyProfileAgent;
+    if ([programs containsObject:@"top"])
+        return ColumnKeyProfileTop;
     return ColumnKeyProfileDefault;
 }
 
