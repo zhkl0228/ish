@@ -14,10 +14,15 @@
 #   - what they are recorded from changed: a workload, the list of images,
 #     the recording scripts or gen.py (recording_inputs.py), as when Claude
 #     Code's workload came to run it with JavaScriptCore's JIT off
+#   - the root is to be built again: tools/build-rootfs.sh (its packages, the
+#     Alpine release) is not what the lock's root was built from (its
+#     rootfs.built_from), as when the GNU tools came in place of busybox's
+#     applets (2026-11-29)
 #
 # The root is the one the lock's set ships (its musl is the app's), fetched
-# from the server. A new root comes in by hand: put it at
-# deps/rootfs/arm64-root.tar.gz, then record_app_images.sh and
+# from the server; or, tools/build-rootfs.sh another, one built with it here,
+# published with the images recorded on it. One of one's own comes in by
+# hand: put it at deps/rootfs/arm64-root.tar.gz, then record_app_images.sh and
 # publish_app_images.py --upload (benchmark/aojit/README.md).
 #
 # usage: benchmark/aojit/ci_app_images.sh [--force | --check]
@@ -40,17 +45,26 @@ esac
 say() { printf '\n== %s\n' "$*"; }
 field() { python3 -c "import json, sys; d = json.load(open('$lock')); print(eval(sys.argv[1]))" "$1"; }
 
-say "the root of the lock's set ($(field "d['set']"))"
-url=$(field "d['base_url'] + '/' + d['set'] + '/' + d['rootfs']['file']")
-mkdir -p deps/rootfs
-curl -sSf --retry 3 -o deps/rootfs/arm64-root.tar.gz "$url"
-[ "$(sha256sum deps/rootfs/arm64-root.tar.gz | cut -d' ' -f1)" = "$(field "d['rootfs']['sha256']")" ] ||
-    { echo "❌ $url is not the lock's root (sha256)"; exit 1; }
-
 say "the recording ish ($jit)"
 [ -f "$jit/build.ninja" ] ||
     CC=${CC:-clang} meson setup "$jit" -Djit=true -Djit_emit=true -Dbuildtype=release
-ninja -C "$jit" ish tools/fakefsify
+ninja -C "$jit" ish tools/fakefsify tools/unfakefsify
+
+# what the root is built from now (publish_app_images.py's build_rootfs_hash()),
+# and what the lock's was ("none": a lock from before it was kept)
+root_from=$(sha256sum tools/build-rootfs.sh | cut -c1-16)
+locked_from=$(field "d['rootfs'].get('built_from', 'none')")
+mkdir -p deps/rootfs
+if [ "$root_from" = "$locked_from" ] || [ -n "$check" ]; then
+    say "the root of the lock's set ($(field "d['set']"))"
+    url=$(field "d['base_url'] + '/' + d['set'] + '/' + d['rootfs']['file']")
+    curl -sSf --retry 3 -o deps/rootfs/arm64-root.tar.gz "$url"
+    [ "$(sha256sum deps/rootfs/arm64-root.tar.gz | cut -d' ' -f1)" = "$(field "d['rootfs']['sha256']")" ] ||
+        { echo "❌ $url is not the lock's root (sha256)"; exit 1; }
+else
+    say "a root built again: tools/build-rootfs.sh is $root_from, the lock's root was built from $locked_from"
+    tools/build-rootfs.sh "$jit" deps/rootfs/arm64-root.tar.gz
+fi
 rm -rf "$root" "$root.ready"
 "$jit/tools/fakefsify" deps/rootfs/arm64-root.tar.gz "$root"
 guest() { "$jit/ish" -f "$root" "$@"; }
@@ -72,7 +86,7 @@ for line in sys.stdin:
 assert set(found) == want, found
 print(' '.join('%s=%s' % i for i in sorted(found.items())))")
 inputs=$(python3 benchmark/aojit/recording_inputs.py)
-now="abi=$abi @anthropic-ai/claude-code=$claude @moonshot-ai/kimi-code=$kimi $apk inputs=$inputs"
+now="abi=$abi @anthropic-ai/claude-code=$claude @moonshot-ai/kimi-code=$kimi $apk inputs=$inputs root=$root_from"
 # a package a lock of before it had no image of is "none", and so are the
 # inputs of a lock from before they were kept: recorded again
 recorded=$(python3 -c "
@@ -84,7 +98,7 @@ print(' '.join(['abi=' + d['abi'], '@anthropic-ai/claude-code=' + r['npm']['@ant
                ['%s=%s' % (p, r['apk'].get(p, 'none'))
                 for p in sorted(['nodejs', 'openjdk25-jdk', 'maven', 'python3', 'openssh-client-default', 'git',
                                  'github-cli'])] +
-               ['inputs=' + r.get('inputs', 'none')]))")
+               ['inputs=' + r.get('inputs', 'none'), 'root=' + d['rootfs'].get('built_from', 'none')]))")
 echo "now:      $now"
 echo "recorded: $recorded"
 if [ "$now" = "$recorded" ] && [ -z "$force" ]; then

@@ -24,6 +24,8 @@ on:
       - 'tools/jit_aot/**'
       - 'benchmark/aojit/**'
       - '.github/workflows/aot-images.yml'
+      # the root the images are recorded on, built again when it changes
+      - 'tools/build-rootfs.sh'
   schedule:
     # new versions of Claude Code, Kimi Code and Alpine's packages: 04:00 in China
     - cron: '0 20 * * *'

@@ -19,7 +19,10 @@
     "busybox (the root's commands:",
     "ls, grep, sed, find and the rest of what a session runs), ssh (git over ssh) and libcrypto (ssh's",
     "and TLS's) came in 2026-11-24; ssh's and libcrypto's workloads talk to an sshd in an ish of its",
-    "own, on a root of its own (sshd: its packages, and the images that need it)."
+    "own, on a root of its own (sshd: its packages, and the images that need it). The root's GNU",
+    "tools came in place of busybox's applets on 2026-11-29 (tools/build-rootfs.sh): coreutils (one",
+    "binary the commands link to), grep, sed, find and gawk, recorded from busybox's workload, whose",
+    "commands they are now; busybox's image keeps ash and the applets none of them has."
   ],
   "packages": {
     "apk": ["python3", "nodejs", "npm", "openjdk25-jdk", "maven", "openssh-client", "openssh-keygen", "openssl",
@@ -35,6 +38,11 @@
     "bash": {"module": "/bin/bash", "workload": "app/bash_train.sh"},
     "python": {"module": "libpython3", "workload": "app/python_train.sh"},
     "busybox": {"module": "/bin/busybox", "workload": "busybox/busybox_train.sh"},
+    "coreutils": {"module": "/bin/coreutils", "workload": "busybox/busybox_train.sh"},
+    "grep": {"module": "/bin/grep", "workload": "busybox/busybox_train.sh"},
+    "sed": {"module": "/bin/sed", "workload": "busybox/busybox_train.sh"},
+    "find": {"module": "/usr/bin/find", "workload": "busybox/busybox_train.sh"},
+    "gawk": {"module": "/usr/bin/gawk", "workload": "busybox/busybox_train.sh"},
     "ssh": {"module": "/usr/bin/ssh", "workload": "ssh/ssh_train.sh"},
     "crypto": {"module": "libcrypto.so", "workload": "app/crypto_train.sh"},
     "git": {"module": "/usr/bin/git", "workload": "app/git_train.sh"},

@@ -83,6 +83,11 @@ ssh) and libcrypto (ssh's, and TLS's) came in the same day (`guest/busybox/busyb
 sshd that `record_app_images.sh` starts in an ish of its own, on a root of its own (images-app.json's
 `sshd`: its packages and port, and the images that need it), with the recording root's client keys.
 
+The root's GNU tools came in place of busybox's applets on 2026-11-29 (`tools/build-rootfs.sh`: the
+options scripts and agents' commands take for granted): coreutils (`/bin/coreutils`, one binary
+the commands link to), grep, sed, find and gawk have images recorded from busybox's workload, whose
+commands they are now; busybox's keeps ash (`/bin/sh`) and the applets none of them has.
+
 ### Published sets: what a clone of the repository builds with
 
 The app links a published set of them, with nothing to do but build: `app-images.lock.json` names
@@ -105,7 +110,9 @@ CI keeps the set current (`.github/workflows/aot-images.yml`, `ci_app_images.sh`
 changes ish's abi or what the images are recorded from (a workload, `images-app.json`, the
 recording scripts or `gen.py`: `recording_inputs.py`'s hash, kept in the lock), and every day for
 new versions of Claude Code, Kimi Code and Alpine's nodejs, openjdk25-jdk, maven, python3 and ssh,
-it records on the lock's root, publishes, commits the new lock, xcconfig and versions to master
+it records on the lock's root (or on one built again, when `tools/build-rootfs.sh` is not what the
+lock's was built from: the lock's `rootfs.built_from`, its hash), publishes, commits the new lock,
+xcconfig and versions to master
 with the app's build number one more (`CURRENT_PROJECT_VERSION`), and runs the app's build
 (`ci.yml`) on it, which publishes that build's ipa; a pull request instead when that commit cannot go onto
 master as it is then. The server keeps the set master's lock names and

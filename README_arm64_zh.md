@@ -199,7 +199,8 @@ fakefs_bind_mount("/host/path/to/data", "/mnt/data", /*read_only=*/true);
 
 ### 5. Rootfs 管理
 
-- **Alpine 3.24 aarch64**，自带完整 apk 包管理器（`tools/build-rootfs.sh`），只预装日常工具；
+- **Alpine 3.24 aarch64**，自带完整 apk 包管理器（`tools/build-rootfs.sh`），只预装日常工具，
+  其中 coreutils、grep、sed、findutils、gawk、diffutils、less、tar、file 用 GNU 版，代替 busybox 的同名命令；
   开发工具需要时用 `ish-install` 安装（Python、Node.js 和 Claude Code、Go、Java、C/C++、clang、
   Redis 和 MariaDB），可以全装，也可以按组装（`ish-install go python`；`ish-install -l` 列出分组）。
   App 更新带来按新版本录制的 AOT 镜像后，每个登录 shell 都会列出版本对不上、镜像只能部分命中的程序，

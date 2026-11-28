@@ -54,11 +54,12 @@ STAGE = os.path.join(REPO, 'build', 'aot-publish')
 
 BASE_URL = 'https://hk.gzmtx.cn/ish-aot'
 HOST = 'ish-aot@hk.gzmtx.cn'
-# The apk packages whose builds the images serve (musl under all of them; bash, busybox and
-# libcrypto3 with the root, python3 from ish-install, openssh-client-default's ssh, git and
+# The apk packages whose builds the images serve (musl under all of them; bash, busybox,
+# libcrypto3 and the GNU tools in place of busybox's applets (coreutils, grep, sed, findutils'
+# find, gawk) with the root, python3 from ish-install, openssh-client-default's ssh, git and
 # github-cli's gh from apk)
 APK = ['musl', 'nodejs', 'openjdk25-jdk', 'maven', 'bash', 'python3', 'busybox', 'openssh-client-default',
-       'libcrypto3', 'git', 'github-cli']
+       'libcrypto3', 'git', 'github-cli', 'coreutils', 'grep', 'sed', 'findutils', 'gawk']
 # Of them, those of whose code an image is: maven is Java's, which the JVM runs (openjdk25-jdk's
 # libjvm, whose image it is)
 APK_SERVED = [p for p in APK if p != 'maven']
@@ -99,6 +100,23 @@ def recorded_versions(ish, root, packages):
         modules = (prefix or '/usr/local') + '/lib/node_modules'
         npm[package] = json.loads(guest(ish, root, 'cat %s/%s/package.json' % (modules, package)))['version']
     return apk, npm
+
+
+def build_rootfs_hash():
+    """What a root is built from: tools/build-rootfs.sh (its packages, the Alpine release), as
+    ci_app_images.sh hashes it (sha256sum's first 16 digits)."""
+    return sha256(os.path.join(REPO, 'tools', 'build-rootfs.sh'))[:16]
+
+
+def root_built_from(root_sha):
+    """tools/build-rootfs.sh's hash the root was built from (the lock's rootfs.built_from):
+    ci_app_images.sh builds the root again when the script is another. The lock's root, fetched
+    (its sha256 the lock's), was built from what the lock says; another, from the script as it
+    is now."""
+    lock = json.load(open(LOCK))
+    if lock['rootfs']['sha256'] == root_sha:
+        return lock['rootfs'].get('built_from', 'none')
+    return build_rootfs_hash()
 
 
 def abi_of(ish, root):
@@ -166,7 +184,9 @@ def main():
     abi = abi_of(ish, root)
     apk, npm = recorded_versions(ish, root, listing['packages'])
 
-    files = {'rootfs': {'file': 'arm64-root.tar.gz', 'sha256': sha256(ROOTFS), 'size': os.path.getsize(ROOTFS)}}
+    root_sha = sha256(ROOTFS)
+    files = {'rootfs': {'file': 'arm64-root.tar.gz', 'sha256': root_sha, 'size': os.path.getsize(ROOTFS),
+                        'built_from': root_built_from(root_sha)}}
     images = {}
     for name, path in objects.items():
         images[name] = {'module': listing['images'][name]['module'], 'object': os.path.basename(path),

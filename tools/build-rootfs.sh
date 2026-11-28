@@ -34,6 +34,13 @@ PACKAGES=(
     # captures what iSH's processes send and receive (tcpdump -i any), which
     # the app makes up from their socket calls (kernel/netcap.c)
     tcpdump
+    # The GNU tools in place of busybox's applets of them: the options that
+    # scripts and AI agents' commands take for granted (ls --time-style,
+    # grep -P, find -printf, date -d, stat -c, sort -V, sed's and tar's own),
+    # where busybox's said "unrecognized option" (2026-11-29). coreutils is one
+    # binary (/bin/coreutils) the commands link to; busybox stays /bin/sh
+    # (ash) and the applets none of these have.
+    coreutils findutils grep sed gawk diffutils less tar file
 )
 
 [ $# -eq 2 ] || { sed -n '2,16p' "$0"; exit 2; }
