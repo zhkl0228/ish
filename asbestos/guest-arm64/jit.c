@@ -2765,6 +2765,11 @@ static void emit_chain_outlined(struct em *e, struct fiber_block *b, unsigned lo
     if (link >= 0 && link < 2) e->link_at[link] = (int) site;
     put(e, LINK_UNSET); put(e, 0);                                     // literal: target - branch
     patch_here(e, site);
+    // where STUB_GENERIC was entered from, for a fault there (fault_ctx_report:
+    // 2026-11-29 on the device, x9 0, the slot read never set in the context
+    // the code ran with, and nothing told which code it was); the stub's first
+    // write of x10 comes after its first load
+    put(e, 0x1000000Au);                                               // adr x10, .
     emit_to_stub(e, STUB_GENERIC);
     if (to_poke != ~0u) {
         patch_here(e, to_poke);
@@ -3726,7 +3731,7 @@ void ish_aot_register(const struct aot_module *m) {
 
 // Bump whenever the code emitted for some guest instruction, stub or exit
 // changes: images made before would still pass every other check.
-#define JIT_CODE_VERSION 22
+#define JIT_CODE_VERSION 23
 
 // Everything the emitted code bakes in besides the gadgets it names: the
 // conventions, the struct layouts it loads from and the TLB / block cache
@@ -4638,7 +4643,29 @@ static size_t fault_ctx_report(char *buf, size_t size, const struct cpu_state *c
             (void *) own);
     }
 
-    // the translation at pc: the registry's segment starting nearest below it
+    // The code that ran: at pc, or, a fault at an arena's STUB_GENERIC (which
+    // a `b` enters), the chain site its x10 says (emit_chain_outlined()'s
+    // adr), or the refused path's w10 (idx << 2 | link) that came through it
+    uintptr_t at = unknown_fault.pc;
+    for (unsigned k = 0; k < n_arenas; k++) {
+        if (arena_stubs[k][STUB_GENERIC] != unknown_fault.pc)
+            continue;
+        uintptr_t x10 = (uintptr_t) unknown_fault.host[10];
+        if (x10 >= (uintptr_t) region && x10 < (uintptr_t) region + region_size) {
+            at = x10;
+            unsigned ka = arena_of((const uint8_t *) x10);
+            OUT("  STUB_GENERIC of arena %u, entered from %#lx (x10: the chain site's adr), in arena %u, "
+                "which %s code; %llu arenas evicted so far\n", k, (unsigned long) x10, ka,
+                atomic_load(&arena_held[ka]) ? "may have" : "has no (evicted)",
+                (unsigned long long) atomic_load(&st_evictions));
+        } else {
+            OUT("  STUB_GENERIC of arena %u, entered with x10 %#lx, no code address: the refused path's "
+                "(idx %lu, link %lu)\n", k, (unsigned long) x10, (unsigned long) (x10 >> 2), (unsigned long) (x10 & 3));
+        }
+        break;
+    }
+
+    // the translation at it: the registry's segment starting nearest below it
     const struct reg_entry *tr = NULL;
     uintptr_t seg = 0;
     unsigned tr_mod = 0, tr_idx = 0, tr_nseg = 0;
@@ -4648,7 +4675,7 @@ static size_t fault_ctx_report(char *buf, size_t size, const struct cpu_state *c
         for (const struct reg_entry *r = reg_table[i]; r != NULL; r = r->next)
             for (unsigned s = 0; s < r->nseg; s++) {
                 uintptr_t c = (uintptr_t) r->seg[s].code;
-                if (c <= unknown_fault.pc && c > seg) {
+                if (c <= at && c > seg) {
                     seg = c;
                     tr = r;
                 }
@@ -4662,8 +4689,9 @@ static size_t fault_ctx_report(char *buf, size_t size, const struct cpu_state *c
     pthread_mutex_unlock(&reg_lock);
     if (tr != NULL) {
         jit_module_path((int) tr_mod, path, sizeof(path));
-        OUT("  translation: module %u %s, file offset %#llx, slot %u, %u segments; pc %#lx past its segment's start\n",
-            tr_mod, path, (unsigned long long) tr_off, tr_idx, tr_nseg, (unsigned long) (unknown_fault.pc - seg));
+        OUT("  translation: module %u %s, file offset %#llx, slot %u, %u segments; %#lx past its segment's start%s\n",
+            tr_mod, path, (unsigned long long) tr_off, tr_idx, tr_nseg, (unsigned long) (at - seg),
+            found && (int) tr_mod != mod ? " (not the context's module)" : "");
     } else {
         OUT("  translation: none of the registry's\n");
     }
@@ -4697,6 +4725,33 @@ static size_t fault_ctx_report(char *buf, size_t size, const struct cpu_state *c
             ev->kind < 3 ? kinds[ev->kind] : "?", (void *) ev->b, (unsigned long long) ev->addr);
     }
     OUT("%s\n  (%u of them of this context)\n", shown == 0 ? " none" : "", for_ctx);
+    // the same slot in the other contexts: which installed the translation
+    shown = 0;
+    OUT("  slot %ld in other contexts, newest first:", idx);
+    for (uint64_t k = 0; k < span && shown < 8; k++) {
+        const struct slot_event *ev = &slot_events[(total - 1 - k) % SLOT_EVENTS];
+        if ((uintptr_t) ev->ctx == x29 || ev->idx != (uint32_t) idx)
+            continue;
+        shown++;
+        int emod = -1;
+        uint64_t ebase = 0;
+        const struct asbestos *eof = NULL;
+        pthread_mutex_lock(&ctx_lock);
+        for (struct ctx_node *c = all_ctxs; c != NULL; c = c->all_next) {
+            if (c->ctx != ev->ctx)
+                continue;
+            emod = c->mod;
+            ebase = c->base;
+            eof = c->asbestos;
+            break;
+        }
+        pthread_mutex_unlock(&ctx_lock);
+        OUT("\n    %llu ms ago: %s by block %p (guest %#llx), context %p: module %d at %#llx, address space %p%s",
+            (unsigned long long) (now - ev->ms), ev->kind < 3 ? kinds[ev->kind] : "?", (void *) ev->b,
+            (unsigned long long) ev->addr, (void *) ev->ctx, emod, (unsigned long long) ebase, (void *) eof,
+            eof == own ? " (the faulting thread's)" : "");
+    }
+    OUT("%s\n", shown == 0 ? " none" : "");
 #undef OUT
     return n;
 }
