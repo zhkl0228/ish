@@ -700,6 +700,11 @@ enum {
 // any (emit_chain_ex()), and what a recording's header has (it uses that
 // arena alone).
 static uintptr_t arena_stubs[ARENAS_MAX][NSTUBS];
+// What STUB_GENERIC loads from when the successor x9 names is not the one the
+// running translation expects (make_stubs()): no page of the host's (iOS
+// keeps the low 4 GB unmapped), so the load faults with x8 and the address
+// both this, which fault_ctx_report() takes for the check's
+#define CHAIN_BAD 0xC4A10000ul
 static uintptr_t stubs[NSTUBS];
 static struct rec_seg *stub_rec[NSTUBS];
 #define exit_stub stubs[STUB_EXIT]
@@ -2688,6 +2693,34 @@ static void make_stubs(unsigned k) {
         memset(e, 0, sizeof(*e));
         e->link_at[0] = e->link_at[1] = -1;
         if (id == STUB_GENERIC) {
+            // First the successor x9 names against the one the running
+            // translation's block expects there (w10 = idx << 2 | link, from
+            // both ways in): the slot's block's jump_ip[link] before it was
+            // chained, the guest address it goes to (gen.c's fake ip, bit 63
+            // set), which a chain only ever points at a block of (the run
+            // loop's, fiber_block_hot()). Claude Code was killed by a JIT
+            // fault here, x9 0 (858, twice), and once (859) its GC thread's
+            // bl to __aarch64_ldadd4_acq_rel ran DFG's SpeculativeJIT::allocate
+            // instead, x0 the call's -1: the chain took it elsewhere, and
+            // nothing told till the code it ran there faulted. Any other: a
+            // fault at the ldr of CHAIN_BAD, which fault_ctx_report() tells
+            // of (the slot, its block, what it expects, what x9 names).
+            int jo = (int) offsetof(struct fiber_block, old_jump_ip);
+            put(e, 0x1200054Bu);                                                         // and w11, w10, #3
+            put(e, 0x7100097Fu);                                                         // cmp w11, #2
+            unsigned go = e->n; put(e, 0x54000000u);                                     // b.eq go (no jump_ip slot)
+            unsigned bad1 = e->n; put(e, 0xB4000009u);                                   // cbz x9, bad
+            put(e, 0x53027D4Cu);                                                         // lsr w12, w10, #2
+            put(e, 0x8B0C03ACu | CTX_SLOT_LOG2 << 10);                                   // add x12, x29, x12, lsl #5
+            put(e, 0xF9400000u | ((CTX_BLK / 8) << 10) | (12u << 5) | 12);               // ldr x12, [x12, #CTX_BLK]
+            unsigned bad2 = e->n; put(e, 0xB400000Cu);                                   // cbz x12, bad
+            put(e, 0x8B0B0D8Cu);                                                         // add x12, x12, x11, lsl #3
+            put(e, 0xF9400000u | ((uint32_t) (jo / 8) << 10) | (12u << 5) | 12);         // ldr x12, [x12, #old_jump_ip]
+            put(e, 0xF8400000u | ((uint32_t) (boff & 0x1ff) << 12) | (9u << 5) | 11);    // ldur x11, [x9, #addr-code]
+            put(e, 0xCA0B018Cu);                                                         // eor x12, x12, x11
+            put(e, 0xD370BD8Cu);                                                         // lsl x12, x12, #16 (bit 63 out)
+            unsigned bad3 = e->n; put(e, 0xB500000Cu);                                   // cbnz x12, bad
+            patch_here(e, go);
             put(e, 0xF8400000u | ((uint32_t) (ne & 0x1ff) << 12) | (9u << 5) | 8);       // ldur x8, [x9, #native_entry-code]
             unsigned slow = e->n; put(e, 0xB4000008u);                                   // cbz x8, slow
             enter_native(e);
@@ -2696,6 +2729,11 @@ static void make_stubs(unsigned k) {
             put(e, 0xF9000000u | ((CPU_pc / 8) << 10) | (1u << 5) | 11);                 // str x11, [x1, #pc]
             put(e, 0xAA0903FCu);                                                         // mov x28, x9
             emit_native_dispatch_ex(e, true);
+            patch_here(e, bad1);
+            patch_here(e, bad2);
+            patch_here(e, bad3);
+            put(e, 0xD2A00008u | (uint32_t) (CHAIN_BAD >> 16) << 5);                     // movz x8, #CHAIN_BAD >> 16, lsl #16
+            put(e, 0xF9400108u);                                                         // ldr x8, [x8]
         } else if (id == STUB_POKE) {
             put(e, 0xF8400000u | ((uint32_t) (boff & 0x1ff) << 12) | (9u << 5) | 11);    // ldur x11, [x9, #addr-code]
             put(e, 0xF9000000u | ((CPU_pc / 8) << 10) | (1u << 5) | 11);                 // str x11, [x1, #pc]
@@ -2765,18 +2803,18 @@ static void emit_chain_outlined(struct em *e, struct fiber_block *b, unsigned lo
     if (link >= 0 && link < 2) e->link_at[link] = (int) site;
     put(e, LINK_UNSET); put(e, 0);                                     // literal: target - branch
     patch_here(e, site);
-    // where STUB_GENERIC was entered from, for a fault there (fault_ctx_report:
-    // 2026-11-29 on the device, x9 0, the slot read never set in the context
-    // the code ran with, and nothing told which code it was); the stub's first
-    // write of x10 comes after its first load
-    put(e, 0x1000000Au);                                               // adr x10, .
+    // the slot and the link, which STUB_GENERIC checks its successor by, and a
+    // fault there tells of (fault_ctx_report()), as the unchained path has
+    uint32_t p = e->idx << 2 | (link >= 0 && link < 2 ? (uint32_t) link : 2u);
+    put(e, 0x5280000Au | (p & 0xffff) << 5);                          // movz w10, #p
+    if (p >> 16)
+        put(e, 0x72A0000Au | (p >> 16) << 5);                          // movk w10, #p >> 16, lsl #16
     emit_to_stub(e, STUB_GENERIC);
     if (to_poke != ~0u) {
         patch_here(e, to_poke);
         emit_to_stub(e, STUB_POKE);
     }
     patch_here(e, to_unch);
-    uint32_t p = e->idx << 2 | (link >= 0 && link < 2 ? (uint32_t) link : 2u);
     put(e, 0x5280000Au | (p & 0xffff) << 5);                          // movz w10, #p
     if (p >> 16)
         put(e, 0x72A0000Au | (p >> 16) << 5);                          // movk w10, #p >> 16, lsl #16
@@ -3731,7 +3769,7 @@ void ish_aot_register(const struct aot_module *m) {
 
 // Bump whenever the code emitted for some guest instruction, stub or exit
 // changes: images made before would still pass every other check.
-#define JIT_CODE_VERSION 23
+#define JIT_CODE_VERSION 24
 
 // Everything the emitted code bakes in besides the gadgets it names: the
 // conventions, the struct layouts it loads from and the TLB / block cache
@@ -4606,6 +4644,19 @@ static long fault_slot_read(void) {
     return (long) ((off - CTX_BLK) / CTX_SLOT);
 }
 
+// n bytes from p, if they are readable: a block a stale chain names may be
+// freed, its memory gone, where a load would fault in the report itself
+// (write() says EFAULT instead)
+static bool read_safe(void *dst, const void *p, size_t n) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static int fds[2] = {-1, -1};
+    pthread_mutex_lock(&lock);
+    bool ok = (fds[0] >= 0 || pipe(fds) == 0) && write(fds[1], p, n) == (ssize_t) n &&
+              read(fds[0], dst, n) == (ssize_t) n;
+    pthread_mutex_unlock(&lock);
+    return ok;
+}
+
 // What the native code at the fault ran with and was (PIC): its context (x29)
 // -- module, mapping and address space, against the faulting thread's --, the
 // translation at pc, the slot it read, and that slot's last claims and
@@ -4643,26 +4694,75 @@ static size_t fault_ctx_report(char *buf, size_t size, const struct cpu_state *c
             (void *) own);
     }
 
-    // The code that ran: at pc, or, a fault at an arena's STUB_GENERIC (which
-    // a `b` enters), the chain site its x10 says (emit_chain_outlined()'s
-    // adr), or the refused path's w10 (idx << 2 | link) that came through it
+    // The code that ran: at pc, or, a fault in STUB_GENERIC (its first load,
+    // or its check's CHAIN_BAD, an image's copy of it too), the translation of
+    // the slot its w10 names (idx << 2 | link: the chain site's, or the
+    // refused path's), whose block the slot has
     uintptr_t at = unknown_fault.pc;
-    for (unsigned k = 0; k < n_arenas; k++) {
-        if (arena_stubs[k][STUB_GENERIC] != unknown_fault.pc)
-            continue;
-        uintptr_t x10 = (uintptr_t) unknown_fault.host[10];
-        if (x10 >= (uintptr_t) region && x10 < (uintptr_t) region + region_size) {
-            at = x10;
-            unsigned ka = arena_of((const uint8_t *) x10);
-            OUT("  STUB_GENERIC of arena %u, entered from %#lx (x10: the chain site's adr), in arena %u, "
-                "which %s code; %llu arenas evicted so far\n", k, (unsigned long) x10, ka,
-                atomic_load(&arena_held[ka]) ? "may have" : "has no (evicted)",
-                (unsigned long long) atomic_load(&st_evictions));
+    long stub_idx = -1;
+    bool chain_bad = unknown_fault.addr == CHAIN_BAD && unknown_fault.host[8] == CHAIN_BAD;
+    bool generic = chain_bad;
+    for (unsigned k = 0; !generic && k < n_arenas; k++)
+        generic = arena_stubs[k][STUB_GENERIC] == unknown_fault.pc;
+    if (generic) {
+        uint32_t p = (uint32_t) unknown_fault.host[10];
+        unsigned link = p & 3;
+        stub_idx = (long) (p >> 2);
+        OUT("  STUB_GENERIC%s, slot %ld, link %u; %llu arenas evicted so far\n",
+            chain_bad ? "'s check: x9 names another successor than the slot's block expects" : "", stub_idx, link,
+            (unsigned long long) atomic_load(&st_evictions));
+        struct fiber_block owner_copy, to_copy;
+        const struct fiber_block *owner = NULL, *to = NULL;
+        unsigned long code0 = 0;
+        if (found && (unsigned long) stub_idx < CTX_MAX)
+            owner = __atomic_load_n(&((const struct jit_ctx *) x29)->slot[stub_idx].blk, __ATOMIC_ACQUIRE);
+        if (owner == NULL) {
+            OUT("  the slot: no block%s\n", found ? "" : " (no context)");
+        } else if (!read_safe(&owner_copy, owner, sizeof(owner_copy)) ||
+                   !read_safe(&code0, (const char *) owner + offsetof(struct fiber_block, code), sizeof(code0))) {
+            OUT("  the slot's block %p: not readable\n", (void *) owner);
         } else {
-            OUT("  STUB_GENERIC of arena %u, entered with x10 %#lx, no code address: the refused path's "
-                "(idx %lu, link %lu)\n", k, (unsigned long) x10, (unsigned long) (x10 >> 2), (unsigned long) (x10 & 3));
+            OUT("  the slot's block %p: guest %#llx, its successors %#llx %#llx, code %#lx%s\n", (void *) owner,
+                (unsigned long long) owner_copy.addr, (unsigned long long) (owner_copy.old_jump_ip[0] & ~(1UL << 63)),
+                (unsigned long long) (owner_copy.old_jump_ip[1] & ~(1UL << 63)), code0,
+                owner_copy.is_jetsam ? ", jetsam" : "");
+            // its translation, below: the registry's, if it is the code region's
+            if (code0 >= (uintptr_t) region && code0 < (uintptr_t) region + region_size)
+                at = (uintptr_t) code0;
         }
-        break;
+        uintptr_t x9 = (uintptr_t) unknown_fault.host[9];
+        if (x9 != 0) {
+            to = (const struct fiber_block *) (x9 - offsetof(struct fiber_block, code));
+            if (read_safe(&to_copy, to, sizeof(to_copy)))
+                OUT("  x9 %#lx: block %p, guest %#llx, context %p%s, slot %u, native entry %#lx%s\n", (unsigned long) x9,
+                    (void *) to, (unsigned long long) to_copy.addr, to_copy.jit_ctx,
+                    (uintptr_t) to_copy.jit_ctx == x29 ? " (this one)" : "", to_copy.jit_idx,
+                    (unsigned long) to_copy.native_entry, to_copy.is_jetsam ? ", jetsam" : "");
+            else
+                OUT("  x9 %#lx: not readable (a block freed, its memory gone)\n", (unsigned long) x9);
+        } else {
+            OUT("  x9 0: no successor\n");
+        }
+        // what became of the two blocks: their claims and releases of slots
+        uint64_t total = atomic_load_explicit(&slot_events_n, memory_order_relaxed);
+        uint64_t span = total < SLOT_EVENTS ? total : SLOT_EVENTS, now = mono_ms();
+        const struct fiber_block *who[2] = {owner, to};
+        for (int w = 0; w < 2; w++) {
+            if (who[w] == NULL || (w == 1 && who[1] == who[0]))
+                continue;
+            unsigned shown = 0;
+            OUT("  block %p's slot claims and releases, newest first:", (void *) who[w]);
+            for (uint64_t k = 0; k < span && shown < 6; k++) {
+                const struct slot_event *ev = &slot_events[(total - 1 - k) % SLOT_EVENTS];
+                if (ev->b != who[w])
+                    continue;
+                shown++;
+                OUT("\n    %llu ms ago: %s slot %u of context %p, as guest %#llx", (unsigned long long) (now - ev->ms),
+                    ev->kind == SLOT_CLAIMED ? "claimed" : ev->kind == SLOT_RELEASED ? "released" : "released (not its)",
+                    ev->idx, (void *) ev->ctx, (unsigned long long) ev->addr);
+            }
+            OUT("%s\n", shown == 0 ? " none" : "");
+        }
     }
 
     // the translation at it: the registry's segment starting nearest below it
@@ -4696,7 +4796,7 @@ static size_t fault_ctx_report(char *buf, size_t size, const struct cpu_state *c
         OUT("  translation: none of the registry's\n");
     }
 
-    long read = fault_slot_read();
+    long read = stub_idx >= 0 ? stub_idx : fault_slot_read();
     if (read >= 0)
         OUT("  the slot it read: %ld, %s\n", read,
             tr != NULL && (unsigned long) read == tr_idx ? "the translation's" : "not the translation's");
@@ -4775,7 +4875,9 @@ size_t jit_take_unknown_fault(char *buf, size_t size, const struct cpu_state *cp
     for (int r = 0; r < 31; r++)
         OUT("%sx%d %#llx", r % 4 == 0 ? "\n   " : " ", r, (unsigned long long) unknown_fault.host[r]);
     OUT("\n");
-    if (pic_on && unknown_fault.area == NULL && n < size)
+    // an image's code too when it is STUB_GENERIC's check (its copy of the stub)
+    bool chain_bad = unknown_fault.addr == CHAIN_BAD && unknown_fault.host[8] == CHAIN_BAD;
+    if (pic_on && (unknown_fault.area == NULL || chain_bad) && n < size)
         n += fault_ctx_report(buf + n, size - n, cpu);
 #undef OUT
     return n;
