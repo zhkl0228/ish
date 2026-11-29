@@ -28,9 +28,9 @@ idevice="${IDEVICE_SRC:-deps/idevice}"
 TARGET=aarch64-apple-ios
 # remote_pairing: pairable_host_*, rp_pairing_file_*; tunnel_tcp_stack:
 # tunnel_create_rppairing; rsd, afc, installation_proxy: the install's;
-# crashreportcopymobile, syslog_relay, screenshotr: the device's crash reports,
+# crashreportcopymobile, syslog_relay, dvt (instruments): the device's crash reports,
 # its system log and its screen, for programs (app/DeviceServices.m)
-FEATURES=remote_pairing,rustcrypto,rsd,tunnel_tcp_stack,afc,installation_proxy,crashreportcopymobile,syslog_relay,screenshotr
+FEATURES=remote_pairing,rustcrypto,rsd,tunnel_tcp_stack,afc,installation_proxy,crashreportcopymobile,syslog_relay,dvt
 
 # A checkout's commit and what its working tree changed of it, untracked
 # files included (app/StikJIT/build.sh's)

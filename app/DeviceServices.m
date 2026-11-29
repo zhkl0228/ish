@@ -9,7 +9,7 @@
 //  wait, as its error, and the call goes on, its result dropped.
 //
 
-#import <UIKit/UIKit.h>
+#import <Foundation/Foundation.h>
 #import <arpa/inet.h>
 #import <netinet/in.h>
 #import "BuiltinJIT.h"
@@ -129,29 +129,37 @@ static int TakeDeviceScreenshot(void **png, size_t *size) {
         int result = Connect("the screen", &adapter, &handshake);
         if (result < 0)
             return result;
-        ScreenshotrClientHandle *client = NULL;
-        ScreenshotData shot = {0};
-        IdeviceFfiError *error = screenshotr_connect_rsd(adapter, handshake, &client);
+        // instruments' screenshot service (DVT), as idevice's own screenshot
+        // tool takes it through RSD: the device has no screenshotr there
+        // (com.apple.screenshotr.shim.remote: ServiceNotFound, 2026-11-29)
+        RemoteServerHandle *server = NULL;
+        ScreenshotClientHandle *client = NULL;
+        uint8_t *bytes = NULL;
+        size_t length = 0;
+        IdeviceFfiError *error = remote_server_connect_rsd(adapter, handshake, &server);
         if (error != NULL) {
-            result = Failed("the screen", "screenshotr not reached", error);
-        } else if ((error = screenshotr_take_screenshot(client, &shot)) != NULL) {
-            result = Failed("the screen", "screenshotr took none", error);
+            result = Failed("the screen", "instruments' remote server not reached", error);
+        } else if ((error = screenshot_client_new(server, &client)) != NULL) {
+            result = Failed("the screen", "instruments' screenshot service not reached", error);
+        } else if ((error = screenshot_client_take_screenshot(client, &bytes, &length)) != NULL) {
+            result = Failed("the screen", "instruments' screenshot service took none", error);
         } else {
-            NSData *data = [NSData dataWithBytes:shot.data length:shot.length];
-            screenshotr_screenshot_free(shot);
-            // a PNG, whatever screenshotr's format, for a program to look at
-            // (Claude Code's Read takes PNG)
-            UIImage *image = [UIImage imageWithData:data];
-            if (image != nil) {
-                taken = UIImagePNGRepresentation(image);
+            NSData *data = [NSData dataWithBytes:bytes length:length];
+            idevice_data_free(bytes, length);
+            // A PNG, as idevice says the service gives (Claude Code's Read
+            // takes PNG); anything else, its start in the kernel log
+            static const uint8_t kPNGSignature[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+            if (data.length >= sizeof(kPNGSignature) && memcmp(data.bytes, kPNGSignature, sizeof(kPNGSignature)) == 0) {
+                taken = data;
             } else {
-                NSData *head = [data subdataWithRange:NSMakeRange(0, MIN(data.length, (NSUInteger) 16))];
-                printk("device services: the screen: screenshotr's %lu bytes are no image UIKit reads; "
-                       "they start %s\n", (unsigned long) data.length, head.description.UTF8String);
+                NSData *head = [data subdataWithRange:NSMakeRange(0, MIN(data.length, (NSUInteger) 32))];
+                printk("device services: the screen: instruments' %lu bytes are no PNG; they start %s\n",
+                       (unsigned long) data.length, head.description.UTF8String);
                 result = _EIO;
             }
         }
-        screenshotr_client_free(client);
+        screenshot_client_free(client);
+        remote_server_free(server);
         rsd_handshake_free(handshake);
         adapter_free(adapter);
         return result;
