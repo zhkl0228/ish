@@ -15,11 +15,13 @@ license = "MPL-2.0"
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
 futures = "0.3"
+memmap2 = "0.5.10"
 # iSH's fork, the one its JIT helper links (deps/idevice): RemotePairing's tunnel to the
 # device's services, and the app's upload (AFC) and install (installation_proxy) over RSD
 idevice = { git = "https://github.com/zhkl0228/idevice", rev = "8293a9b856320354f9f10ee5d01f728fdbeedab5", default-features = false, features = ["ring", "remote_pairing", "rsd", "tunnel_tcp_stack", "afc", "installation_proxy"] }
 plist = "1.8"
-plume_core = { git = "https://github.com/claration/Impactor", rev = "2ba32ea43246bd4db0265eb3120d3c72e39f5b22", features = ["tweaks"] }
+# zhkl0228's fork of Impactor, its low-memory-signing branch: a binary mapped rather than read
+plume_core = { git = "https://github.com/zhkl0228/impactor", rev = "9b741169fe127a649a3bd73c9d5a368f02fb114d", features = ["tweaks"] }
 rpassword = "7"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 serde = { version = "1", features = ["derive"] }
@@ -29,9 +31,10 @@ tokio = { version = "1.43", features = ["rt-multi-thread", "macros"] }
 walkdir = "2.5"
 zip = { version = "2.6", default-features = false, features = ["deflate"] }
 
-# plume_core's fork of apple-codesign, as Feather's Plume has it
+# plume_core's fork of apple-codesign, from the same fork of Impactor: a Mach-O signed without
+# holding it in memory (an app's 624 MB executable signs within the memory iSH has)
 [patch.crates-io]
-apple-codesign = { git = "https://github.com/claration/Impactor", rev = "2ba32ea43246bd4db0265eb3120d3c72e39f5b22" }
+apple-codesign = { git = "https://github.com/zhkl0228/impactor", rev = "9b741169fe127a649a3bd73c9d5a368f02fb114d" }
 
 # Signing hashes every byte of the app, under iSH's emulation: for speed, not size
 [profile.release]

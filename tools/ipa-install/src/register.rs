@@ -109,10 +109,9 @@ fn target_from_path(path: &Path, kind: TargetKind) -> Result<Target> {
     }
     let entitlements = if kind.needs_profile() {
         let executable = executable.as_ref().expect("validated executable");
-        MachO::new(executable)
+        // Mapped, not read: a large binary is not held in memory for its entitlements
+        MachO::entitlements_of(executable)
             .with_context(|| format!("Unable to read entitlements for {}", path.display()))?
-            .entitlements()
-            .clone()
     } else {
         None
     };
@@ -475,7 +474,9 @@ async fn sign_and_install(tunnel: &Tunnel, args: InstallArgs, start: Instant) ->
     // The device's services reached anew through the tunnel: the connection the UDID came
     // by is not kept idle for as long as a large app takes to sign
     step(start, "Installing");
-    tunnel.install(&app).await?;
+    tunnel
+        .install(&app, &|what: &str| step(start, what))
+        .await?;
     step(start, &format!("Installed {identifier}"));
     Ok(())
 }

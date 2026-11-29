@@ -5,23 +5,32 @@
 //! in that handshake, which an app is signed for: this device's only. The signed app is
 //! installed as Feather's idevice installer installs it (DeviceInstaller): the bundle goes to
 //! the device as it is and is installed as a Developer app, which replaces the app even while
-//! it runs (iSH itself too).
+//! it runs (iSH itself too). Its files go each mapped rather than read, AFC writing them a
+//! megabyte at a time, so that a large binary is not held in memory.
 
 use anyhow::{bail, Context, Result};
+use idevice::afc::errors::AfcError;
+use idevice::afc::opcode::AfcFopenMode;
+use idevice::afc::AfcClient;
+use idevice::installation_proxy::InstallationProxyClient;
 use idevice::remote_pairing::{
     connect_tls_psk_tunnel_native, RemotePairingClient, RpPairingFile, RpPairingSocket,
 };
 use idevice::rsd::RsdHandshake;
 use idevice::tcp::adapter::Adapter;
 use idevice::tcp::handle::AdapterHandle;
-use idevice::utils::installation::install_package_with_callback_rsd;
-use std::fs;
+use idevice::{IdeviceError, IdeviceService, RsdService};
+use std::fs::{self, File};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use tokio::net::TcpStream;
 
 const TUNNEL: &str = "/proc/ish/tunnel";
+
+/// Where InstallationProxy installs an app from, in AFC's view of the device: the app is
+/// uploaded there first
+const PUBLIC_STAGING: &str = "PublicStaging";
 
 /// The name this host gives the device as it verifies the pairing
 const HOST_NAME: &str = "iSH";
@@ -187,21 +196,128 @@ impl Tunnel {
             .to_string())
     }
 
-    /// Installs the signed app at `app`
-    pub async fn install(&self, app: &Path) -> Result<()> {
+    /// Installs the signed app at `app`: uploaded to PublicStaging, in place of an earlier
+    /// upload of the same name, whose files would otherwise stay in the bundle, and installed
+    /// from there as a Developer app
+    pub async fn install(&self, app: &Path, step: &dyn Fn(&str)) -> Result<()> {
         let Services {
             mut adapter,
             mut handshake,
         } = self.services().await?;
-        install_package_with_callback_rsd(
-            &mut adapter,
-            &mut handshake,
-            app,
-            None,
-            |(percent, ())| async move { eprintln!("  installing: {percent}%") },
-            (),
-        )
-        .await
-        .context("Unable to install the app")
+        let name = app
+            .file_name()
+            .and_then(|name| name.to_str())
+            .with_context(|| format!("The app's name is not UTF-8: {}", app.display()))?;
+        let remote = format!("{PUBLIC_STAGING}/{name}");
+
+        let mut afc = AfcClient::connect_rsd(&mut adapter, &mut handshake)
+            .await
+            .context("Unable to reach the device's file service (AFC)")?;
+        if exists(&mut afc, PUBLIC_STAGING).await? {
+            if exists(&mut afc, &remote).await? {
+                afc.remove_all(&remote)
+                    .await
+                    .with_context(|| format!("Unable to remove the earlier upload {remote}"))?;
+            }
+        } else {
+            afc.mk_dir(PUBLIC_STAGING)
+                .await
+                .with_context(|| format!("Unable to make {PUBLIC_STAGING} on the device"))?;
+        }
+        let (files, bytes) = upload(&mut afc, app, &remote).await?;
+        afc.shutdown()
+            .await
+            .context("Unable to close the device's file service (AFC)")?;
+        step(&format!(
+            "Uploaded {files} files, {:.1} MB, to {remote}",
+            bytes as f64 / 1e6
+        ));
+
+        let mut proxy = InstallationProxyClient::connect_rsd(&mut adapter, &mut handshake)
+            .await
+            .context("Unable to reach the device's installer (installation_proxy)")?;
+        let mut options = plist::Dictionary::new();
+        options.insert("PackageType".to_string(), "Developer".into());
+        proxy
+            .upgrade_with_callback(
+                remote,
+                Some(plist::Value::Dictionary(options)),
+                |(percent, ())| async move { eprintln!("  installing: {percent}%") },
+                (),
+            )
+            .await
+            .context("Unable to install the app")?;
+        proxy
+            .shutdown()
+            .await
+            .context("Unable to close the device's installer (installation_proxy)")
     }
+}
+
+/// Whether `path` is on the device, in AFC's view of it: AFC says "object not found" of one
+/// that is not
+async fn exists(afc: &mut AfcClient, path: &str) -> Result<bool> {
+    match afc.get_file_info(path).await {
+        Ok(_) => Ok(true),
+        Err(IdeviceError::Afc(AfcError::ObjectNotFound)) => Ok(false),
+        Err(error) => Err(error).with_context(|| format!("Unable to look up {path} on the device")),
+    }
+}
+
+/// Uploads the directory `local` to `remote`, which is not there yet, each file mapped: AFC
+/// writes it from the mapping a megabyte at a time. Gives how many files, and bytes, went.
+async fn upload(afc: &mut AfcClient, local: &Path, remote: &str) -> Result<(usize, u64)> {
+    let mut files = 0;
+    let mut bytes = 0;
+    let mut directories = vec![(local.to_path_buf(), remote.to_string())];
+    while let Some((local, remote)) = directories.pop() {
+        afc.mk_dir(&remote)
+            .await
+            .with_context(|| format!("Unable to make {remote} on the device"))?;
+        let mut entries = fs::read_dir(&local)
+            .with_context(|| format!("Unable to read {}", local.display()))?
+            .collect::<io::Result<Vec<_>>>()?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name
+                .to_str()
+                .with_context(|| format!("A name that is not UTF-8: {}", path.display()))?;
+            let child = format!("{remote}/{name}");
+            let file_type = entry.file_type()?;
+            if file_type.is_dir() {
+                directories.push((path, child));
+            } else if file_type.is_file() {
+                let file = File::open(&path)
+                    .with_context(|| format!("Unable to open {}", path.display()))?;
+                let length = file.metadata()?.len();
+                let mut descriptor = afc
+                    .open(&child, AfcFopenMode::WrOnly)
+                    .await
+                    .with_context(|| format!("Unable to make {child} on the device"))?;
+                // An empty file has nothing to map (mmap takes no length 0)
+                let written = if length == 0 {
+                    Ok(())
+                } else {
+                    // Safety: the signed app is not written while it is uploaded.
+                    let data = unsafe { memmap2::Mmap::map(&file)? };
+                    descriptor.write_entire(&data).await
+                };
+                // Closed even when the write failed, or the device keeps the file open
+                let closed = descriptor.close().await;
+                written
+                    .and(closed)
+                    .with_context(|| format!("Unable to upload {}", path.display()))?;
+                files += 1;
+                bytes += length;
+            } else {
+                bail!(
+                    "Not uploaded, being neither a file nor a directory (a symbolic link?): {}",
+                    path.display()
+                );
+            }
+        }
+    }
+    Ok((files, bytes))
 }

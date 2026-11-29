@@ -183,7 +183,7 @@ dependencies = [
 [[package]]
 name = "apple-codesign"
 version = "0.29.0"
-source = "git+https://github.com/claration/Impactor?rev=2ba32ea43246bd4db0265eb3120d3c72e39f5b22#2ba32ea43246bd4db0265eb3120d3c72e39f5b22"
+source = "git+https://github.com/zhkl0228/impactor?rev=9b741169fe127a649a3bd73c9d5a368f02fb114d#9b741169fe127a649a3bd73c9d5a368f02fb114d"
 dependencies = [
  "anyhow",
  "apple-bundles",
@@ -210,6 +210,7 @@ dependencies = [
  "hex",
  "log",
  "md-5",
+ "memmap2",
  "minicbor",
  "num-traits",
  "object",
@@ -2169,6 +2170,7 @@ dependencies = [
  "clap",
  "futures",
  "idevice",
+ "memmap2",
  "plist",
  "plume_core",
  "rpassword",
@@ -2685,7 +2687,7 @@ dependencies = [
 [[package]]
 name = "omnisette"
 version = "2.7.3"
-source = "git+https://github.com/claration/Impactor?rev=2ba32ea43246bd4db0265eb3120d3c72e39f5b22#2ba32ea43246bd4db0265eb3120d3c72e39f5b22"
+source = "git+https://github.com/zhkl0228/impactor?rev=9b741169fe127a649a3bd73c9d5a368f02fb114d#9b741169fe127a649a3bd73c9d5a368f02fb114d"
 dependencies = [
  "android-loader",
  "anyhow",
@@ -3046,7 +3048,7 @@ dependencies = [
 [[package]]
 name = "plume_core"
 version = "2.7.3"
-source = "git+https://github.com/claration/Impactor?rev=2ba32ea43246bd4db0265eb3120d3c72e39f5b22#2ba32ea43246bd4db0265eb3120d3c72e39f5b22"
+source = "git+https://github.com/zhkl0228/impactor?rev=9b741169fe127a649a3bd73c9d5a368f02fb114d#9b741169fe127a649a3bd73c9d5a368f02fb114d"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm",
@@ -3057,6 +3059,7 @@ dependencies = [
  "hex",
  "hmac 0.13.0",
  "log",
+ "memmap2",
  "omnisette",
  "p12-keystore",
  "pbkdf2 0.13.0",
