@@ -35,6 +35,10 @@ zip = { version = "2.6", default-features = false, features = ["deflate"] }
 # holding it in memory (an app's 624 MB executable signs within the memory iSH has)
 [patch.crates-io]
 apple-codesign = { git = "https://github.com/zhkl0228/impactor", rev = "9b741169fe127a649a3bd73c9d5a368f02fb114d" }
+# The tunnel's TCP as idevice's workspace patches it, which a dependent does not inherit:
+# jktcp 0.1.8 with a sliding window (0.1.8 from crates.io waits for each segment's ACK),
+# its segments built with fewer copies
+jktcp = { git = "https://github.com/zhkl0228/jktcp", rev = "a6ada1f73b5407b044121bb3acaaddd3e1128044" }
 
 # Signing hashes every byte of the app, under iSH's emulation: for speed, not size
 [profile.release]

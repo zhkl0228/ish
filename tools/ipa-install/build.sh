@@ -43,7 +43,10 @@ export CC_aarch64_unknown_linux_musl="$LLVM/clang"
 export CFLAGS_aarch64_unknown_linux_musl="--target=$TARGET --sysroot=$sysroot"
 export AR_aarch64_unknown_linux_musl="$LLVM/llvm-ar"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
-export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C link-self-contained=yes"
+# aes_armv8: the aes crate (0.8) uses ARMv8's AES instructions, which iSH has (its HWCAP),
+# only behind this cfg, which idevice's .cargo/config.toml sets for its own builds alone:
+# without it the tunnel's TLS-PSK encrypts every byte in software
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C link-self-contained=yes --cfg aes_armv8"
 cargo build --manifest-path tools/ipa-install/Cargo.toml --release --target "$TARGET" \
     --target-dir "$out/target"
 binary=app/RootfsPatch.bundle/files/usr/local/bin/ipa-install
