@@ -41,6 +41,15 @@ PACKAGES=(
     # binary (/bin/coreutils) the commands link to; busybox stays /bin/sh
     # (ash) and the applets none of these have.
     coreutils findutils grep sed gawk diffutils less tar file
+    # and of the everyday applets left (2026-11-29): Alpine keeps coreutils'
+    # env, sha512sum and fmt out of the one binary, in packages of their own
+    # (env's -S, which shebangs take, busybox's has not); util-linux's
+    # hexdump and flock, in packages of their own too (not util-linux-misc,
+    # whose dmesg, mount and the rest would take busybox's working ones' place).
+    # busybox's gzip stays: its workload records it with tar's z (the busybox
+    # image), and GNU's gunzip and zcat are scripts, a shell more each time.
+    coreutils-env coreutils-sha512sum coreutils-fmt which psmisc netcat-openbsd
+    hexdump flock bzip2 tree bc lsof
 )
 
 [ $# -eq 2 ] || { sed -n '2,16p' "$0"; exit 2; }
@@ -73,6 +82,11 @@ guest /sbin/apk add --no-cache "${PACKAGES[@]}"
 # shell. /bin/sh (busybox ash) stays the scripts'.
 guest /bin/sed -i 's|^\(root:.*:\)/bin/sh$|\1/bin/bash|' /etc/passwd
 guest /bin/grep -q '^root:.*:/bin/bash$' /etc/passwd
+# vi is vim's, which has no vi of its own; busybox's link was to its applet
+# (busybox's post-upgrade, `busybox --install -s`, links only the names there
+# are none of)
+guest /bin/ln -sf vim /usr/bin/vi
+guest /bin/sh -c '[ "$(readlink /usr/bin/vi)" = vim ]'
 guest /bin/rm /etc/resolv.conf
 # A fakefs keeps regular files' contents under data/, so the package database
 # can be read from here.

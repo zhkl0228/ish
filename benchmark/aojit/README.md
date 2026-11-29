@@ -86,7 +86,11 @@ sshd that `record_app_images.sh` starts in an ish of its own, on a root of its o
 The root's GNU tools came in place of busybox's applets on 2026-11-29 (`tools/build-rootfs.sh`: the
 options scripts and agents' commands take for granted): coreutils (`/bin/coreutils`, one binary
 the commands link to), grep, sed, find and gawk have images recorded from busybox's workload, whose
-commands they are now; busybox's keeps ash (`/bin/sh`) and the applets none of them has.
+commands they are now; busybox's keeps ash (`/bin/sh`) and the applets none of them has. The rest
+of the everyday applets' packages came the same day (env, which, psmisc, nc, hexdump, flock, bzip2,
+tree, bc, lsof; busybox's gzip stays, recorded with tar's z); of them env (coreutils-env's
+`/usr/bin/env`, a binary of its own) has an image, as it runs before every `#!/usr/bin/env` script
+(`guest/app/env_train.sh`).
 
 ### Published sets: what a clone of the repository builds with
 

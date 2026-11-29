@@ -212,7 +212,9 @@ Enables AI agents to share files between the host app and the Linux guest withou
 
 - **Alpine 3.24 aarch64** with full apk package manager (`tools/build-rootfs.sh`), with
   only everyday tools preinstalled, the GNU ones (coreutils, grep, sed, findutils, gawk,
-  diffutils, less, tar, file) in place of busybox's applets; `ish-install` installs the development tools when wanted
+  diffutils, less, tar, file) and the rest of the everyday commands' own packages (env, which,
+  killall/pstree/fuser, nc, hexdump, flock, bzip2, tree, bc, lsof; vi is vim) in place of
+  busybox's applets, busybox staying `/bin/sh`, init, login and gzip; `ish-install` installs the development tools when wanted
   (Python, Node.js and Claude Code, Go, Java, C/C++, clang, Redis and MariaDB), all of them
   or by group (`ish-install go python`; `ish-install -l` lists the groups). After an app
   update whose AOT images were recorded on newer versions, every login shell names what they

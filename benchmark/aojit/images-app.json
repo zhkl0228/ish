@@ -22,7 +22,9 @@
     "own, on a root of its own (sshd: its packages, and the images that need it). The root's GNU",
     "tools came in place of busybox's applets on 2026-11-29 (tools/build-rootfs.sh): coreutils (one",
     "binary the commands link to), grep, sed, find and gawk, recorded from busybox's workload, whose",
-    "commands they are now; busybox's image keeps ash and the applets none of them has."
+    "commands they are now; busybox's image keeps ash and the applets none of them has. env",
+    "(coreutils-env's /usr/bin/env, a binary of its own) came in with the rest of the everyday",
+    "applets' packages that day: it runs before every #!/usr/bin/env script (guest/app/env_train.sh)."
   ],
   "packages": {
     "apk": ["python3", "nodejs", "npm", "openjdk25-jdk", "maven", "openssh-client", "openssh-keygen", "openssl",
@@ -43,6 +45,7 @@
     "sed": {"module": "/bin/sed", "workload": "busybox/busybox_train.sh"},
     "find": {"module": "/usr/bin/find", "workload": "busybox/busybox_train.sh"},
     "gawk": {"module": "/usr/bin/gawk", "workload": "busybox/busybox_train.sh"},
+    "env": {"module": "/usr/bin/env", "workload": "app/env_train.sh"},
     "ssh": {"module": "/usr/bin/ssh", "workload": "ssh/ssh_train.sh"},
     "crypto": {"module": "libcrypto.so", "workload": "app/crypto_train.sh"},
     "git": {"module": "/usr/bin/git", "workload": "app/git_train.sh"},
