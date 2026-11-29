@@ -1,0 +1,100 @@
+#!/bin/sh
+# Installed by the iSH app, which rewrites this file when it updates the root.
+# ish-update: iSH updated to its latest release, the ipa CI publishes on
+# GitHub (zhkl0228/ish), signed with the Apple Account ipa-install keeps and
+# installed on this device through the JIT's tunnel (ipa-install), on Wi-Fi
+# only. Nothing done while the build running is the release's, or newer. iOS
+# ends iSH once the new build is installed, and every program in it with it.
+#   ish-update          check, download and install
+#   ish-update --check  only say whether there is a newer build
+# The download is kept in /var/cache/ish-update, and used again, until the
+# next run finds the build it is installed or a newer release.
+set -e
+. /usr/libexec/ish-device-services
+
+repo=zhkl0228/ish
+asset=iSH-ARM64-unsigned.ipa
+cache=/var/cache/ish-update
+
+usage() {
+    echo 'usage: ish-update [--check]' >&2
+    exit 1
+}
+check=no
+case $# in
+    0) ;;
+    1) [ "$1" = --check ] || usage; check=yes ;;
+    *) usage ;;
+esac
+
+# The build running: "iSH 2.3.5 (860)", then "commit: 818a92e5 (2026-11-29)"
+{
+    read -r _ running_version running_build
+    read -r _ running_commit _
+} < /proc/ish/version
+running_build=${running_build#(}
+running_build=${running_build%)}
+
+# The latest release, tagged ipa-VERSION-BUILD on its commit, and its ipa
+release=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest")
+fields=$(printf '%s' "$release" | jq -r --arg asset "$asset" '
+    .tag_name as $tag
+    | .target_commitish as $commit
+    | ($tag | ltrimstr("ipa-") | split("-")) as [$version, $build]
+    | (.assets | map(select(.name == $asset))) as $ipas
+    | if ($ipas | length) != 1 then error("release \($tag): \($ipas | length) assets named \($asset)") else $ipas[0] end
+    | [$version, ($build | tonumber), $commit, .size, (.digest | ltrimstr("sha256:")), .browser_download_url]
+    | @tsv')
+tab=$(printf '\t')
+IFS=$tab read -r version build commit size sha256 url <<EOF
+$fields
+EOF
+short=$(printf '%.8s' "$commit")
+
+case $commit in
+    "$running_commit"*)
+        echo "ish-update: iSH $running_version ($running_build) runs, the latest release's build"
+        rm -rf "$cache"
+        exit 0
+        ;;
+esac
+if [ "$build" -lt "$running_build" ]; then
+    echo "ish-update: iSH $running_version ($running_build) runs, newer than the latest release, $version ($build)"
+    exit 0
+fi
+megabytes=$((size / 1048576))
+if [ "$check" = yes ]; then
+    echo "ish-update: iSH $version ($build) is out ($short, $megabytes MB);" \
+         "$running_version ($running_build) runs"
+    exit 0
+fi
+
+device_on_wifi ish-update
+command -v ipa-install > /dev/null ||
+    { echo "ish-update: no ipa-install in this root, which signs and installs the ipa" >&2; exit 1; }
+
+ipa=$cache/iSH-ARM64-$version-$build-$short.ipa
+mkdir -p "$cache"
+# Other releases' downloads, and what ipa-install left as iOS ended iSH under it
+for old in "$cache"/*; do
+    [ "$old" = "$ipa" ] || [ "$old" = "$ipa.part" ] || rm -rf "$old"
+done
+if [ ! -f "$ipa" ]; then
+    echo "ish-update: downloading iSH $version ($build), $megabytes MB"
+    have=0
+    [ ! -f "$ipa.part" ] || have=$(stat -c %s "$ipa.part")
+    if [ "$have" -lt "$size" ]; then
+        curl -fL -C - --progress-bar -o "$ipa.part" "$url"
+    fi
+    got=$(sha256sum "$ipa.part")
+    if [ "${got%% *}" != "$sha256" ]; then
+        rm -f "$ipa.part"
+        echo "ish-update: the download's sha256 is ${got%% *}, the release says $sha256" >&2
+        exit 1
+    fi
+    mv "$ipa.part" "$ipa"
+fi
+
+echo "ish-update: installing iSH $version ($build); iOS ends iSH, and every program in it, once it is installed"
+mkdir -p "$cache/work"
+TMPDIR=$cache/work exec ipa-install "$ipa"

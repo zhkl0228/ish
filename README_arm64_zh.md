@@ -259,7 +259,9 @@ Extensions 能力。
 
 程序经同一条隧道、用同一份配对文件访问设备的服务，隧道由程序自己开关（`/proc/ish/tunnel`）；
 只能在 Wi-Fi 下用，只连蜂窝网络时设备的 Remote Pairing 服务会拒绝隧道的连接。`/proc/ish/install`
-安装程序签好名的 App：iSH 原生上传，按开发者 App 安装。打开 设置 → Built-in JIT → Device Services
+安装程序签好名的 App：iSH 原生上传，按开发者 App 安装。`ish-update` 就这样把 iSH 更新到最新的
+release：下载 ipa、按 release 给的 sha256 校验、用 `ipa-install login` 保存的 Apple 账号签名；装好后
+iOS 会结束 iSH。打开 设置 → Built-in JIT → Device Services
 for Programs 之后（默认关：这些是整台设备的，别的 App 的也在里面，不只是 iSH 的），程序还能读设备的
 崩溃报告（`ish-crashlog`；`/proc/ish/crashlogs`、`crashlog`）、系统日志（`ish-syslog`；
 `/proc/ish/syslog`）和整个屏幕的截图（`ish-screenshot --screen`；`/proc/ish/screen`）。这个开关

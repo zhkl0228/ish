@@ -277,7 +277,10 @@ last steps with their times. It needs Developer Mode, the app signed with a deve
 Programs reach the device's services through the same tunnel, with the same pairing file, and
 bring it up and down themselves (`/proc/ish/tunnel`); only on Wi-Fi, as on cellular alone the
 device's Remote Pairing service refuses its connection. `/proc/ish/install` installs an app a
-program signed: iSH uploads it natively and installs it as a Developer app. With Settings →
+program signed: iSH uploads it natively and installs it as a Developer app. `ish-update` updates
+iSH itself this way to its latest release: the ipa downloaded, checked against the release's sha256, and
+signed with the Apple Account `ipa-install login` keeps; iOS ends iSH once it is installed. With
+Settings →
 Built-in JIT → Device Services for Programs on (off by default: they are the whole device's,
 other apps' as well as iSH's), programs also read the device's crash reports (`ish-crashlog`;
 `/proc/ish/crashlogs`, `crashlog`), its system log (`ish-syslog`; `/proc/ish/syslog`) and its

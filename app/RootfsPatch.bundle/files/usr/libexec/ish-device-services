@@ -2,12 +2,14 @@
 # Sourced by ish-crashlog, ish-syslog and ish-screenshot --screen: the tunnel
 # to the device's own services (/proc/ish/tunnel), which they are read through
 # (app/DeviceServices.m), brought up for the command as ipa-install brings it
-# up, and taken down after if it was down before.
+# up, and taken down after if it was down before. And by ish-update, for
+# device_on_wifi.
 
-# The tunnel up, or why not on stderr, $1 the command's name. On Wi-Fi only:
-# on cellular alone the device's Remote Pairing service refuses the tunnel's
-# connection (ipa-install's finding).
-device_services_up() {
+# Whether the device is on Wi-Fi, or why not on stderr, $1 the command's name:
+# its services are reached through the tunnel only on Wi-Fi, as on cellular
+# alone the device's Remote Pairing service refuses the tunnel's connection
+# (ipa-install's finding).
+device_on_wifi() {
     interfaces=$(sed -n 's/^interfaces: //p' /proc/ish/network)
     case " $interfaces " in
         *" wifi "*) ;;
@@ -17,6 +19,11 @@ device_services_up() {
             return 1
             ;;
     esac
+}
+
+# The tunnel up, or why not on stderr, $1 the command's name
+device_services_up() {
+    device_on_wifi "$1" || return 1
     tunnel_was_up=no
     [ "$(head -n 1 /proc/ish/tunnel)" = "tunnel: up" ] && tunnel_was_up=yes
     if ! echo -n up > /proc/ish/tunnel; then

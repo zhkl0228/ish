@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>49</integer>
+    <integer>50</integer>
     <key>files</key>
     <array>
         <dict>
@@ -189,6 +189,16 @@
             <string>files/usr/libexec/ish-device-services</string>
             <key>dst</key>
             <string>/usr/libexec/ish-device-services</string>
+        </dict>
+        <!-- iSH updated to its latest release on GitHub, through ipa-install -->
+        <dict>
+            <key>src</key>
+            <string>files/usr/local/bin/ish-update</string>
+            <key>dst</key>
+            <string>/usr/local/bin/ish-update</string>
+            <!-- 0755 -->
+            <key>mode</key>
+            <integer>493</integer>
         </dict>
         <!-- brings up something in iSH's window for Claude Code to look at (/proc/ish/ui) -->
         <dict>

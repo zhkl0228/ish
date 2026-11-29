@@ -37,7 +37,7 @@
 > - **智能体集成**：`ISHShellExecutor`（Obj-C shell API）、`DebugServer`（基于 HTTP 的
 >   JSON-RPC）、`Native Offload`（指定程序绕过仿真）、宿主与客体共享文件的绑定挂载
 > - **设备自身的服务给程序用**，经 JIT 的隧道、在 Wi-Fi 下：程序签好名的 App 由 iSH 原生安装
->   （`/proc/ish/install`）；设置里允许后，还有设备的崩溃报告、系统日志和整个屏幕的截图
+>   （`/proc/ish/install`；`ish-update` 就这样把 iSH 更新到最新的 release）；设置里允许后，还有设备的崩溃报告、系统日志和整个屏幕的截图
 >   （`ish-crashlog`、`ish-syslog`、`ish-screenshot --screen`）
 >
 > **安装：** CI 发布的 ipa 不签名，各个 bundle 要开哪些能力见[签名](README_arm64_zh.md#签名)。

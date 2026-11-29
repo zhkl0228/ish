@@ -38,7 +38,8 @@
 >   HTTP), `Native Offload` (bypass emulation for selected binaries), bind mounts for host↔guest
 >   file sharing
 > - **The device's own services for programs**, through the JIT's tunnel on Wi-Fi: an app a
->   program signed, installed by iSH natively (`/proc/ish/install`), and once Settings allow it
+>   program signed, installed by iSH natively (`/proc/ish/install`; `ish-update` installs iSH's
+>   latest release this way), and once Settings allow it
 >   the device's crash reports, system log and whole screen (`ish-crashlog`, `ish-syslog`,
 >   `ish-screenshot --screen`)
 >
