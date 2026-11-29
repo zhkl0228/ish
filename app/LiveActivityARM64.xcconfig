@@ -14,5 +14,5 @@ PRODUCT_BUNDLE_IDENTIFIER = $(ROOT_BUNDLE_IDENTIFIER).arm64.LiveActivity
 
 // Must match the host app (AppARM64.xcconfig): iOS rejects an extension
 // whose version differs from its containing app.
-MARKETING_VERSION = 2.3.5
-CURRENT_PROJECT_VERSION = 861
+MARKETING_VERSION = 2.3.6
+CURRENT_PROJECT_VERSION = 862
