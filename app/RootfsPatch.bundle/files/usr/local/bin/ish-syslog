@@ -5,8 +5,8 @@
 # (/proc/ish/syslog), printed once they have passed: the lines of iSH's
 # processes (iSH's kernel log among them), its web content processes' and the
 # system's on keeping or ending them (jetsam, RunningBoard), or all of them
-# with --all. On Wi-Fi only, and only once Settings > JIT > Device Services for
-# Programs allows it.
+# with --all. On Wi-Fi only, and only once Settings > Built-in JIT > Device
+# Services for Programs allows it.
 seconds=10
 all=no
 for arg in "$@"; do

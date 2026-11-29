@@ -15,9 +15,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface DeviceServices : NSObject
 
-// Whether programs may use the device's services (Settings > JIT). Kept out
-// of the standard user defaults, which /proc/ish/.defaults lets a program
-// write: a program could let itself.
+// Whether programs may use the device's services (Settings > Built-in JIT).
+// Kept out of the standard user defaults, which /proc/ish/.defaults lets a
+// program write: a program could let itself.
 @property (class) BOOL programsAllowed;
 
 @end

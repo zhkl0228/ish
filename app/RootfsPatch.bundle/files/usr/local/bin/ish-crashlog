@@ -5,8 +5,8 @@
 # and the system's on why it was ended (JetsamEvent-*), other apps' too.
 #   ish-crashlog          their names, sorted
 #   ish-crashlog NAME...  each fetched to /tmp/NAME's last part, whose path it prints
-# On Wi-Fi only, and only once Settings > JIT > Device Services for Programs
-# allows it.
+# On Wi-Fi only, and only once Settings > Built-in JIT > Device Services for
+# Programs allows it.
 . /usr/libexec/ish-device-services
 device_services_up ish-crashlog || exit 1
 status=0

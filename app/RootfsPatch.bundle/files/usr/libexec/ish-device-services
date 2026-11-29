@@ -36,7 +36,7 @@ device_services_down() {
 device_services_failed() {
     case $2 in
         *"Permission denied"*)
-            echo "$1: programs may not use the device's services: Settings > JIT > Device Services for Programs" >&2 ;;
+            echo "$1: programs may not use the device's services: Settings > Built-in JIT > Device Services for Programs" >&2 ;;
         *"not connected"*)
             echo "$1: the tunnel to the device's services went down" >&2 ;;
         *"Input/output error"*)

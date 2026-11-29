@@ -7,7 +7,8 @@
 # ish-screenshot --screen [FILE]: the device's whole screen, whatever is in
 # front (the Dynamic Island, the lock screen, another app), through its own
 # services (/proc/ish/screen), to /tmp/ish-screen.png if no FILE: on Wi-Fi
-# only, and only once Settings > JIT > Device Services for Programs allows it.
+# only, and only once Settings > Built-in JIT > Device Services for Programs
+# allows it.
 usage() {
     echo 'usage: ish-screenshot [--screen] [FILE]' >&2
     exit 1
