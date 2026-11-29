@@ -7,6 +7,7 @@ npm @moonshot-ai/kimi-code 2.8.1
 apk bash 5.3.9-r1
 apk busybox 1.37.0-r31
 apk coreutils 9.11-r0
+apk coreutils-env 9.11-r0
 apk findutils 4.10.0-r1
 apk gawk 5.3.2-r2
 apk git 2.54.1-r0
