@@ -39,10 +39,6 @@ struct rowcol {
 @property CGFloat wheelVelocity;
 @property CGPoint wheelPoint;
 
-// A pinch's font size: the size it started from, and whether it has gone
-// far enough to change it (a two-finger swipe to another tab does not)
-@property int pinchStartSize;
-@property BOOL pinchZooms;
 // Down to the terminal's bottom, shown while it is scrolled up more than a
 // screen (updateBottomButton)
 @property UIButton *bottomButton;
@@ -121,11 +117,6 @@ struct rowcol {
     [self addGestureRecognizer:select];
     self.selectPress = select;
     self.pressFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-
-    // Two fingers pinched or spread: the font smaller or bigger
-    UIPinchGestureRecognizer *pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinched:)];
-    pinch.delegate = self;
-    [self addGestureRecognizer:pinch];
 
     // Two fingers tapped twice: Ctrl-L (clearTapped:). One finger's taps are
     // the page's clicks (a word or a line selected, a program's mouse), two
@@ -352,32 +343,6 @@ static const int kMaxFontSize = 72;
     // observer calls on the main queue after this
     self.showsSizeAtNextStyle = YES;
     prefs.fontSize = @(size);
-}
-
-// A pinch zooms the font once it has gone a tenth either way (a two-finger
-// swipe to another tab does not), then as far as the fingers go
-- (void)pinched:(UIPinchGestureRecognizer *)pinch {
-    switch (pinch.state) {
-        case UIGestureRecognizerStateBegan:
-            self.pinchStartSize = UserPreferences.shared.fontSize.intValue;
-            self.pinchZooms = NO;
-            break;
-        case UIGestureRecognizerStateChanged:
-            if (!self.pinchZooms) {
-                if (fabs(log(pinch.scale)) < log(1.1))
-                    return;
-                // the fingers moving are the font's, not a scroll
-                self.pinchZooms = YES;
-                self.scrollbarView.panGestureRecognizer.enabled = NO;
-            }
-            [self changeFontSize:(int) round(self.pinchStartSize * pinch.scale)];
-            break;
-        default:
-            if (self.pinchZooms)
-                self.scrollbarView.panGestureRecognizer.enabled = YES;
-            self.pinchZooms = NO;
-            break;
-    }
 }
 
 // Ctrl-L, as typed: a shell's clear, the prompt drawn again at the top; a
