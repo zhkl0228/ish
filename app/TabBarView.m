@@ -6,6 +6,7 @@
 #import <GameController/GameController.h>
 #import "TabBarView.h"
 #import "Theme.h"
+#include "debug.h"
 
 // As tall as a finger needs, at least: a tab takes the touches in all of it
 static const CGFloat kMinStripHeight = 44;
@@ -214,12 +215,31 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
 }
 @end
 
+#pragma mark - TabStackView
+
+// The tabs side by side, telling the strip each time it has laid them out:
+// the fill follows the selected one there. The strip's own layout read it
+// where it had been (2026-11-29, 866 on iOS 27.2.1: the middle of three tabs
+// exited, and the fill stayed where the third had been, past the last tab;
+// iOS 18.4's simulator put it under the tab)
+@interface TabStackView : UIStackView
+@property (nullable, copy) void (^didLayOut)(void);
+@end
+
+@implementation TabStackView
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.didLayOut != nil)
+        self.didLayOut();
+}
+@end
+
 #pragma mark - TabBarView
 
 @interface TabBarView () <UIContextMenuInteractionDelegate, UIDragInteractionDelegate, UIDropInteractionDelegate>
 @property NSArray<TerminalSession *> *sessions;
 @property TabScrollView *scrollView;
-@property UIStackView *stack;
+@property TabStackView *stack;
 // The fill under the selected tab
 @property UIView *indicator;
 @property UIButton *addTabButton;
@@ -237,6 +257,8 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
 @property (nullable) NSUUID *indicatorUUID;
 @property BOOL indicatorSlides;
 @property CGFloat lastLayoutWidth;
+// In layoutSubviews, which places the fill once the tabs are laid out
+@property BOOL layingOut;
 @end
 
 @implementation TabBarView
@@ -313,7 +335,10 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
         _scrollView.translatesAutoresizingMaskIntoConstraints = NO;
         [self addSubview:_scrollView];
 
-        _stack = [UIStackView new];
+        _stack = [TabStackView new];
+        _stack.didLayOut = ^{
+            [weakSelf tabsLaidOut];
+        };
         _stack.axis = UILayoutConstraintAxisHorizontal;
         _stack.distribution = UIStackViewDistributionFill;
         _stack.alignment = UIStackViewAlignmentFill;
@@ -597,15 +622,30 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
 }
 
 - (void)layoutSubviews {
+    self.layingOut = YES;
     [super layoutSubviews];
     [self.scrollView layoutIfNeeded];
     [self placeIndicator];
+    self.layingOut = NO;
     // A narrower window can push the selected tab out of view; bring it back.
     CGFloat width = self.bounds.size.width;
     if (width != self.lastLayoutWidth) {
         self.lastLayoutWidth = width;
         [self scrollSelectedTabIntoView];
     }
+}
+
+// The tabs laid out after the strip was (TabStackView): the fill under where
+// the selected tab is now
+- (void)tabsLaidOut {
+    if (self.layingOut)
+        return;
+    CGRect was = self.indicator.frame;
+    [self placeIndicator];
+    if (!self.indicator.hidden && !CGRectEqualToRect(self.indicator.frame, was))
+        printk("tab strip: its tabs laid out after it, the fill moved from %s to %s, under tab %lu of %lu\n",
+               NSStringFromCGRect(was).UTF8String, NSStringFromCGRect(self.indicator.frame).UTF8String,
+               (unsigned long) self.selectedIndex + 1, (unsigned long) self.stack.arrangedSubviews.count);
 }
 
 // The fill under the selected tab: slid there from the last one selected, or
@@ -617,7 +657,10 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
     }
     TabItemView *item = self.stack.arrangedSubviews[self.selectedIndex];
     CGRect frame = [self.scrollView convertRect:item.capsuleFrame fromView:item];
-    BOOL slide = self.indicatorSlides && !self.indicator.hidden && !UIAccessibilityIsReduceMotionEnabled();
+    // Still sliding, it slides on to where its tab went (tabsLaidOut): put
+    // there, it would jump, the slide under way added to where it is put
+    BOOL slide = (self.indicatorSlides || self.indicator.layer.animationKeys.count > 0) &&
+        !self.indicator.hidden && !UIAccessibilityIsReduceMotionEnabled();
     self.indicatorSlides = NO;
     self.indicator.hidden = NO;
     self.indicator.layer.cornerRadius = frame.size.height / 2;
