@@ -1630,6 +1630,23 @@ int_t sys_setsockopt(fd_t sock_fd, dword_t level, dword_t option, addr_t value_a
             return 0;
         return _ENOENT;
     }
+    // TCP_USER_TIMEOUT: how long sent data may go unacknowledged before the
+    // connection is dropped (ETIMEDOUT), in milliseconds, 0 the system's.
+    // Darwin's TCP_RXT_CONNDROPTIME is the same, in seconds: the milliseconds
+    // rounded up. ipa-install sets 30000 on its connections through the
+    // JIT's tunnel (2026-11-29: "setsockopt level 6 option 18 ... unknown").
+    if (level == IPPROTO_TCP && option == TCP_USER_TIMEOUT_) {
+        int32_t ms;
+        if (value_len < sizeof(ms))
+            return _EINVAL;
+        memcpy(&ms, value, sizeof(ms));
+        if (ms < 0)
+            return _EINVAL;
+        int seconds = ms / 1000 + (ms % 1000 != 0);
+        if (setsockopt(sock->real_fd, IPPROTO_TCP, TCP_RXT_CONNDROPTIME, &seconds, sizeof(seconds)) < 0)
+            return errno_map();
+        return 0;
+    }
 #endif
 
     int real_opt = sock_opt_to_real(option, level);

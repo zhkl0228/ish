@@ -964,6 +964,17 @@ EOF
         status=1
     fi
     echo
+    section "TCP_USER_TIMEOUT, as ipa-install sets it (Darwin's TCP_RXT_CONNDROPTIME)"
+    if "$CC_GUEST" -static -O0 -Wall -o "$GUEST_ROOT/tmp/regress_tcp_user_timeout" tests/regress/regress_tcp_user_timeout.c; then
+        out=$(timeout 60 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_tcp_user_timeout 2>&1)
+        echo "$out"
+        echo "$out" | grep -Eq '^[0-9]+ passed, 0 failed$' || status=1
+        rm -f "$GUEST_ROOT/tmp/regress_tcp_user_timeout"
+    else
+        echo "failed to build regress_tcp_user_timeout" >&2
+        status=1
+    fi
+    echo
     section "AF_PACKET sockets and the interface ioctls, as libpcap uses them"
     if "$CC_GUEST" -static -O0 -Wall -o "$GUEST_ROOT/tmp/regress_packet" tests/regress/regress_packet.c; then
         out=$(timeout 60 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_packet 2>&1)

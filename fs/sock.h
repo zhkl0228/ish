@@ -250,6 +250,7 @@ static inline int sock_flags_from_real(int real) {
 #define TCP_DEFER_ACCEPT_ 9
 #define TCP_INFO_ 11
 #define TCP_CONGESTION_ 13
+#define TCP_USER_TIMEOUT_ 18
 #define IPV6_UNICAST_HOPS_ 16
 #define IPV6_MULTICAST_HOPS_ 18
 #define IPV6_RECVERR_ 25
@@ -327,6 +328,7 @@ static inline int sock_opt_to_real(int fake, int level) {
 #if defined(__linux__)
             case TCP_INFO_: return TCP_INFO;
             case TCP_CONGESTION_: return TCP_CONGESTION;
+            case TCP_USER_TIMEOUT_: return TCP_USER_TIMEOUT;
 #endif
         } break;
         case IPPROTO_IP: switch (fake) {
