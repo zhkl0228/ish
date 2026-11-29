@@ -4,7 +4,7 @@
 # app's AOT images serve at another version (ish-install --outdated), which
 # ish-install -u upgrades.
 ish_install_hint=1
-for ish_install_cmd in python3 node kimi go java gcc clang redis-server mariadb gh shellcheck 7z svn; do
+for ish_install_cmd in python3 node kimi go java gcc clang redis-server mariadb gh shellcheck 7z svn thrift; do
     if command -v "$ish_install_cmd" > /dev/null; then
         ish_install_hint=
         break

@@ -29,7 +29,7 @@
 # it updates the root.
 set -e
 
-ALL_GROUPS="python node claude kimi go java c clang db tools svn"
+ALL_GROUPS="python node claude kimi go java c clang db tools svn thrift"
 # The login shells: root's, whom the app's launch command (login -f root) logs
 # in, is the one last installed. Not among ALL_GROUPS: only when named.
 SHELL_GROUPS="bash zsh fish"
@@ -69,6 +69,7 @@ describe() {
         db)     echo "Redis, MariaDB server and client         ~230 MB" ;;
         tools)  echo "GitHub CLI, ShellCheck, 7-Zip, OpenSSL   ~66 MB" ;;
         svn)    echo "Subversion (svn)                         ~6 MB" ;;
+        thrift) echo "Apache Thrift's compiler (thrift)        ~5 MB" ;;
         bash)   echo "bash, the root's own                     ~0 MB" ;;
         zsh)    echo "zsh, suggestions and highlighting        ~6 MB" ;;
         fish)   echo "fish                                     ~13 MB" ;;
@@ -94,6 +95,8 @@ packages() {
         # its work is, has an AOT image (30 MB through it took 0.8 s of CPU)
         tools)  echo "github-cli shellcheck 7zip openssl" ;;
         svn)    echo "subversion" ;;
+        # the compiler alone: thrift-dev brings Qt's and GLib's libraries
+        thrift) echo "thrift" ;;
         bash)   echo "bash" ;;
         zsh)    echo "zsh zsh-autosuggestions zsh-syntax-highlighting" ;;
         fish)   echo "fish" ;;
