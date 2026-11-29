@@ -70,6 +70,11 @@ extern NSNotificationName const BuiltinJITChangedNotification;
 // when it is next needed)
 - (void)resetDeveloperDiskImage;
 
+// The tunnel a program brought up (/proc/ish/tunnel), as a read of it says: the
+// device's address at its other end and the Remote Pairing service's port; NO
+// while a program has none up (AppInstaller)
+- (BOOL)programTunnelAddress:(NSString *_Nullable *_Nonnull)address port:(uint16_t *)port;
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -764,6 +764,16 @@ static BOOL ScriptStays(void) {
     return 0;
 }
 
+- (BOOL)programTunnelAddress:(NSString **)address port:(uint16_t *)port {
+    @synchronized (self) {
+        if (!_programHasTunnel || !LoopbackUp())
+            return NO;
+        *address = kDeviceAddress;
+        *port = _programPort;
+        return YES;
+    }
+}
+
 - (NSString *)programTunnelReport {
     @synchronized (self) {
         if (!_programHasTunnel) {

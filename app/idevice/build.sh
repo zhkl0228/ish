@@ -1,30 +1,46 @@
 #!/bin/bash
-# Builds idevice's C library (its FFI) for iOS, which the app links for its
+# Builds idevice's C library (its FFI) for iOS, which the app links: for its
 # on-device pairing (app/OnDevicePairing.m): iOS 27 pairs a device with a host
 # it finds advertised on the network, iSH, and the pairing file that comes of
-# it is the built-in JIT's (BuiltinJIT.m). idevice at the commit below (MIT),
-# its remote_pairing feature only (pairable_host_*, rp_pairing_file_*), with
-# rustcrypto (pure Rust: no cmake, no bindgen).
+# it is the built-in JIT's (BuiltinJIT.m); and for the installs a program asks
+# of it (app/AppInstaller.m, /proc/ish/install: ipa-install's), an app's upload
+# (AFC) and install (installation_proxy) through the RemotePairing tunnel to the
+# device's services (RSD over the tunnel's TCP stack), done natively.
+#
+# idevice from deps/idevice, zhkl0228's fork (MIT), its stikjit branch, the JIT
+# helper's (app/StikJIT/build.sh), built in its own workspace: its jktcp (a
+# sliding window) and its aes_armv8 (ARMv8's AES instructions for TLS-PSK) are
+# what make the tunnel fast. With rustcrypto (pure Rust: no cmake, no bindgen).
 #
 # usage: app/idevice/build.sh   (on a Mac with Xcode and rustup, the target:
 #                                 rustup target add aarch64-apple-ios)
+#   IDEVICE_SRC=<checkout>: built from that instead, as its working tree is
 #
 # Writes build/idevice/libidevice_ffi.a and idevice.h, where the app's build
 # finds them (AppARM64.xcconfig), and does nothing when those were built from
-# this commit by this script.
+# the same tree by this script.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-# idevice v0.1.68: pairable_host_prepare and pairable_host_accept_fd, the
-# pairing an app can do with its own Bonjour advertisement (an app may
-# publish one with NetService; idevice's own mDNS would need the multicast
-# entitlement)
-COMMIT=d32c8189c51c2789496b0768039419c3705498c3
+idevice="${IDEVICE_SRC:-deps/idevice}"
 TARGET=aarch64-apple-ios
-FEATURES=remote_pairing,rustcrypto
+# remote_pairing: pairable_host_*, rp_pairing_file_*; tunnel_tcp_stack:
+# tunnel_create_rppairing; rsd, afc, installation_proxy: the install's
+FEATURES=remote_pairing,rustcrypto,rsd,tunnel_tcp_stack,afc,installation_proxy
+
+# A checkout's commit and what its working tree changed of it, untracked
+# files included (app/StikJIT/build.sh's)
+tree_state() {
+    git -C "$1" rev-parse HEAD
+    git -C "$1" diff HEAD
+    git -C "$1" ls-files --others --exclude-standard -z | (cd "$1" && xargs -0 cat)
+}
+git -C "$idevice" rev-parse HEAD > /dev/null ||
+    { echo "app/idevice/build.sh: $idevice is no checkout (git submodule update --init)" >&2; exit 1; }
 
 out=build/idevice
-stamp="$COMMIT $(shasum -a 256 app/idevice/build.sh | cut -c1-16)"
+stamp="idevice $(git -C "$idevice" rev-parse --short HEAD) \
+$({ tree_state "$idevice"; cat app/idevice/build.sh; } | shasum -a 256 | cut -c1-16)"
 if [ -f "$out/libidevice_ffi.a" ] && [ "$(cat "$out/stamp" 2>/dev/null)" = "$stamp" ]; then
     echo "libidevice_ffi.a: built from $stamp already"
     exit 0
@@ -33,29 +49,35 @@ command -v cargo > /dev/null || { echo "app/idevice/build.sh: no cargo (rustup)"
 rustc --print target-list | grep -qx "$TARGET" ||
     { echo "app/idevice/build.sh: rustc has no $TARGET (rustup target add $TARGET)" >&2; exit 1; }
 
-rm -rf "$out"
-mkdir -p "$out/src"
-curl -fsSL -o "$out/src.tar.gz" "https://github.com/jkcoxson/idevice/archive/$COMMIT.tar.gz"
-tar -xzf "$out/src.tar.gz" -C "$out/src" --strip-components=1
 # The app's deployment target, for objects the app's link takes as its own;
 # no LTO, which leaves LLVM bitcode in the archive that Xcode's linker does
 # not read (tctiSH's experience). Its lints capped, as cargo caps a registry
 # dependency's: with a few of its features, code the others use is unused
-# here (an import, a function), which it warned of.
-export IPHONEOS_DEPLOYMENT_TARGET=18.0 CARGO_PROFILE_RELEASE_LTO=false RUSTFLAGS="--cap-lints allow"
-(cd "$out/src/ffi" && cargo build --locked --release --target "$TARGET" --no-default-features --features "$FEATURES")
+# here (an import, a function), which it warned of. RUSTFLAGS takes the place
+# of the workspace's own (.cargo/config.toml), so its aes_armv8 is given here
+# too. In a target directory of its own, as app/StikJIT/build.sh's features
+# are others.
+cargo_target="$(pwd)/$out-cargo"
+(cd "$idevice/ffi" &&
+    IPHONEOS_DEPLOYMENT_TARGET=18.0 CARGO_PROFILE_RELEASE_LTO=false CARGO_TARGET_DIR="$cargo_target" \
+    RUSTFLAGS="--cap-lints allow --cfg aes_armv8" \
+    cargo build --locked --release --target "$TARGET" --no-default-features --features "$FEATURES")
 
-library="$out/src/target/$TARGET/release/libidevice_ffi.a"
+library="$cargo_target/$TARGET/release/libidevice_ffi.a"
 symbols=$(nm -g "$library" 2> /dev/null || true)
-for symbol in _pairable_host_prepare _pairable_host_accept_fd _pairable_host_free _rp_pairing_file_to_bytes; do
+for symbol in _pairable_host_prepare _pairable_host_accept_fd _pairable_host_free _rp_pairing_file_to_bytes \
+        _rp_pairing_file_read _tunnel_create_rppairing _afc_client_connect_rsd _afc_file_write \
+        _installation_proxy_connect_rsd _installation_proxy_upgrade_with_callback; do
     grep -q " T $symbol\$" <<< "$symbols" ||
         { echo "app/idevice/build.sh: $library exports no $symbol" >&2; exit 1; }
 done
+rm -rf "$out"
+mkdir -p "$out"
 cp "$library" "$out/libidevice_ffi.a"
 # libplist's libplist_version() is declared with no prototype, which the
 # app's -Wstrict-prototypes warned of in OnDevicePairing.m: (void), as it is
 sed 's/^    PLIST_API const char\* libplist_version();$/    PLIST_API const char* libplist_version(void);/' \
-    "$out/src/ffi/idevice.h" > "$out/idevice.h"
+    "$idevice/ffi/idevice.h" > "$out/idevice.h"
 grep -q "^    PLIST_API const char\* libplist_version(void);$" "$out/idevice.h" ||
     { echo "app/idevice/build.sh: idevice.h declares no libplist_version() to give a prototype" >&2; exit 1; }
 echo "$stamp" > "$out/stamp"

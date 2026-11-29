@@ -53,6 +53,13 @@ extern int (*get_device_report)(char **report);
 // the caller to free. NULL in the command line tool.
 extern char *(*get_tunnel_report)(void);
 extern int (*do_tunnel_action)(const char *action, size_t size);
+// An app a program signed, installed on this device by the app, natively
+// (/proc/ish/install, app/AppInstaller.m, ipa-install): do_app_install with the
+// bytes written, the .app's guest path, returns once it is installed, 0, or the
+// error the write gives; get_app_install_report the text a read gives,
+// malloc'd for the caller to free. NULL in the command line tool.
+extern int (*do_app_install)(const char *path, size_t size);
+extern char *(*get_app_install_report)(void);
 // The processes the meters' details list, those taking the most of the CPUs
 // (app/MonitorSampler.m). Each process (its leader) but init and the zombies:
 // its pid, when it started (a pid used again is another process: start_ticks
