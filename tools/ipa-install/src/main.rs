@@ -65,9 +65,10 @@ pub struct InstallArgs {
     #[arg(long, default_value = "iPhone")]
     pub device_name: String,
     /// Who uploads and installs the signed app: this program, or the iSH app natively
-    /// (/proc/ish/install), to compare the two
-    #[arg(long, value_enum, default_value_t = Uploader::Guest)]
-    pub uploader: Uploader,
+    /// (/proc/ish/install) (default: by the size of the app to upload, the iSH app from
+    /// 300 MB on)
+    #[arg(long, value_enum)]
+    pub uploader: Option<Uploader>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]

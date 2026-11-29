@@ -28,6 +28,9 @@ use tokio::net::TcpStream;
 
 const TUNNEL: &str = "/proc/ish/tunnel";
 
+/// What the device is on now (app/DeviceStatus.m): its line "interfaces: " names them
+const NETWORK: &str = "/proc/ish/network";
+
 /// The iSH app's installer (app/AppInstaller.m): an app's guest path written, the app
 /// uploads and installs it natively; a read says how far it got
 const INSTALL: &str = "/proc/ish/install";
@@ -59,10 +62,31 @@ fn pairing_path() -> Result<PathBuf> {
     Ok(PathBuf::from(home).join("Documents/StikJIT/pairingFile.plist"))
 }
 
+/// Fails unless the device is on Wi-Fi: on cellular alone (2026-11-29) the device's Remote
+/// Pairing service listens on loopback only, where it resets an app's connection, and refuses
+/// one through the tunnel
+fn require_wifi() -> Result<()> {
+    let report =
+        fs::read_to_string(NETWORK).with_context(|| format!("Unable to read {NETWORK}"))?;
+    let interfaces = report
+        .lines()
+        .find_map(|line| line.strip_prefix("interfaces: "))
+        .with_context(|| format!("{NETWORK} has no line \"interfaces: \":\n{report}"))?;
+    if !interfaces.split(' ').any(|interface| interface == "wifi") {
+        bail!(
+            "The device is not on Wi-Fi (its interfaces: {interfaces}): its services are reached \
+             through the tunnel only on Wi-Fi, so connect to Wi-Fi first"
+        );
+    }
+    Ok(())
+}
+
 impl Tunnel {
     /// The tunnel brought up, and what /proc/ish/tunnel then says: its first line
-    /// "tunnel: up", and the lines "address: " and "remote pairing port: "
+    /// "tunnel: up", and the lines "address: " and "remote pairing port: ". On Wi-Fi only,
+    /// where the device's services take its connections.
     pub fn up() -> Result<Self> {
+        require_wifi()?;
         if let Err(error) = fs::write(TUNNEL, "up") {
             if error.kind() == io::ErrorKind::NotFound {
                 bail!("This iSH app has no {TUNNEL}, which reaches the device's services: it is older than ipa-install");

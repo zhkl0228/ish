@@ -385,6 +385,24 @@ fn sign_targets(targets: &[Target], identity: &CertificateIdentity) -> Result<()
     Ok(())
 }
 
+/// From this many bytes to upload, the iSH app uploads and installs the app natively
+/// (/proc/ish/install), where ipa-install's own upload runs the tunnel's TCP and TLS under
+/// emulation. On 860 (2026-11-29), a 315 MB app: 2.5 s from upload to installed against
+/// 4.3 (1.4 s to upload against 3.4); a 7 KB one, 1 s either way.
+const HOST_UPLOAD_FROM: u64 = 300_000_000;
+
+/// The bytes of the files in the app, what goes to the device
+fn app_bytes(app: &Path) -> Result<u64> {
+    let mut bytes = 0;
+    for entry in walkdir::WalkDir::new(app) {
+        let entry = entry?;
+        if entry.file_type().is_file() {
+            bytes += entry.metadata()?.len();
+        }
+    }
+    Ok(bytes)
+}
+
 fn step(start: Instant, what: &str) {
     eprintln!("[{:6.1} s] {what}", start.elapsed().as_secs_f64());
 }
@@ -471,8 +489,24 @@ async fn sign_and_install(tunnel: &Tunnel, args: InstallArgs, start: Instant) ->
     sign_targets(&targets, &identity)?;
     step(start, &format!("Signed {} targets", targets.len()));
 
-    step(start, "Installing");
-    match args.uploader {
+    let bytes = app_bytes(&app)?;
+    let uploader = args.uploader.unwrap_or(if bytes >= HOST_UPLOAD_FROM {
+        Uploader::Host
+    } else {
+        Uploader::Guest
+    });
+    step(
+        start,
+        &format!(
+            "Installing, {:.1} MB, uploaded by {}",
+            bytes as f64 / 1e6,
+            match uploader {
+                Uploader::Guest => "ipa-install",
+                Uploader::Host => "the iSH app",
+            }
+        ),
+    );
+    match uploader {
         // The device's services reached anew through the tunnel: the connection the UDID
         // came by is not kept idle for as long as a large app takes to sign
         Uploader::Guest => {
