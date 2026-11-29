@@ -3,8 +3,8 @@
 //! ID, capabilities and App Groups registered with Apple, each target's own provisioning
 //! profile downloaded and embedded, and every target signed, the deepest first.
 
-use crate::device::Tunnel;
-use crate::{account, bundle, ipa, InstallArgs};
+use crate::device::{self, Tunnel};
+use crate::{account, bundle, ipa, InstallArgs, Uploader};
 use anyhow::{bail, Context, Result};
 use futures::future::try_join_all;
 use plist::{Dictionary, Value};
@@ -471,12 +471,18 @@ async fn sign_and_install(tunnel: &Tunnel, args: InstallArgs, start: Instant) ->
     sign_targets(&targets, &identity)?;
     step(start, &format!("Signed {} targets", targets.len()));
 
-    // The device's services reached anew through the tunnel: the connection the UDID came
-    // by is not kept idle for as long as a large app takes to sign
     step(start, "Installing");
-    tunnel
-        .install(&app, &|what: &str| step(start, what))
-        .await?;
+    match args.uploader {
+        // The device's services reached anew through the tunnel: the connection the UDID
+        // came by is not kept idle for as long as a large app takes to sign
+        Uploader::Guest => {
+            tunnel
+                .install(&app, &|what: &str| step(start, what))
+                .await?
+        }
+        // Through the same tunnel, which stays up for it
+        Uploader::Host => device::install_by_host(&app, &|what: &str| step(start, what))?,
+    }
     step(start, &format!("Installed {identifier}"));
     Ok(())
 }

@@ -17,7 +17,7 @@ mod ipa;
 mod register;
 
 use anyhow::Result;
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -64,6 +64,18 @@ pub struct InstallArgs {
     /// The name the device is registered with, when the team does not have it yet
     #[arg(long, default_value = "iPhone")]
     pub device_name: String,
+    /// Who uploads and installs the signed app: this program, or the iSH app natively
+    /// (/proc/ish/install), to compare the two
+    #[arg(long, value_enum, default_value_t = Uploader::Guest)]
+    pub uploader: Uploader,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Uploader {
+    /// ipa-install, through the tunnel under iSH's emulation
+    Guest,
+    /// The iSH app, natively (/proc/ish/install)
+    Host,
 }
 
 #[tokio::main]

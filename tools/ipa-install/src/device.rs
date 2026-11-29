@@ -28,6 +28,10 @@ use tokio::net::TcpStream;
 
 const TUNNEL: &str = "/proc/ish/tunnel";
 
+/// The iSH app's installer (app/AppInstaller.m): an app's guest path written, the app
+/// uploads and installs it natively; a read says how far it got
+const INSTALL: &str = "/proc/ish/install";
+
 /// Where InstallationProxy installs an app from, in AFC's view of the device: the app is
 /// uploaded there first
 const PUBLIC_STAGING: &str = "PublicStaging";
@@ -171,7 +175,10 @@ impl Tunnel {
             client_address,
             server_address,
         );
-        adapter.set_mss(mtu.min(8192) - 60);
+        // Segments as large as the tunnel takes (its MTU, 16000 on iOS 27, less IPv6's and TCP's
+        // headers), each one TLS record: idevice's FFI capped them at 8192, and the upload ran
+        // a third slower for the twice as many records and writes
+        adapter.set_mss(mtu - 60);
         let mut adapter = adapter.to_async_handle();
         let rsd = adapter
             .connect(rsd_port)
@@ -320,4 +327,76 @@ async fn upload(afc: &mut AfcClient, local: &Path, remote: &str) -> Result<(usiz
         }
     }
     Ok((files, bytes))
+}
+
+/// Installs the signed app at `app` by way of the iSH app, which uploads and installs it
+/// natively through the tunnel, which is up (/proc/ish/install): the write returns once it
+/// is installed, and what a read says meanwhile is told as it changes. The app reads the
+/// files where the root keeps them, where a symbolic link is a file: one fails here first.
+pub fn install_by_host(app: &Path, step: &dyn Fn(&str)) -> Result<()> {
+    for entry in walkdir::WalkDir::new(app) {
+        let entry = entry?;
+        if entry.file_type().is_symlink() {
+            bail!(
+                "Not installed by the iSH app, being a symbolic link: {}",
+                entry.path().display()
+            );
+        }
+    }
+    let path =
+        fs::canonicalize(app).with_context(|| format!("Unable to resolve {}", app.display()))?;
+    let path = path
+        .to_str()
+        .with_context(|| format!("A path that is not UTF-8: {}", path.display()))?
+        .to_string();
+    let mut installer = match fs::OpenOptions::new().write(true).open(INSTALL) {
+        Ok(installer) => installer,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            bail!("This iSH app has no {INSTALL}, which installs an app natively: it is older than ipa-install")
+        }
+        Err(error) => return Err(error).with_context(|| format!("Unable to open {INSTALL}")),
+    };
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watcher = {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            let mut last = String::new();
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                if let Ok(report) = fs::read_to_string(INSTALL) {
+                    let progress: Vec<&str> = report
+                        .lines()
+                        .filter(|line| {
+                            line.starts_with("state: ")
+                                || line.starts_with("uploaded: ")
+                                || line.starts_with("installed: ")
+                        })
+                        .collect();
+                    let progress = progress.join(", ");
+                    if progress != last {
+                        eprintln!("  {progress}");
+                        last = progress;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        })
+    };
+    use std::io::Write;
+    let written = installer.write_all(path.as_bytes());
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    watcher.join().expect("the progress thread does not panic");
+    let report =
+        fs::read_to_string(INSTALL).with_context(|| format!("Unable to read {INSTALL}"))?;
+    if let Err(error) = written {
+        bail!("The iSH app did not install {path} ({error}):\n{report}");
+    }
+    for line in report.lines() {
+        if line.starts_with("upload took: ") || line.starts_with("install took: ") {
+            step(line);
+        }
+    }
+    if report.lines().next() != Some("state: installed") {
+        bail!("{INSTALL} says the app is not installed, after it was:\n{report}");
+    }
+    Ok(())
 }
