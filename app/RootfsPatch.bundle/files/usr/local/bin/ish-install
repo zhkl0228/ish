@@ -67,7 +67,7 @@ describe() {
         c)      echo "gcc, cmake, meson, autotools, bison      ~370 MB" ;;
         clang)  echo "clang 22 (and build-base)                ~490 MB" ;;
         db)     echo "Redis, MariaDB server and client         ~230 MB" ;;
-        tools)  echo "GitHub CLI, ShellCheck, 7-Zip            ~65 MB" ;;
+        tools)  echo "GitHub CLI, ShellCheck, 7-Zip, OpenSSL   ~66 MB" ;;
         svn)    echo "Subversion (svn)                         ~6 MB" ;;
         bash)   echo "bash, the root's own                     ~0 MB" ;;
         zsh)    echo "zsh, suggestions and highlighting        ~6 MB" ;;
@@ -89,7 +89,10 @@ packages() {
         c)      echo "build-base cmake meson pkgconf autoconf automake libtool bison flex" ;;
         clang)  echo "build-base clang22" ;;
         db)     echo "redis mariadb mariadb-client" ;;
-        tools)  echo "github-cli shellcheck 7zip" ;;
+        # openssl: its command (the root has its libraries), whose s_client
+        # is the ProxyCommand of an ssh through a TLS proxy; libcrypto, where
+        # its work is, has an AOT image (30 MB through it took 0.8 s of CPU)
+        tools)  echo "github-cli shellcheck 7zip openssl" ;;
         svn)    echo "subversion" ;;
         bash)   echo "bash" ;;
         zsh)    echo "zsh zsh-autosuggestions zsh-syntax-highlighting" ;;
