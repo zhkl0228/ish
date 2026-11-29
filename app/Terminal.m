@@ -219,7 +219,17 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         // a program's copy (OSC 52)
         UIPasteboard.generalPasteboard.string = message.body;
     } else if ([message.name isEqualToString:@"resize"]) {
+        // xterm.js took a size: its alternate screen cut to it, or grown, a
+        // full-screen program's screen is drawn again once the size settles,
+        // whatever size the tty is given. syncWindowSize asks for the page's
+        // size as it is by then, which can be the one it had before: 30 rows,
+        // 28 and 30 again as the keyboard went down (2026-11-29, 862), the
+        // tty's 30 rows never changed, and Claude Code drew nothing again
+        // over its screen moved up two rows.
+        NSArray<NSNumber *> *size = message.body;
+        printk("terminal %s: its page %dx%d\n", self.ttyName.UTF8String, size[0].intValue, size[1].intValue);
         [self syncWindowSize];
+        [self redrawOnceSettled];
     } else if ([message.name isEqualToString:@"propUpdate"]) {
         [self setValue:message.body[1] forKey:message.body[0]];
     } else if ([message.name isEqualToString:@"setTitle"]) {
@@ -389,8 +399,6 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
                    ApplicationStateName(UIApplication.sharedApplication.applicationState));
         if (self.redrawing)
             self.redrawing = NO;
-        else if (changed)
-            [self redrawOnceSettled];
     }];
 }
 
