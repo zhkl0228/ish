@@ -9,6 +9,7 @@
 #import "SceneDelegate.h"
 #import "AboutViewController.h"
 #import "TerminalSession.h"
+#include "debug.h"
 
 TerminalViewController *currentTerminalViewController = NULL;
 
@@ -97,11 +98,20 @@ NSArray<NSUUID *> *SceneTerminalUUIDs(NSUserActivity *activity) {
     return activity;
 }
 
+// Each step to and from the background in the kernel log, with the keyboard's
+// and the terminal's (TerminalViewController's keyboardMoved:, applyBottomPad,
+// Terminal's syncWindowSize): what the terminal's size did on the way
 - (void)sceneDidEnterBackground:(UIScene *)scene {
+    printk("scene: in the background\n");
     [TerminalViewController saveTabs];
 }
 
+- (void)sceneWillEnterForeground:(UIScene *)scene {
+    printk("scene: to the foreground\n");
+}
+
 - (void)sceneDidBecomeActive:(UIScene *)scene {
+    printk("scene: active\n");
     TerminalViewController *terminalViewController = (TerminalViewController *) self.window.rootViewController;;
     currentTerminalViewController = terminalViewController;
     // The tabs' notifications are of what the tabs show now, marked
@@ -109,6 +119,7 @@ NSArray<NSUUID *> *SceneTerminalUUIDs(NSUserActivity *activity) {
 }
 
 - (void)sceneWillResignActive:(UIScene *)scene {
+    printk("scene: not active\n");
     TerminalViewController *terminalViewController = (TerminalViewController *) self.window.rootViewController;
 
     if (currentTerminalViewController == terminalViewController) {

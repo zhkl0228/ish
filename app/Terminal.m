@@ -13,6 +13,16 @@
 #include "kernel/signal.h"
 #include "debug.h"
 
+// For the kernel log: the app's state
+static const char *ApplicationStateName(UIApplicationState state) {
+    switch (state) {
+        case UIApplicationStateActive: return "active";
+        case UIApplicationStateInactive: return "inactive";
+        case UIApplicationStateBackground: return "in the background";
+    }
+    return "in a state not known";
+}
+
 extern struct tty_driver ios_pty_driver;
 
 typedef struct tty *tty_t;
@@ -51,6 +61,9 @@ typedef struct tty *tty_t;
 
 @property NSNumber *terminalsKey;
 @property NSUUID *uuid;
+// The tty's winsize_reads when its size was last set: how many times the
+// program owning it read that size before the next (syncWindowSize's log)
+@property unsigned winsizeReadsAtSet;
 
 @end
 
@@ -358,9 +371,25 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         if (self.tty == NULL)
             return;
         lock(&self.tty->lock);
+        struct winsize_ was = self.tty->winsize;
+        unsigned reads = self.tty->winsize_reads - self.winsizeReadsAtSet;
         tty_set_winsize(self.tty, (struct winsize_) {.col = cols, .row = rows});
+        self.winsizeReadsAtSet = self.tty->winsize_reads;
         unlock(&self.tty->lock);
+        // A size there and back before the program read the one between
+        // leaves its screen as the terminal cut it (2026-11-29, claude after
+        // the app came back from the home screen): each change in the log
+        if (was.row != rows || was.col != cols)
+            printk("terminal size: %s %dx%d, was %dx%d (read %u times), the app %s\n", self.ttyName.UTF8String, cols,
+                   rows, was.col, was.row, reads, ApplicationStateName(UIApplication.sharedApplication.applicationState));
     }];
+}
+
+- (NSString *)ttyName {
+    struct tty *tty = self.tty;
+    if (tty == NULL)
+        return @"no tty";
+    return [NSString stringWithFormat:@"%s%d", tty->type == TTY_PSEUDO_SLAVE_MAJOR ? "pts/" : "tty", tty->num];
 }
 
 - (void)setEnableVoiceOverAnnounce:(BOOL)enableVoiceOverAnnounce {

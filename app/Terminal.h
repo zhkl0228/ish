@@ -79,6 +79,8 @@ struct tty;
 @property (readonly) NSString *attentionText;
 
 @property (readonly) WKWebView *webView;
+// The tty's name for the kernel log (pts/3, tty1), "no tty" without one
+@property (readonly) NSString *ttyName;
 @property (nonatomic) BOOL enableVoiceOverAnnounce;
 // Use KVO on this
 @property (readonly) BOOL loaded;

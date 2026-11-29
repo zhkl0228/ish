@@ -10,6 +10,7 @@
 #import "UserPreferences.h"
 #import "UIApplication+OpenURL.h"
 #import "NSObject+SaneKVO.h"
+#include "debug.h"
 
 struct rowcol {
     int row;
@@ -231,6 +232,10 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollRange", 
     }
 
     WKWebView *webView = _terminal.webView;
+    // with its size, a new tab's page made at the screen's (2026-11-29: its
+    // prompt out of sight till the tab was shown again)
+    printk("terminal shown: %s, its page %s, the view %s\n", _terminal.ttyName.UTF8String,
+           NSStringFromCGSize(webView.frame.size).UTF8String, NSStringFromCGSize(self.bounds.size).UTF8String);
     _terminal.enableVoiceOverAnnounce = YES;
     webView.scrollView.scrollEnabled = NO;
     // A tap on the status bar is the terminal's scroll view's (to the top of
