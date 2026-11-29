@@ -226,8 +226,12 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         // 28 and 30 again as the keyboard went down (2026-11-29, 862), the
         // tty's 30 rows never changed, and Claude Code drew nothing again
         // over its screen moved up two rows.
+        // with the window it was laid out in and the web view's size then:
+        // which of them was late, if the page's size is not the view's
         NSArray<NSNumber *> *size = message.body;
-        printk("terminal %s: its page %dx%d\n", self.ttyName.UTF8String, size[0].intValue, size[1].intValue);
+        printk("terminal %s: its page %dx%d, its window %dx%d, the web view %s\n", self.ttyName.UTF8String,
+               size[0].intValue, size[1].intValue, size[2].intValue, size[3].intValue,
+               NSStringFromCGSize(self.webView.frame.size).UTF8String);
         [self syncWindowSize];
         [self redrawOnceSettled];
     } else if ([message.name isEqualToString:@"propUpdate"]) {

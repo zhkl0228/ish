@@ -255,7 +255,7 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollRange", 
     for (int i = 0; i < sizeof(HANDLERS)/sizeof(HANDLERS[0]); i++) {
         [webView.configuration.userContentController addScriptMessageHandler:handler name:HANDLERS[i]];
     }
-    webView.frame = self.bounds;
+    webView.frame = (CGRect) {.size = self.scrollbarView.bounds.size};
     self.opaque = webView.opaque = NO;
     webView.backgroundColor = UIColor.clearColor;
     webView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -721,9 +721,22 @@ static const int kMaxFontSize = 72;
 }
 
 // The scroll view as high as the terminal shows (the keyboard up or down, a
-// rotation, a foldable unfolded): its content with it
+// rotation, a foldable unfolded): its content with it, and the page as large
+// as it, set here rather than left to autoresizing alone. A tab shown with
+// the keyboard up, its keyboard then put away (2026-11-29, 863): the view
+// 342 points high and 591 again, the page laid out at 17 rows and never at
+// 30 again, the tab half empty with its keyboard down.
 - (void)layoutSubviews {
     [super layoutSubviews];
+    UIView *page = self.scrollbarView.contentView;
+    CGSize size = self.scrollbarView.bounds.size;
+    if (page != nil && !CGSizeEqualToSize(page.frame.size, size)) {
+        printk("terminal %s: its web view %s in the view %s: made as large\n", self.terminal.ttyName.UTF8String,
+               NSStringFromCGSize(page.frame.size).UTF8String, NSStringFromCGSize(size).UTF8String);
+        CGRect frame = page.frame;
+        frame.size = size;
+        page.frame = frame;
+    }
     [self applyScrollRange];
 }
 

@@ -135,7 +135,7 @@ exports.paste = (text) => term.paste(text);
 // xterm.js's size follows the page's, and the terminal's follows it: each
 // size it takes told to the app, even one it leaves before the app asks for
 // the size (Terminal.m's resize)
-term.onResize(({cols, rows}) => native.resize([cols, rows]));
+term.onResize(({cols, rows}) => native.resize([cols, rows, window.innerWidth, window.innerHeight]));
 window.addEventListener('resize', () => fit.fit());
 exports.getSize = () => [term.cols, term.rows];
 
