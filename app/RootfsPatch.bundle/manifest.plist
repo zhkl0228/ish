@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>46</integer>
+    <integer>47</integer>
     <key>files</key>
     <array>
         <dict>
@@ -118,6 +118,14 @@
             <!-- 0755 -->
             <key>mode</key>
             <integer>493</integer>
+        </dict>
+        <!-- ahead of each command of Claude's Bash tool (CLAUDE_ENV_FILE, which
+             claude-wrapper sets with Claude's proxy): the commands without it -->
+        <dict>
+            <key>src</key>
+            <string>files/usr/libexec/claude-bash-env</string>
+            <key>dst</key>
+            <string>/usr/libexec/claude-bash-env</string>
         </dict>
         <dict>
             <key>dst</key>

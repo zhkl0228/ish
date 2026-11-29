@@ -90,6 +90,14 @@ case $none in
         # (Claude Code updating itself from npmmirror by way of California is slow)
         export NO_PROXY="localhost,127.0.0.1,mirrors.aliyun.com,npmmirror.com"
         export no_proxy="$NO_PROXY"
+        # Claude's alone: the commands of its Bash tool go out without it
+        # (claude-bash-env, which Claude Code runs ahead of each), and its
+        # MCP servers start with Claude Code's list of variables, which has
+        # no proxy's: HOME, PATH, SHELL, TERM, USER and its own (2.1.332, a
+        # server's env counted: 13 of 42), what else a server needs in its
+        # "env". Its hooks keep the proxy.
+        export CLAUDE_ENV_FILE=/usr/libexec/claude-bash-env
+        export CLAUDE_CODE_MCP_ALLOWLIST_ENV=1
         ;;
     *)
         echo "claude: $no_proxy_setting is $none, not true or false — aborting" >&2
