@@ -5,6 +5,7 @@
 //  Created by Theodore Dubois on 10/17/17.
 //
 
+#import <GameController/GameController.h>
 #import "TerminalViewController.h"
 #import "AppDelegate.h"
 #import "TerminalView.h"
@@ -649,6 +650,13 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
     [self startNewSessionAtIndex:self.tabs.count];
 }
 
+// A new tab's keyboard: down, a tap on the terminal bringing it up; but up
+// with a hardware keyboard, whose typing (⌘T, then a command) has no
+// keyboard on the screen to put down
+static BOOL NewTabKeyboardUp(void) {
+    return GCKeyboard.coalescedKeyboard != nil;
+}
+
 // Opens a shell in a new tab at the given position and selects it. Returns nil (after
 // telling the user) if the shell could not be started.
 - (TerminalSession *)startNewSessionAtIndex:(NSUInteger)index {
@@ -659,6 +667,7 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
                  subtitle:[NSString stringWithFormat:@"error code %d", err]];
         return nil;
     }
+    session.keyboardUp = NewTabKeyboardUp();
     [self.tabs insertObject:session atIndex:MIN(index, self.tabs.count)];
     self.selectedSession = session;
     return session;
@@ -728,6 +737,7 @@ static NSURL *SavedTabsDirectory(void) {
             continue;
         }
         session.title = tab[@"title"];
+        session.keyboardUp = NewTabKeyboardUp();
         [self.tabs addObject:session];
         if (toSelect == nil && [tab[@"selected"] boolValue])
             toSelect = session;
@@ -771,11 +781,31 @@ static NSURL *SavedTabsDirectory(void) {
     // What the tab left showed is seen, and what the one shown shows: its tab
     // marks what it does from now on, while it is not looked at
     TerminalSession *left = _selectedSession;
+    // Each tab's keyboard of its own: the tab left keeps it as it was, the
+    // one shown gets its own back (a new tab's: NewTabKeyboardUp). Not from
+    // one shown first (the window's start), nor while a page or the
+    // clipboard shelf has the keyboard.
+    BOOL ownKeyboard = left != nil && session != nil && left != session &&
+        self.presentedViewController == nil && !self.shelfShown;
+    if (ownKeyboard)
+        left.keyboardUp = self.typing;
     _selectedSession = session;
     [left markSeen];
     [session markSeen];
+    // the find bar goes (hideFind), giving the terminal the keyboard it had
     self.terminal = session.terminal;
     [self tabsDidChange];
+    if (ownKeyboard && session.keyboardUp != self.termView.isFirstResponder) {
+        if (session.keyboardUp)
+            [self.termView becomeFirstResponder];
+        else
+            [self.termView resignFirstResponder];
+    }
+}
+
+// The keyboard up for the terminal: it, or its find bar, typed in
+- (BOOL)typing {
+    return self.termView.isFirstResponder || (self.finding && self.findBar.field.isFirstResponder);
 }
 
 - (void)selectTabAtIndex:(NSUInteger)index {
@@ -841,9 +871,9 @@ static NSURL *SavedTabsDirectory(void) {
     [self updateColumnProfile];
 }
 
-// Another tab, the keyboard as it was: put down, it stays down (a tap on the
-// terminal brings it back); up, it stays up. A new shell (a new tab, New Tab
-// Here, Restart) brings it up, to type in.
+// Another tab, its own keyboard: as it was when the tab was left, put down
+// or up (setSelectedSession:); a new tab's (New Tab, New Tab Here) down, a tap
+// on the terminal bringing it up. Restart keeps the tab's.
 - (void)tabBar:(TabBarView *)tabBar didSelectTabAtIndex:(NSUInteger)index {
     [self selectTabAtIndex:index];
 }
@@ -903,21 +933,18 @@ static NSURL *SavedTabsDirectory(void) {
 
 - (void)tabBarDidRequestNewTab:(TabBarView *)tabBar {
     [self startNewSession];
-    [self.termView becomeFirstResponder];
 }
 
 - (void)tabBar:(TabBarView *)tabBar didRequestDuplicateTabAtIndex:(NSUInteger)index {
     if (index >= self.tabs.count)
         return;
     [self duplicateSession:self.tabs[index]];
-    [self.termView becomeFirstResponder];
 }
 
 - (void)tabBar:(TabBarView *)tabBar didRequestRestartTabAtIndex:(NSUInteger)index {
     if (index >= self.tabs.count)
         return;
     [self restartSession:self.tabs[index]];
-    [self.termView becomeFirstResponder];
 }
 
 - (void)tabBar:(TabBarView *)tabBar didMoveTabAtIndex:(NSUInteger)from toIndex:(NSUInteger)to {
@@ -2168,6 +2195,8 @@ static NSString *ShellQuoted(NSString *string) {
         return;
     }
     session.title = old.title;
+    // the tab's keyboard, as it is now if it is the one shown
+    session.keyboardUp = old == self.selectedSession ? self.typing : old.keyboardUp;
     [self.tabs replaceObjectAtIndex:index withObject:session];
     [TerminalSessionStore.shared closeSession:old];
     self.selectedSession = session;

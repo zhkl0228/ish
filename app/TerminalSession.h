@@ -57,6 +57,11 @@ typedef NS_ENUM(NSInteger, TerminalSessionState) {
 
 // Set by the user (tab rename). nil means use the default title.
 @property (nonatomic, copy, nullable) NSString *title;
+// Its tab's keyboard: up (the terminal, or its find bar, typed in) as the
+// tab was left, to be put back as it is shown again; each tab's of its own
+// (TerminalViewController's setSelectedSession:). A new tab's is down, but
+// with a hardware keyboard (NewTabKeyboardUp).
+@property BOOL keyboardUp;
 // The tab's title: the user's, else the title the job owning the terminal set
 // (OSC 0 or 2: claude, vim; an agent's without the glyph of what it does,
 // which agent tells), else that job's program and the directory (top ·
