@@ -10,6 +10,7 @@
 //    back                 the page before, in what is over the terminal
 //    close                what is over the terminal, closed
 //    tab N                the Nth tab
+//    tab new              a new tab, after the others, shown
 //    keyboard show|hide   the keyboard, given to the terminal or taken
 //    clipboard show|hide  the clipboard's shelf
 //    page reload          the shown tab's page loaded again, as when iOS
@@ -165,6 +166,11 @@ static void Perform(NSArray<NSString *> *words, TerminalViewController *terminal
     }
     if ([words isEqualToArray:@[@"close"]]) {
         [terminal closePresentedWithCompletion:doneWell];
+        return;
+    }
+    if ([words isEqualToArray:@[@"tab", @"new"]]) {
+        [terminal startNewSession];
+        done(0);
         return;
     }
     if (words.count == 2 && [words[0] isEqualToString:@"tab"]) {

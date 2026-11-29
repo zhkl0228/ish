@@ -221,6 +221,13 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollRange", 
     [_terminal addObserver:self forKeyPath:@"loaded" options:NSKeyValueObservingOptionInitial context:nil];
     if (_terminal.loaded)
         [self installTerminalView];
+    else
+        // A terminal shown before it has a page: the page made now, put in
+        // this view once it has loaded (observeValueForKeyPath:). It was made
+        // by what first touched it, the terminal's focus (setTerminalFocused:)
+        // as a new tab took the keyboard; a new tab's keyboard down (1a440320),
+        // nothing did, and the tab stayed empty till shown again (2026-11-29)
+        (void) _terminal.webView;
 }
 
 - (void)installTerminalView {

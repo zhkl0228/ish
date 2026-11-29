@@ -8,6 +8,7 @@
 #   back                 the page before, in what is over the terminal
 #   close                what is over the terminal, closed
 #   tab N                the Nth tab
+#   tab new              a new tab, after the others, shown
 #   keyboard show|hide   the keyboard, given to the terminal or taken
 #   clipboard show|hide  the clipboard's shelf
 #   page reload          the shown tab's page loaded again, as when iOS ends
@@ -15,7 +16,7 @@
 #                        draw its screen again
 # Refused while iSH is not in front, and while an alert waits for an answer.
 if [ $# -eq 0 ]; then
-    sed -n '3,16s/^# \{0,1\}//p' "$0" >&2
+    sed -n '3,17s/^# \{0,1\}//p' "$0" >&2
     exit 1
 fi
 # busybox's echo writes it in one write, which the file takes as the whole
