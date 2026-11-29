@@ -56,7 +56,7 @@ typedef struct tty *tty_t;
 // modesToRestore), for a page loaded again (webViewWebContentProcessDidTerminate:)
 @property NSString *modes;
 // The page loading again, its web content process having ended: the modes and
-// a redraw to come once it has (redrawAfterReload)
+// a redraw to come once it has (redrawProgram)
 @property BOOL reloading;
 
 @property NSNumber *terminalsKey;
@@ -64,6 +64,10 @@ typedef struct tty *tty_t;
 // The tty's winsize_reads when its size was last set: how many times the
 // program owning it read that size before the next (syncWindowSize's log)
 @property unsigned winsizeReadsAtSet;
+// The program's size a row short (redrawProgram), till the page's is set back
+@property BOOL redrawing;
+// Each change of the size, for the one the screen is drawn again after (redrawOnceSettled)
+@property NSUInteger sizeChanges;
 
 @end
 
@@ -201,7 +205,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         // make sure this setting works if it's set before loading
         self.enableVoiceOverAnnounce = self.enableVoiceOverAnnounce;
         if (reloaded)
-            [self redrawAfterReload];
+            [self redrawProgram];
     } else if ([message.name isEqualToString:@"log"]) {
         NSLog(@"%@", message.body);
     } else if ([message.name isEqualToString:@"sendInput"]) {
@@ -308,7 +312,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 // Its page's web content process ended (iOS ends one, of a tab not shown,
 // as the memory runs short): the page is loaded again, given the modes the
 // program had set before its output goes on, and the program is made to draw
-// its screen again (redrawAfterReload). What the page showed, the scrollback
+// its screen again (redrawProgram). What the page showed, the scrollback
 // too, is gone. Without this WebKit loaded the page again of itself, blank:
 // 2026-11-28, Claude Code in full screen, its output went on over a normal
 // screen, as repeated and overlapping lines, its scrollback the drags'
@@ -328,13 +332,14 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     [self loadPage];
 }
 
-// The program owning the terminal made to draw its screen again, the page
-// loaded again: the terminal a row shorter till a program has asked for its
-// size (its SIGWINCH's TIOCGWINSZ), or for 3 seconds, then as tall as the
-// page again, as a resize would, which a full-screen program draws its
-// screen again for. A SIGWINCH alone, the size as it was, it may not: Claude
-// Code 2.1.332 draws again only for a size that changed.
-- (void)redrawAfterReload {
+// The program owning the terminal made to draw its screen again (the page
+// loaded again, or the size settled: redrawOnceSettled): the terminal a row
+// shorter, for the program only (the page keeps its rows), till a program has
+// asked for its size (its SIGWINCH's TIOCGWINSZ), or for 3 seconds, then as
+// tall as the page again, as a resize would, which a full-screen program
+// draws its screen again for. A SIGWINCH alone, the size as it was, it may
+// not: Claude Code 2.1.332 draws again only for a size that changed.
+- (void)redrawProgram {
     [self.webView evaluateJavaScript:@"exports.getSize()" completionHandler:^(NSArray<NSNumber *> *dimensions, NSError *error) {
         int cols = dimensions[0].intValue;
         int rows = dimensions[1].intValue;
@@ -344,6 +349,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         unsigned reads = self.tty->winsize_reads;
         tty_set_winsize(self.tty, (struct winsize_) {.col = cols, .row = rows - 1});
         unlock(&self.tty->lock);
+        self.redrawing = YES;
         [self syncWindowSizeOnceRead:reads waited:0];
     }];
 }
@@ -376,13 +382,33 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         tty_set_winsize(self.tty, (struct winsize_) {.col = cols, .row = rows});
         self.winsizeReadsAtSet = self.tty->winsize_reads;
         unlock(&self.tty->lock);
-        // A size there and back before the program read the one between
-        // leaves its screen as the terminal cut it (2026-11-29, claude after
-        // the app came back from the home screen): each change in the log
-        if (was.row != rows || was.col != cols)
-            printk("terminal size: %s %dx%d, was %dx%d (read %u times), the app %s\n", self.ttyName.UTF8String, cols,
-                   rows, was.col, was.row, reads, ApplicationStateName(UIApplication.sharedApplication.applicationState));
+        BOOL changed = was.row != rows || was.col != cols;
+        if (changed)
+            printk("terminal size: %s %dx%d, was %dx%d (read %u times)%s, the app %s\n", self.ttyName.UTF8String, cols,
+                   rows, was.col, was.row, reads, self.redrawing ? ", a redraw's" : "",
+                   ApplicationStateName(UIApplication.sharedApplication.applicationState));
+        if (self.redrawing)
+            self.redrawing = NO;
+        else if (changed)
+            [self redrawOnceSettled];
     }];
+}
+
+// A full-screen program's screen drawn again once its size has stayed for
+// 0.3 s. The keyboard going up and down as the app came back from the home
+// screen took the size there and back (15, 28 and 30 rows; once 30, 15, 30
+// in 14 ms). The terminal cuts its alternate screen to each size: going from
+// 30 rows to 28 took Claude Code's bottom border and status line away, and
+// back to 30 brought two empty rows. Claude Code, which had not read the 28,
+// saw its own size again and drew nothing, the screen left so (2026-11-29).
+// The program's own screen only: a shell's lines the page keeps whole.
+- (void)redrawOnceSettled {
+    NSUInteger change = ++self.sizeChanges;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (change != self.sizeChanges || self.reloading || ![self.modes containsString:@"\x1b[?1049h"])
+            return;
+        [self redrawProgram];
+    });
 }
 
 - (NSString *)ttyName {
