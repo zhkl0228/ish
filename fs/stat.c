@@ -69,8 +69,9 @@ int generic_statat(struct fd *at, const char *path_raw, struct statbuf *stat, bo
     }
     if (err >= 0 || !via_procfs)
         return err;
-    // a /proc/<pid>/fd/N link to a pipe (/dev/fd/N): the pipe's. Only when
-    // the path did not stat through a procfs link: no cost to the others.
+    // a /proc/<pid>/fd/N link to an ad-hoc fd (a pipe as /dev/fd/N, a
+    // socket): the fd's. Only when the path did not stat through a procfs
+    // link: no cost to the others.
     struct fd *file = generic_fd_link(at, path_raw);
     if (file == NULL || IS_ERR(file))
         return file != NULL ? PTR_ERR(file) : err;

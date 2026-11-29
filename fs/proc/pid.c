@@ -741,10 +741,12 @@ static int proc_pid_fd_readlink(struct proc_entry *entry, char *buf) {
 }
 
 // The file a /proc/<pid>/fd/N link is to, when it has no path the link's
-// text could be followed to: a pipe ("pipe:[N]"), which bash's process
-// substitution, <(...) and >(...), opens as /dev/fd/N. Linux's links are to
-// the file itself (generic_fd_link). NULL if the entry is no such link, or
-// its file has a path (or is none here: logged).
+// text could be followed to: an ad-hoc fd's, a pipe ("pipe:[N]"), which
+// bash's process substitution, <(...) and >(...), opens as /dev/fd/N, a
+// socket ("socket:[N]"), which lsof and fuser stat to match against
+// /proc/net, a memfd, an anonymous inode. Linux's links are to the file
+// itself (generic_fd_link). NULL if the entry is no such link, or its file
+// has a path.
 struct fd *proc_pid_fd_file(struct proc_entry *entry) {
     if (entry->meta != &proc_pid_fd && entry->meta != &proc_tid_fd)
         return NULL;
@@ -768,14 +770,8 @@ struct fd *proc_pid_fd_file(struct proc_entry *entry) {
     proc_put_task(task); // releases pids_lock
     if (fd == NULL)
         return NULL;
-    if (is_adhoc_fd(fd) && fd->type == S_IFIFO)
+    if (is_adhoc_fd(fd))
         return fd;
-    if (is_adhoc_fd(fd)) {
-        char link[MAX_PATH];
-        if (generic_getpath(fd, link) < 0)
-            strcpy(link, "?");
-        FIXME("/proc/%d/fd/%d (%s) as its file not implemented", entry->pid, entry->fd, link);
-    }
     fd_close(fd);
     return NULL;
 }

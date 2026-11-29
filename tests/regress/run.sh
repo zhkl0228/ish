@@ -986,7 +986,7 @@ EOF
         status=1
     fi
     echo
-    section "/dev/fd/N and /dev/stdin of a pipe (bash process substitution, diff)"
+    section "/dev/fd/N and /dev/stdin of a pipe (bash process substitution, diff), a socket's link (lsof)"
     if "$CC_GUEST" -static -O0 -Wall -o "$GUEST_ROOT/tmp/regress_dev_fd" tests/regress/regress_dev_fd.c; then
         out=$(timeout 60 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_dev_fd 2>&1)
         echo "$out"

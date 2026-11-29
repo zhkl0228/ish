@@ -92,8 +92,21 @@ struct fd *generic_openat(struct fd *at, const char *path_raw, int flags, int mo
     struct fd *file = generic_fd_link(at, path_raw);
     if (file == NULL || IS_ERR(file))
         return file != NULL ? file : fd;
-    // a pipe (the only file there is here): the end the access mode asks
-    // for, shared. Linux opens the pipe anew, either end.
+    // a socket opens to no file, as Linux's (sock_no_open)
+    if (S_ISSOCK(file->stat.mode)) {
+        fd_close(file);
+        return ERR_PTR(_ENXIO);
+    }
+    if (file->type != S_IFIFO) {
+        char link[MAX_PATH];
+        if (generic_getpath(file, link) < 0)
+            strcpy(link, "?");
+        FIXME("open of %s (%s) as its file not implemented", path_raw, link);
+        fd_close(file);
+        return fd;
+    }
+    // a pipe: the end the access mode asks for, shared. Linux opens the pipe
+    // anew, either end.
     int end = fcntl(file->real_fd, F_GETFL) & O_ACCMODE;
     int want = flags & O_RDWR_ ? O_RDWR : flags & O_WRONLY_ ? O_WRONLY : O_RDONLY;
     if (end == want)

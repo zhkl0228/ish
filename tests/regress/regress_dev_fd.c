@@ -9,6 +9,10 @@
 // for, stats as the pipe (a FIFO, both ends of one inode, each pipe of its
 // own), and reads "pipe:[inode]". Another user's is root's alone (EACCES).
 //
+// A socket's link, "socket:[inode]", stats as the socket too, as lsof and
+// fuser stat it to match it against /proc/net/tcp: it said ENOENT, and
+// `lsof -i` listed no socket. Opening it is ENXIO, as Linux's.
+//
 // Build: aarch64-linux-musl-gcc -static -O0 -o regress_dev_fd regress_dev_fd.c
 
 #define _GNU_SOURCE
@@ -16,6 +20,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -129,6 +134,25 @@ int main(void) {
     } else {
         printf("SKIP another user's: not root\n");
     }
+
+    // 6. a socket's: stats as the socket, reads socket:[inode], opens to ENXIO
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct stat sock_link, sock_fd;
+    snprintf(path, sizeof(path), "/proc/self/fd/%d", s);
+    int s_stat = stat(path, &sock_link);
+    int stat_errno = errno;
+    fstat(s, &sock_fd);
+    link_len = readlink(path, link, sizeof(link) - 1);
+    link[link_len >= 0 ? link_len : 0] = '\0';
+    snprintf(want, sizeof(want), "socket:[%lu]", (unsigned long) sock_fd.st_ino);
+    int o = open(path, O_RDWR);
+    open_errno = errno;
+    snprintf(detail, sizeof(detail), "stat %s (mode %o ino %lu), fstat's ino %lu, link \"%s\", open %d (%s)",
+             s_stat < 0 ? strerror(stat_errno) : "ok", sock_link.st_mode, (unsigned long) sock_link.st_ino,
+             (unsigned long) sock_fd.st_ino, link, o, o < 0 ? strerror(open_errno) : "opened");
+    check("a socket's: stat, socket:[inode], open ENXIO", s_stat == 0 && S_ISSOCK(sock_link.st_mode) &&
+          sock_link.st_ino == sock_fd.st_ino && sock_fd.st_ino != 0 && strcmp(link, want) == 0 && o < 0 &&
+          open_errno == ENXIO, detail);
 
     printf("%d passed, %d failed\n", passed, failed);
     return failed != 0;
