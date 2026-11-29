@@ -12,8 +12,8 @@
 > Linux 内核变体（iSH+Linux）都已移除。
 >
 > **客体代码有三种运行方式**，后一种接手前一种做不了的：
-> - **AOT 镜像**：bash、busybox、musl、Python、Node.js、Claude Code、JVM、git、gh、OpenSSH 和
->   OpenSSL 中要紧代码的原生翻译，由 CI 录制并链接进 App，不需要任何额外条件就以原生代码运行。
+> - **AOT 镜像**：bash、busybox、musl、GNU 工具（coreutils、grep、sed、findutils、gawk）、env、
+>   Python、Node.js、Claude Code、JVM、git、gh、OpenSSH 和 OpenSSL 中要紧代码的原生翻译，由 CI 录制并链接进 App，不需要任何额外条件就以原生代码运行。
 > - **内置 JIT**（`asbestos/guest-arm64/jit.c`）：运行时翻译其余代码，放进一块 iOS 在调试器挂过
 >   App 之后才允许执行的代码区（iOS 26 有 TXM 的设备上，还要由调试器准备好这块区）。iSH 自己当
 >   自己调试器的客户端：App 的扩展经回环 VPN 连到设备自身的服务，挂上
@@ -36,6 +36,9 @@
 >   同宽的键盘栏
 > - **智能体集成**：`ISHShellExecutor`（Obj-C shell API）、`DebugServer`（基于 HTTP 的
 >   JSON-RPC）、`Native Offload`（指定程序绕过仿真）、宿主与客体共享文件的绑定挂载
+> - **设备自身的服务给程序用**，经 JIT 的隧道、在 Wi-Fi 下：程序签好名的 App 由 iSH 原生安装
+>   （`/proc/ish/install`）；设置里允许后，还有设备的崩溃报告、系统日志和整个屏幕的截图
+>   （`ish-crashlog`、`ish-syslog`、`ish-screenshot --screen`）
 >
 > **安装：** CI 发布的 ipa 不签名，各个 bundle 要开哪些能力见[签名](README_arm64_zh.md#签名)。
 >

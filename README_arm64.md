@@ -253,7 +253,7 @@ ninja -C build-arm64-release
 The iSH-ARM64 app embeds two extensions for it: `iSHJITHelper-ARM64` (`app/JITHelper`), which
 attaches StikJIT's debugger to iSH, gives it its code region and lets it go, and
 `iSHLoopbackTunnel-ARM64` (`app/LoopbackTunnel`), the loopback VPN StikJIT reaches the device's
-own services through, up only while the helper needs it. StikJIT is
+own services through, up only while the helper or a program needs it. StikJIT is
 [zhkl0228/StikJIT](https://github.com/zhkl0228/StikJIT) (`deps/StikJIT`): one tunnel to the
 device for the DDI check and the debug session, the code region's pages written with their answers
 read many at a time. It links idevice (Rust) built from
@@ -273,6 +273,18 @@ which debugserver waits out, and half a second per 512 MB, a byte written in eac
 pages. `/proc/ish/jit` says where the region came from, or why there is none, and the helper's
 last steps with their times. It needs Developer Mode, the app signed with a development profile
 (`get-task-allow`), and the Network Extensions capability for the app and its tunnel.
+
+Programs reach the device's services through the same tunnel, with the same pairing file, and
+bring it up and down themselves (`/proc/ish/tunnel`); only on Wi-Fi, as on cellular alone the
+device's Remote Pairing service refuses its connection. `/proc/ish/install` installs an app a
+program signed: iSH uploads it natively and installs it as a Developer app. With Settings →
+Built-in JIT → Device Services for Programs on (off by default: they are the whole device's,
+other apps' as well as iSH's), programs also read the device's crash reports (`ish-crashlog`;
+`/proc/ish/crashlogs`, `crashlog`), its system log (`ish-syslog`; `/proc/ish/syslog`) and its
+whole screen (`ish-screenshot --screen`; `/proc/ish/screen`). The switch is kept out of the
+defaults `/proc/ish/.defaults` lets a program write. `/proc/ish/dmesg_previous` needs none of
+this: the last run's kernel log, kept in a mapped file, so there after iSH crashed or iOS killed
+it.
 
 ### Tests
 

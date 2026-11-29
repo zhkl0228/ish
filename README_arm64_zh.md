@@ -239,7 +239,7 @@ ninja -C build-arm64-release
 
 iSH-ARM64 App 为此嵌入两个扩展：`iSHJITHelper-ARM64`（`app/JITHelper`），把 StikJIT 的调试器挂到
 iSH 上、交给它代码区、再放开它；`iSHLoopbackTunnel-ARM64`（`app/LoopbackTunnel`），StikJIT 经由这条
-回环 VPN 访问设备自身的服务，只在辅助扩展需要时开着。StikJIT 用的是
+回环 VPN 访问设备自身的服务，只在辅助扩展或程序需要时开着。StikJIT 用的是
 [zhkl0228/StikJIT](https://github.com/zhkl0228/StikJIT)（`deps/StikJIT`）：查 DDI 和调试会话共用一条
 到设备的隧道，给代码区逐页写字节时成批读回应答。它链接的 idevice（Rust）从
 [zhkl0228/idevice](https://github.com/zhkl0228/idevice) 的 `stikjit` 分支（`deps/idevice`）编译，
@@ -256,6 +256,15 @@ iSH 上、交给它代码区、再放开它；`iSHLoopbackTunnel-ARM64`（`app/L
 页写一个字节）。`/proc/ish/jit` 说明代码区从哪来、或者为什么没有，以及辅助扩展上一次各步骤的
 耗时。需要开发者模式、用开发描述文件签名（`get-task-allow`），以及 App 和隧道扩展的 Network
 Extensions 能力。
+
+程序经同一条隧道、用同一份配对文件访问设备的服务，隧道由程序自己开关（`/proc/ish/tunnel`）；
+只能在 Wi-Fi 下用，只连蜂窝网络时设备的 Remote Pairing 服务会拒绝隧道的连接。`/proc/ish/install`
+安装程序签好名的 App：iSH 原生上传，按开发者 App 安装。打开 设置 → Built-in JIT → Device Services
+for Programs 之后（默认关：这些是整台设备的，别的 App 的也在里面，不只是 iSH 的），程序还能读设备的
+崩溃报告（`ish-crashlog`；`/proc/ish/crashlogs`、`crashlog`）、系统日志（`ish-syslog`；
+`/proc/ish/syslog`）和整个屏幕的截图（`ish-screenshot --screen`；`/proc/ish/screen`）。这个开关
+不放在 `/proc/ish/.defaults` 能让程序改写的那份设置里。`/proc/ish/dmesg_previous` 则什么都不需要：
+它是上一次运行的内核日志，写在映射的文件里，iSH 崩溃或被 iOS 杀掉后也还在。
 
 ### 测试
 

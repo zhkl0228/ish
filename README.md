@@ -9,8 +9,9 @@
 >
 > **Guest code runs three ways**, each taking what the one before cannot:
 > - **AOT images**: native translations of the code that matters in bash, busybox, musl,
->   Python, Node.js, Claude Code, the JVM, git, gh, OpenSSH and OpenSSL, recorded by CI and
->   linked into the app. They run as native code with nothing more needed.
+>   the GNU tools (coreutils, grep, sed, findutils, gawk), env, Python, Node.js, Claude Code,
+>   the JVM, git, gh, OpenSSH and OpenSSL, recorded by CI and linked into the app. They run as
+>   native code with nothing more needed.
 > - **Built-in JIT** (`asbestos/guest-arm64/jit.c`): translates the rest at run time, into a
 >   code region iOS lets run once a debugger has had the app (on iOS 26 with TXM, one the
 >   debugger prepared). iSH is its own debugger's client: an extension of the app attaches
@@ -36,6 +37,10 @@
 > - **Agent integration**: `ISHShellExecutor` (Obj-C shell API), `DebugServer` (JSON-RPC over
 >   HTTP), `Native Offload` (bypass emulation for selected binaries), bind mounts for host↔guest
 >   file sharing
+> - **The device's own services for programs**, through the JIT's tunnel on Wi-Fi: an app a
+>   program signed, installed by iSH natively (`/proc/ish/install`), and once Settings allow it
+>   the device's crash reports, system log and whole screen (`ish-crashlog`, `ish-syslog`,
+>   `ish-screenshot --screen`)
 >
 > **Performance (Asbestos's ARM64 gadgets vs upstream's x86 emulation, compute-heavy):** C
 > `int_arith_2M` **12x faster**, Python `fib(30)` **9.2x faster**, `sum(1M)` **10.2x faster**,
