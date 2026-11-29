@@ -238,6 +238,8 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // loop is to act on it (keyboardDidSomething:)
 @property (nullable) NSNotification *pendingKeyboardNotice;
 @property BOOL keyboardNoticeScheduled;
+// The tab shown whose page waits for its keyboard to move (setSelectedSession:)
+@property (nullable) TerminalSession *sessionAwaitingKeyboard;
 // The pending notice came while the scene was in the background (the app
 // switcher's snapshots, the screen locked), kept for sceneDidActivate: said
 // with it in the kernel log (keyboardMoved:)
@@ -792,20 +794,44 @@ static NSURL *SavedTabsDirectory(void) {
     _selectedSession = session;
     [left markSeen];
     [session markSeen];
-    // Its keyboard before its page is put in the view, which is then as high
-    // as the page is to be: put in at the height the tab left had, the page
-    // was laid out at it and again at its own as the keyboard moved, its
-    // program drawing for both (2026-11-29, 864: Claude Code shook). The
-    // left tab's page taken out first, not to be laid out at this one's.
-    if (ownKeyboard) {
+    self.sessionAwaitingKeyboard = nil;
+    // Its page put in the view once its keyboard has moved, the view then as
+    // high as the page is to be. Put in at the height the tab left had, the
+    // page was laid out at it and again at its own, its program drawing for
+    // both (2026-11-29, 864 and 865: Claude Code shook), and WebKit once kept
+    // the first (865: "its page 101x16, ... the web view {867, 591}", a tab
+    // half high). The keyboard's notice is acted on a turn of the run loop
+    // after it moves (scheduleKeyboardNotice), which puts the page in; with
+    // none in 0.3 s (a hardware keyboard: nothing moves), it is put in then.
+    // The left tab's page taken out first, not to be laid out at this one's.
+    if (ownKeyboard && session.keyboardUp != self.termView.isFirstResponder) {
         self.termView.terminal = nil;
+        self.sessionAwaitingKeyboard = session;
         [self giveKeyboardOf:session];
+        [self tabsDidChange];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            if (self.sessionAwaitingKeyboard == session)
+                [self showSessionAwaitingKeyboard];
+        });
+        return;
     }
     // the find bar goes (hideFind), giving the terminal the keyboard it had
     self.terminal = session.terminal;
     [self tabsDidChange];
     if (ownKeyboard)
         [self giveKeyboardOf:session];
+}
+
+// The tab whose page waited for its keyboard put in the view: the keyboard's
+// notice acted on (scheduleKeyboardNotice), or 0.3 s gone (setSelectedSession:)
+- (void)showSessionAwaitingKeyboard {
+    TerminalSession *session = self.sessionAwaitingKeyboard;
+    if (session == nil)
+        return;
+    self.sessionAwaitingKeyboard = nil;
+    // the find bar goes (hideFind), giving the terminal the keyboard it had
+    self.terminal = session.terminal;
+    [self giveKeyboardOf:session];
 }
 
 // The keyboard up or down as the tab had it (setSelectedSession:)
@@ -1114,6 +1140,9 @@ static NSURL *SavedTabsDirectory(void) {
         NSNotification *notice = self.pendingKeyboardNotice;
         self.pendingKeyboardNotice = nil;
         [self keyboardMoved:notice];
+        // the view as high as the keyboard leaves it: a tab shown waiting
+        // for this (setSelectedSession:) put in now
+        [self showSessionAwaitingKeyboard];
     });
 }
 
