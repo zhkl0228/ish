@@ -39,6 +39,12 @@ char *(*get_tunnel_report)(void);
 int (*do_tunnel_action)(const char *action, size_t size);
 int (*do_app_install)(const char *path, size_t size);
 char *(*get_app_install_report)(void);
+int (*take_device_screenshot)(void **png, size_t *size);
+int (*list_crash_reports)(char **text, size_t *size);
+int (*fetch_crash_report)(const char *name, size_t size);
+int (*get_crash_report)(void **data, size_t *size);
+int (*capture_syslog)(const char *seconds, size_t size);
+int (*get_syslog)(void **text, size_t *size);
 int (*get_thermal_state)(void);
 char *(*get_builtin_jit_report)(void);
 
@@ -494,6 +500,78 @@ static ssize_t proc_ish_write_install(struct proc_entry *UNUSED(entry), struct p
     return err < 0 ? err : (ssize_t) data->size;
 }
 
+// The device's services' answers: bytes the app malloc'd, the read's from
+// its start, taken anew at each
+static int proc_ish_show_taken(int (*take)(void **, size_t *), struct proc_data *buf) {
+    if (take == NULL)
+        return _ENODEV;
+    void *data;
+    size_t size;
+    int err = take(&data, &size);
+    if (err < 0)
+        return err;
+    proc_buf_append(buf, data, size);
+    free(data);
+    return 0;
+}
+
+// The device's whole screen, a PNG
+static int proc_ish_show_screen(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    return proc_ish_show_taken(take_device_screenshot, buf);
+}
+
+static int proc_ish_show_crashlogs(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    if (list_crash_reports == NULL)
+        return _ENODEV;
+    char *text;
+    size_t size;
+    int err = list_crash_reports(&text, &size);
+    if (err < 0)
+        return err;
+    proc_buf_append(buf, text, size);
+    free(text);
+    return 0;
+}
+
+static int proc_ish_show_crashlog(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    return proc_ish_show_taken(get_crash_report, buf);
+}
+
+// A crash report's name, one write for the whole of it; the write returns
+// once it is fetched
+static ssize_t proc_ish_write_crashlog(struct proc_entry *UNUSED(entry), struct proc_data *data, off_t UNUSED(off)) {
+    if (fetch_crash_report == NULL)
+        return _ENODEV;
+    int err = fetch_crash_report(data->data, data->size);
+    return err < 0 ? err : (ssize_t) data->size;
+}
+
+static int proc_ish_show_syslog(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    return proc_ish_show_taken(get_syslog, buf);
+}
+
+// The seconds to take the system log for, one write; it returns once they
+// have passed
+static ssize_t proc_ish_write_syslog(struct proc_entry *UNUSED(entry), struct proc_data *data, off_t UNUSED(off)) {
+    if (capture_syslog == NULL)
+        return _ENODEV;
+    int err = capture_syslog(data->data, data->size);
+    return err < 0 ? err : (ssize_t) data->size;
+}
+
+// The kernel log of iSH's run before this one, as it was when that run ended,
+// however it did (kernel/log.c keeps it in a file)
+static int proc_ish_show_dmesg_previous(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    char *text;
+    size_t size;
+    int err = log_previous(&text, &size);
+    if (err < 0)
+        return err;
+    proc_buf_append(buf, text, size);
+    free(text);
+    return 0;
+}
+
 static int proc_ish_show_power(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
     if (get_power_report == NULL)
         return _ENODEV;
@@ -506,9 +584,12 @@ static int proc_ish_show_power(struct proc_entry *UNUSED(entry), struct proc_dat
 struct proc_children proc_ish_children = PROC_CHILDREN({
     {"clipboard_image", .show = proc_ish_show_clipboard_image},
     {"colors", .show = proc_ish_show_colors},
+    {"crashlog", S_IFREG | 0644, .show = proc_ish_show_crashlog, .pwrite = proc_ish_write_crashlog},
+    {"crashlogs", .show = proc_ish_show_crashlogs},
     {".defaults", S_IFDIR, .readdir = proc_ish_underlying_defaults_readdir},
     {"defaults", S_IFDIR, .readdir = proc_ish_defaults_readdir},
     {"device", .show = proc_ish_show_device},
+    {"dmesg_previous", .show = proc_ish_show_dmesg_previous},
     {"documents", .show = proc_ish_show_documents},
     {"host", .show = proc_ish_show_host},
     {"install", S_IFREG | 0644, .show = proc_ish_show_install, .pwrite = proc_ish_write_install},
@@ -519,7 +600,9 @@ struct proc_children proc_ish_children = PROC_CHILDREN({
     {"open_url", S_IFREG | 0222, .pwrite = proc_ish_write_open_url},
     {"poll_spin", .show = proc_ish_show_poll_spin, .pwrite = proc_ish_write_poll_spin},
     {"power", .show = proc_ish_show_power},
+    {"screen", .show = proc_ish_show_screen},
     {"screenshot", .show = proc_ish_show_screenshot},
+    {"syslog", S_IFREG | 0644, .show = proc_ish_show_syslog, .pwrite = proc_ish_write_syslog},
     {"thermal", .show = proc_ish_show_thermal},
     {"threads", .show = proc_ish_show_threads},
     {"translations", S_IFREG | 0644, .show = proc_ish_show_translations, .pwrite = proc_ish_write_translations},

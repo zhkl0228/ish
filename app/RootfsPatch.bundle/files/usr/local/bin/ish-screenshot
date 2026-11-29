@@ -4,10 +4,33 @@
 # FILE (/tmp/ish-screenshot.png if none is named), whose path it prints: for
 # Claude Code to look at, its Read taking an image. iSH's own windows only
 # (/proc/ish/screenshot), and only while iSH is in front.
-if [ $# -gt 1 ]; then
-    echo 'usage: ish-screenshot [FILE]' >&2
+# ish-screenshot --screen [FILE]: the device's whole screen, whatever is in
+# front (the Dynamic Island, the lock screen, another app), through its own
+# services (/proc/ish/screen), to /tmp/ish-screen.png if no FILE: on Wi-Fi
+# only, and only once Settings > JIT > Device Services for Programs allows it.
+usage() {
+    echo 'usage: ish-screenshot [--screen] [FILE]' >&2
     exit 1
+}
+if [ "$1" = --screen ]; then
+    [ $# -le 2 ] || usage
+    file=${2:-/tmp/ish-screen.png}
+    . /usr/libexec/ish-device-services
+    device_services_up ish-screenshot || exit 1
+    status=0
+    err=$(mktemp)
+    if cat /proc/ish/screen > "$file" 2> "$err"; then
+        echo "$file"
+    else
+        rm -f "$file"
+        device_services_failed ish-screenshot "$(cat "$err")"
+        status=1
+    fi
+    rm -f "$err"
+    device_services_down
+    exit $status
 fi
+[ $# -le 1 ] || usage
 file=${1:-/tmp/ish-screenshot.png}
 if ! cat /proc/ish/screenshot > "$file"; then
     rm -f "$file"

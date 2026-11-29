@@ -1,0 +1,38 @@
+#!/bin/sh
+# Installed by the iSH app, which rewrites this file when it updates the root.
+# ish-syslog [SECONDS] [--all]: the device's system log as it goes on for
+# SECONDS (10 if none, at most 600), through its own services
+# (/proc/ish/syslog), printed once they have passed: the lines of iSH's
+# processes (iSH's kernel log among them), its web content processes' and the
+# system's on keeping or ending them (jetsam, RunningBoard), or all of them
+# with --all. On Wi-Fi only, and only once Settings > JIT > Device Services for
+# Programs allows it.
+seconds=10
+all=no
+for arg in "$@"; do
+    case $arg in
+        --all) all=yes ;;
+        *[!0-9]* | '')
+            echo 'usage: ish-syslog [SECONDS] [--all]' >&2
+            exit 1
+            ;;
+        *) seconds=$arg ;;
+    esac
+done
+. /usr/libexec/ish-device-services
+device_services_up ish-syslog || exit 1
+status=0
+err=$(mktemp)
+if echo -n "$seconds" 2> "$err" > /proc/ish/syslog; then
+    if [ $all = yes ]; then
+        cat /proc/ish/syslog
+    else
+        grep -E 'iSH|WebContent|jetsam|runningboardd' /proc/ish/syslog
+    fi
+else
+    device_services_failed ish-syslog "$(cat "$err")"
+    status=1
+fi
+rm -f "$err"
+device_services_down
+exit $status

@@ -248,6 +248,7 @@
 		4602C0A3EB05F494DEE39C2D /* BackgroundTasks.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 47BF4935815D8A2653ECC82D /* BackgroundTasks.framework */; };
 		E0654F36D17D87DC20085DBC /* OnDevicePairing.m in Sources */ = {isa = PBXBuildFile; fileRef = 7DDB87C0D363C6E97289A145 /* OnDevicePairing.m */; };
 		F0A085B1A515F9EC2B1D7724 /* AppInstaller.m in Sources */ = {isa = PBXBuildFile; fileRef = 3E8348F4617E32EE979B6BEA /* AppInstaller.m */; };
+		A35306433120CE75EE75EEBE /* DeviceServices.m in Sources */ = {isa = PBXBuildFile; fileRef = 0CC3ED8CD2BA5D8C15735C65 /* DeviceServices.m */; };
 		5C2EE4A0D1B7C35F0E8A9308 /* ShareViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 5C2EE4A0D1B7C35F0E8A9301 /* ShareViewController.m */; };
 		5C2EE4A0D1B7C35F0E8A9309 /* AppGroup.m in Sources */ = {isa = PBXBuildFile; fileRef = BB9C7B84240A240E00F5D4F0 /* AppGroup.m */; };
 		5C2EE4A0D1B7C35F0E8A930A /* iSHShare ARM64.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5C2EE4A0D1B7C35F0E8A9305 /* iSHShare ARM64.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -739,6 +740,8 @@
 		7DDB87C0D363C6E97289A145 /* OnDevicePairing.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = OnDevicePairing.m; sourceTree = "<group>"; };
 		84152D7D2A4BAE3A0ACAB937 /* AppInstaller.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = AppInstaller.h; sourceTree = "<group>"; };
 		3E8348F4617E32EE979B6BEA /* AppInstaller.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = AppInstaller.m; sourceTree = "<group>"; };
+		E2562CB8CDBDCF04D8C36B2D /* DeviceServices.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = DeviceServices.h; sourceTree = "<group>"; };
+		0CC3ED8CD2BA5D8C15735C65 /* DeviceServices.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = DeviceServices.m; sourceTree = "<group>"; };
 		5C2EE4A0D1B7C35F0E8A9301 /* ShareViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ShareViewController.m; sourceTree = "<group>"; };
 		5C2EE4A0D1B7C35F0E8A9302 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		5C2EE4A0D1B7C35F0E8A9303 /* Share.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Share.entitlements; sourceTree = "<group>"; };
@@ -1321,6 +1324,8 @@
 				7DDB87C0D363C6E97289A145 /* OnDevicePairing.m */,
 				84152D7D2A4BAE3A0ACAB937 /* AppInstaller.h */,
 				3E8348F4617E32EE979B6BEA /* AppInstaller.m */,
+				E2562CB8CDBDCF04D8C36B2D /* DeviceServices.h */,
+				0CC3ED8CD2BA5D8C15735C65 /* DeviceServices.m */,
 			);
 			name = "Built-in JIT";
 			sourceTree = "<group>";
@@ -2093,6 +2098,7 @@
 				1153F84ACAF9D723AFA4FBC8 /* BuiltinJITViewController.m in Sources */,
 				E0654F36D17D87DC20085DBC /* OnDevicePairing.m in Sources */,
 				F0A085B1A515F9EC2B1D7724 /* AppInstaller.m in Sources */,
+				A35306433120CE75EE75EEBE /* DeviceServices.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

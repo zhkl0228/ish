@@ -5,7 +5,9 @@
 # it is the built-in JIT's (BuiltinJIT.m); and for the installs a program asks
 # of it (app/AppInstaller.m, /proc/ish/install: ipa-install's), an app's upload
 # (AFC) and install (installation_proxy) through the RemotePairing tunnel to the
-# device's services (RSD over the tunnel's TCP stack), done natively.
+# device's services (RSD over the tunnel's TCP stack), done natively; and for
+# the device's crash reports, system log and screen a program reads, through
+# the same tunnel (app/DeviceServices.m, /proc/ish/crashlogs, syslog, screen).
 #
 # idevice from deps/idevice, zhkl0228's fork (MIT), its stikjit branch, the JIT
 # helper's (app/StikJIT/build.sh), built in its own workspace: its jktcp (a
@@ -25,8 +27,10 @@ cd "$(dirname "$0")/../.."
 idevice="${IDEVICE_SRC:-deps/idevice}"
 TARGET=aarch64-apple-ios
 # remote_pairing: pairable_host_*, rp_pairing_file_*; tunnel_tcp_stack:
-# tunnel_create_rppairing; rsd, afc, installation_proxy: the install's
-FEATURES=remote_pairing,rustcrypto,rsd,tunnel_tcp_stack,afc,installation_proxy
+# tunnel_create_rppairing; rsd, afc, installation_proxy: the install's;
+# crashreportcopymobile, syslog_relay, screenshotr: the device's crash reports,
+# its system log and its screen, for programs (app/DeviceServices.m)
+FEATURES=remote_pairing,rustcrypto,rsd,tunnel_tcp_stack,afc,installation_proxy,crashreportcopymobile,syslog_relay,screenshotr
 
 # A checkout's commit and what its working tree changed of it, untracked
 # files included (app/StikJIT/build.sh's)

@@ -60,6 +60,27 @@ extern int (*do_tunnel_action)(const char *action, size_t size);
 // malloc'd for the caller to free. NULL in the command line tool.
 extern int (*do_app_install)(const char *path, size_t size);
 extern char *(*get_app_install_report)(void);
+// The device's own services for a program (app/DeviceServices.m), through the
+// tunnel it brings up first (/proc/ish/tunnel), which is made over Wi-Fi: each
+// 0, or the error, _EACCES while iSH's settings do not let programs use them
+// (Settings > JIT), _ENOTCONN while the tunnel is not up, _EIO if the
+// service failed (why in the kernel log). NULL in the command line tool.
+// Its whole screen, other apps' too, a PNG (/proc/ish/screen): *png malloc'd
+// for the caller to free.
+extern int (*take_device_screenshot)(void **png, size_t *size);
+// Its crash reports' names, one a line (/proc/ish/crashlogs): *text malloc'd
+// for the caller to free.
+extern int (*list_crash_reports)(char **text, size_t *size);
+// The crash report whose name is written (/proc/ish/crashlog): fetched as the
+// write returns, its bytes what a read then gives, *data malloc'd for the
+// caller to free (_ENODATA while none has been).
+extern int (*fetch_crash_report)(const char *name, size_t size);
+extern int (*get_crash_report)(void **data, size_t *size);
+// Its system log for the seconds written (/proc/ish/syslog): taken as the
+// write waits, its lines what a read then gives, *text malloc'd for the
+// caller to free (_ENODATA while none has been).
+extern int (*capture_syslog)(const char *seconds, size_t size);
+extern int (*get_syslog)(void **text, size_t *size);
 // The processes the meters' details list, those taking the most of the CPUs
 // (app/MonitorSampler.m). Each process (its leader) but init and the zombies:
 // its pid, when it started (a pid used again is another process: start_ticks

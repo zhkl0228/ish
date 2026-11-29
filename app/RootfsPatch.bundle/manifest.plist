@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>47</integer>
+    <integer>48</integer>
     <key>files</key>
     <array>
         <dict>
@@ -153,7 +153,8 @@
             <key>mode</key>
             <integer>493</integer>
         </dict>
-        <!-- what the screen shows of iSH, a PNG for Claude Code to look at (/proc/ish/screenshot) -->
+        <!-- what the screen shows of iSH, a PNG for Claude Code to look at (/proc/ish/screenshot),
+             or of the whole device (its screen option: /proc/ish/screen) -->
         <dict>
             <key>src</key>
             <string>files/usr/local/bin/ish-screenshot</string>
@@ -162,6 +163,32 @@
             <!-- 0755 -->
             <key>mode</key>
             <integer>493</integer>
+        </dict>
+        <!-- the device's crash reports, its system log (app/DeviceServices.m), and
+             the tunnel they are read through, which both bring up -->
+        <dict>
+            <key>src</key>
+            <string>files/usr/local/bin/ish-crashlog</string>
+            <key>dst</key>
+            <string>/usr/local/bin/ish-crashlog</string>
+            <!-- 0755 -->
+            <key>mode</key>
+            <integer>493</integer>
+        </dict>
+        <dict>
+            <key>src</key>
+            <string>files/usr/local/bin/ish-syslog</string>
+            <key>dst</key>
+            <string>/usr/local/bin/ish-syslog</string>
+            <!-- 0755 -->
+            <key>mode</key>
+            <integer>493</integer>
+        </dict>
+        <dict>
+            <key>src</key>
+            <string>files/usr/libexec/ish-device-services</string>
+            <key>dst</key>
+            <string>/usr/libexec/ish-device-services</string>
         </dict>
         <!-- brings up something in iSH's window for Claude Code to look at (/proc/ish/ui) -->
         <dict>

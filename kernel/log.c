@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <stdarg.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/uio.h>
 #include <syslog.h>
 #if LOG_HANDLER_NSLOG
@@ -95,7 +96,90 @@ int_t sys_syslog(int_t type, addr_t buf_addr, int_t len) {
     return retval;
 }
 
+// The log kept in a file too (log_keep()), for the next run to read
+// (/proc/ish/dmesg_previous) however this one ends: an app crash, a JIT
+// fault's kill, iOS's (2026-11-29: what the kernel said before a crash went
+// with the process). The file is mapped shared and written as the ring is, so
+// what was written is the file's, in the system's cache, as the process ends.
+// A header, then a ring of KEEP_SIZE bytes, written at written % KEEP_SIZE.
+#define KEEP_SIZE ((size_t) 1 << LOG_BUF_SHIFT)
+#define KEEP_MAGIC 0x31706565676f6c69ull   // "ilogeep1"
+struct log_keep_header {
+    uint64_t magic;
+    uint64_t written;
+};
+static struct log_keep_header *keep;   // log_lock
+static char *keep_previous_path;
+
+void log_keep(const char *path, const char *previous_path) {
+    // the run before's, for this one to read
+    if (rename(path, previous_path) < 0 && errno != ENOENT)
+        printk("kernel log: %s not kept as %s: %s\n", path, previous_path, strerror(errno));
+    keep_previous_path = strdup(previous_path);
+    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) {
+        printk("kernel log: %s not opened: %s\n", path, strerror(errno));
+        return;
+    }
+    size_t size = sizeof(struct log_keep_header) + KEEP_SIZE;
+    void *map = ftruncate(fd, (off_t) size) < 0 ? MAP_FAILED
+                                               : mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    int error = errno;
+    close(fd);
+    if (map == MAP_FAILED) {
+        printk("kernel log: %s not mapped: %s\n", path, strerror(error));
+        return;
+    }
+    lock(&log_lock);
+    keep = map;
+    keep->magic = KEEP_MAGIC;
+    keep->written = 0;
+    unlock(&log_lock);
+}
+
+static void keep_append(const char *msg, size_t len) {
+    if (keep == NULL)
+        return;
+    char *ring = (char *) (keep + 1);
+    for (size_t done = 0; done < len;) {
+        size_t at = (size_t) ((keep->written + done) % KEEP_SIZE);
+        size_t n = len - done < KEEP_SIZE - at ? len - done : KEEP_SIZE - at;
+        memcpy(ring + at, msg + done, n);
+        done += n;
+    }
+    keep->written += len;
+}
+
+int log_previous(char **text, size_t *size) {
+    if (keep_previous_path == NULL)
+        return _ENODEV;
+    int fd = open(keep_previous_path, O_RDONLY);
+    if (fd < 0)
+        return errno == ENOENT ? _ENOENT : _EIO;
+    struct log_keep_header header;
+    char *ring = malloc(KEEP_SIZE);
+    int err = 0;
+    if (read(fd, &header, sizeof(header)) != (ssize_t) sizeof(header) || header.magic != KEEP_MAGIC ||
+            read(fd, ring, KEEP_SIZE) != (ssize_t) KEEP_SIZE)
+        err = _EIO;
+    close(fd);
+    if (err < 0) {
+        free(ring);
+        return err;
+    }
+    // the oldest byte first: past the ring's end, where it is written next
+    size_t length = header.written < KEEP_SIZE ? (size_t) header.written : KEEP_SIZE;
+    size_t start = header.written < KEEP_SIZE ? 0 : (size_t) (header.written % KEEP_SIZE);
+    *text = malloc(length);
+    memcpy(*text, ring + start, length - start);
+    memcpy(*text + length - start, ring, start);
+    *size = length;
+    free(ring);
+    return 0;
+}
+
 static void log_buf_append(const char *msg) {
+    keep_append(msg, strlen(msg));
     fifo_write(&log_buf, msg, strlen(msg), FIFO_OVERWRITE);
     log_max_since_clear += strlen(msg);
     if (log_max_since_clear > fifo_capacity(&log_buf))

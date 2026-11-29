@@ -381,6 +381,11 @@ static void mount_documents(void) {
 }
 
 - (BOOL)application:(UIApplication *)application willFinishLaunchingWithOptions:(NSDictionary<UIApplicationLaunchOptionsKey,id> *)launchOptions {
+    // The kernel log kept in a file as well, from the first line on, for the
+    // next run to read however this one ends (/proc/ish/dmesg_previous)
+    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    log_keep([caches stringByAppendingPathComponent:@"dmesg.log"].fileSystemRepresentation,
+             [caches stringByAppendingPathComponent:@"dmesg.previous.log"].fileSystemRepresentation);
     // Before anything starts the JIT (BuiltinJIT.shared does, the boot does):
     // a debugger iSH is launched under makes the code region as it starts
     [BuiltinJIT applyCodeRegionSize];

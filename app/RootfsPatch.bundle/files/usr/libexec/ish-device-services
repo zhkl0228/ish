@@ -1,0 +1,48 @@
+# Installed by the iSH app, which rewrites this file when it updates the root.
+# Sourced by ish-crashlog, ish-syslog and ish-screenshot --screen: the tunnel
+# to the device's own services (/proc/ish/tunnel), which they are read through
+# (app/DeviceServices.m), brought up for the command as ipa-install brings it
+# up, and taken down after if it was down before.
+
+# The tunnel up, or why not on stderr, $1 the command's name. On Wi-Fi only:
+# on cellular alone the device's Remote Pairing service refuses the tunnel's
+# connection (ipa-install's finding).
+device_services_up() {
+    interfaces=$(sed -n 's/^interfaces: //p' /proc/ish/network)
+    case " $interfaces " in
+        *" wifi "*) ;;
+        *)
+            echo "$1: the device is not on Wi-Fi (its interfaces: $interfaces): its services are reached" \
+                 "through the tunnel only on Wi-Fi, so connect to Wi-Fi first" >&2
+            return 1
+            ;;
+    esac
+    tunnel_was_up=no
+    [ "$(head -n 1 /proc/ish/tunnel)" = "tunnel: up" ] && tunnel_was_up=yes
+    if ! echo -n up > /proc/ish/tunnel; then
+        echo "$1: the tunnel to the device's services did not come up:" >&2
+        cat /proc/ish/tunnel >&2
+        return 1
+    fi
+}
+
+# The tunnel down again, if it was down before
+device_services_down() {
+    [ "$tunnel_was_up" = yes ] || echo -n down > /proc/ish/tunnel
+}
+
+# What a read or write of a device service's file said on stderr ($2), as the
+# command's ($1) reason
+device_services_failed() {
+    case $2 in
+        *"Permission denied"*)
+            echo "$1: programs may not use the device's services: Settings > JIT > Device Services for Programs" >&2 ;;
+        *"not connected"*)
+            echo "$1: the tunnel to the device's services went down" >&2 ;;
+        *"Input/output error"*)
+            echo "$1: the device's service failed; why is in the kernel log:" >&2
+            dmesg | grep '^device services: ' | tail -n 3 >&2 ;;
+        *)
+            echo "$1: $2" >&2 ;;
+    esac
+}

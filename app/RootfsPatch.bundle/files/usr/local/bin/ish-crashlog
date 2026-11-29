@@ -1,0 +1,35 @@
+#!/bin/sh
+# Installed by the iSH app, which rewrites this file when it updates the root.
+# ish-crashlog: the device's crash reports, through its own services
+# (/proc/ish/crashlogs, /proc/ish/crashlog): iSH's, its web content processes'
+# and the system's on why it was ended (JetsamEvent-*), other apps' too.
+#   ish-crashlog          their names, sorted
+#   ish-crashlog NAME...  each fetched to /tmp/NAME's last part, whose path it prints
+# On Wi-Fi only, and only once Settings > JIT > Device Services for Programs
+# allows it.
+. /usr/libexec/ish-device-services
+device_services_up ish-crashlog || exit 1
+status=0
+err=$(mktemp)
+if [ $# -eq 0 ]; then
+    if names=$(cat /proc/ish/crashlogs 2> "$err"); then
+        printf '%s\n' "$names" | sort
+    else
+        device_services_failed ish-crashlog "$(cat "$err")"
+        status=1
+    fi
+else
+    for name in "$@"; do
+        file=/tmp/${name##*/}
+        if echo -n "$name" 2> "$err" > /proc/ish/crashlog && cat /proc/ish/crashlog > "$file" 2> "$err"; then
+            echo "$file"
+        else
+            rm -f "$file"
+            device_services_failed "ish-crashlog: $name" "$(cat "$err")"
+            status=1
+        fi
+    done
+fi
+rm -f "$err"
+device_services_down
+exit $status

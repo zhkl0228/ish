@@ -74,6 +74,13 @@ extern int log_override;
 #define FIXME(msg, ...) printk("FIXME " msg "\n", ##__VA_ARGS__)
 #define ERRNO_DIE(msg) { perror(msg); abort(); }
 extern void (*die_handler)(const char *msg);
+// The kernel log kept in the file at path too, which the run before's, if
+// any, is renamed from to previous_path first (kernel/log.c)
+void log_keep(const char *path, const char *previous_path);
+// The kept log of the run before, its oldest line first: 0 with *text
+// malloc'd for the caller to free, _ENOENT with none, _ENODEV where none is
+// kept (the command line tool), _EIO if it was not read
+int log_previous(char **text, size_t *size);
 _Noreturn void die(const char *msg, ...);
 // A host allocation of size bytes for what failed, where nothing can go on
 // without it: the host's memory reported without allocating any, then a trap

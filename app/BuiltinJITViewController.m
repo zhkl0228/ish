@@ -6,12 +6,14 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "BuiltinJIT.h"
 #import "BuiltinJITViewController.h"
+#import "DeviceServices.h"
 #import "OnDevicePairing.h"
 
 enum {
     SectionStatus,
     SectionPairing,
     SectionDiskImage,
+    SectionPrograms,
     SectionLog,
     SectionCount,
 };
@@ -56,6 +58,7 @@ static NSString *RegionSizeText(NSUInteger mb) {
     case SectionStatus: return 4;
     case SectionPairing: return OnDevicePairing.available ? 2 : 1;
     case SectionDiskImage: return 2;
+    case SectionPrograms: return 1;
     case SectionLog: return MAX(BuiltinJIT.shared.log.count, 1);
     }
     return 0;
@@ -65,6 +68,7 @@ static NSString *RegionSizeText(NSUInteger mb) {
     switch (section) {
     case SectionPairing: return @"Pairing File";
     case SectionDiskImage: return @"Developer Disk Image";
+    case SectionPrograms: return @"Programs";
     case SectionLog: return @"Last Attempt";
     }
     return nil;
@@ -91,6 +95,11 @@ static NSString *RegionSizeText(NSUInteger mb) {
                "imported here or copied to iSH's StikJIT folder with Finder. From iOS 27 it can be made here.";
     case SectionDiskImage:
         return @"Downloaded the first time it is needed, from StikJIT's sources, and mounted once a boot.";
+    case SectionPrograms:
+        return @"Lets programs in iSH read the device's crash reports and system log and take pictures of its "
+                "whole screen, through the JIT's tunnel, on Wi-Fi: ish-crashlog, ish-syslog, "
+                "ish-screenshot --screen. They are the whole device's, other apps' as well as iSH's: allow "
+                "it only for programs you trust.";
     }
     return nil;
 }
@@ -151,6 +160,15 @@ static NSString *RegionSizeText(NSUInteger mb) {
                                             detail:nil];
         cell.textLabel.textColor = jit.busy ? UIColor.secondaryLabelColor
                                  : indexPath.row == 0 ? self.view.tintColor : UIColor.systemRedColor;
+        return cell;
+    }
+    case SectionPrograms: {
+        UITableViewCell *cell = [self cellWithText:@"Device Services for Programs" detail:nil];
+        UISwitch *toggle = [UISwitch new];
+        toggle.on = DeviceServices.programsAllowed;
+        [toggle addTarget:self action:@selector(programsAllowedChanged:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return cell;
     }
     case SectionLog: {
@@ -271,6 +289,10 @@ static NSString *RegionSizeText(NSUInteger mb) {
     sheet.popoverPresentationController.sourceView = cell ?: self.tableView;
     sheet.popoverPresentationController.sourceRect = cell ? cell.bounds : self.tableView.bounds;
     [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)programsAllowedChanged:(UISwitch *)toggle {
+    DeviceServices.programsAllowed = toggle.on;
 }
 
 - (void)enabledAtStartChanged:(UISwitch *)toggle {
