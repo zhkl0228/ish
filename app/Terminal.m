@@ -219,21 +219,15 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         // a program's copy (OSC 52)
         UIPasteboard.generalPasteboard.string = message.body;
     } else if ([message.name isEqualToString:@"resize"]) {
-        // xterm.js took a size: its alternate screen cut to it, or grown, a
-        // full-screen program's screen is drawn again once the size settles,
-        // whatever size the tty is given. syncWindowSize asks for the page's
-        // size as it is by then, which can be the one it had before: 30 rows,
-        // 28 and 30 again as the keyboard went down (2026-11-29, 862), the
-        // tty's 30 rows never changed, and Claude Code drew nothing again
-        // over its screen moved up two rows.
-        // with the window it was laid out in and the web view's size then:
-        // which of them was late, if the page's size is not the view's
+        // xterm.js took a size, its alternate screen cut to it or grown: said
+        // with the window it was laid out in and the web view's size then
+        // (which of them was late, if the page's size is not the view's), and
+        // given to the tty, which checks it is the size the page has by then
         NSArray<NSNumber *> *size = message.body;
         printk("terminal %s: its page %dx%d, its window %dx%d, the web view %s\n", self.ttyName.UTF8String,
                size[0].intValue, size[1].intValue, size[2].intValue, size[3].intValue,
                NSStringFromCGSize(self.webView.frame.size).UTF8String);
-        [self syncWindowSize];
-        [self redrawOnceSettled];
+        [self syncWindowSizeAfterPageCols:size[0].intValue rows:size[1].intValue];
     } else if ([message.name isEqualToString:@"propUpdate"]) {
         [self setValue:message.body[1] forKey:message.body[0]];
     } else if ([message.name isEqualToString:@"setTitle"]) {
@@ -385,6 +379,20 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 }
 
 - (void)syncWindowSize {
+    [self syncWindowSizeAfterPageCols:0 rows:0];
+}
+
+// The tty given the size the page has, and a full-screen program's screen
+// drawn again once the size settles (redrawOnceSettled) if the program may
+// have missed a size: the page took one (pageCols by pageRows, its resize's;
+// 0 for none) that it no longer has as it is asked, the tty never given it
+// (30 rows, 28 and 30 again as the keyboard went down: 2026-11-29, 862, the
+// tty's 30 rows never changed, and Claude Code drew nothing again over its
+// screen moved up two rows); or the tty's last size went unread, none of its
+// programs having asked for it (TIOCGWINSZ) before this one. A size a
+// program saw it draws for itself: made to draw again for every one (863),
+// Claude Code drew four times as a tab was shown, at a row less among them.
+- (void)syncWindowSizeAfterPageCols:(int)pageCols rows:(int)pageRows {
     [self.webView evaluateJavaScript:@"exports.getSize()" completionHandler:^(NSArray<NSNumber *> *dimensions, NSError *error) {
         int cols = dimensions[0].intValue;
         int rows = dimensions[1].intValue;
@@ -397,12 +405,19 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         self.winsizeReadsAtSet = self.tty->winsize_reads;
         unlock(&self.tty->lock);
         BOOL changed = was.row != rows || was.col != cols;
+        BOOL unread = changed && reads == 0 && was.row != 0;
+        BOOL passed = pageRows != 0 && (pageCols != cols || pageRows != rows);
         if (changed)
             printk("terminal size: %s %dx%d, was %dx%d (read %u times)%s, the app %s\n", self.ttyName.UTF8String, cols,
                    rows, was.col, was.row, reads, self.redrawing ? ", a redraw's" : "",
                    ApplicationStateName(UIApplication.sharedApplication.applicationState));
+        if (passed)
+            printk("terminal %s: its page %dx%d for a moment, %dx%d by now, the tty not given it\n",
+                   self.ttyName.UTF8String, pageCols, pageRows, cols, rows);
         if (self.redrawing)
             self.redrawing = NO;
+        else if (unread || passed)
+            [self redrawOnceSettled];
     }];
 }
 

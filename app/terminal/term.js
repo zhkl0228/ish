@@ -136,7 +136,11 @@ exports.paste = (text) => term.paste(text);
 // size it takes told to the app, even one it leaves before the app asks for
 // the size (Terminal.m's resize)
 term.onResize(({cols, rows}) => native.resize([cols, rows, window.innerWidth, window.innerHeight]));
-window.addEventListener('resize', () => fit.fit());
+// Its element's size, not the window's resize: WebKit's came with the window
+// at its new size but the page still laid out at the old one, and none came
+// once it was laid out (2026-11-29, 864: "its page 101x16, its window
+// 867x591", a tab half high with its keyboard down)
+new ResizeObserver(() => fit.fit()).observe(document.getElementById('terminal'));
 exports.getSize = () => [term.cols, term.rows];
 
 // A program's title (OSC 0 or 2) names its tab (Terminal.windowTitle)

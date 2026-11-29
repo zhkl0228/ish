@@ -792,15 +792,30 @@ static NSURL *SavedTabsDirectory(void) {
     _selectedSession = session;
     [left markSeen];
     [session markSeen];
+    // Its keyboard before its page is put in the view, which is then as high
+    // as the page is to be: put in at the height the tab left had, the page
+    // was laid out at it and again at its own as the keyboard moved, its
+    // program drawing for both (2026-11-29, 864: Claude Code shook). The
+    // left tab's page taken out first, not to be laid out at this one's.
+    if (ownKeyboard) {
+        self.termView.terminal = nil;
+        [self giveKeyboardOf:session];
+    }
     // the find bar goes (hideFind), giving the terminal the keyboard it had
     self.terminal = session.terminal;
     [self tabsDidChange];
-    if (ownKeyboard && session.keyboardUp != self.termView.isFirstResponder) {
-        if (session.keyboardUp)
-            [self.termView becomeFirstResponder];
-        else
-            [self.termView resignFirstResponder];
-    }
+    if (ownKeyboard)
+        [self giveKeyboardOf:session];
+}
+
+// The keyboard up or down as the tab had it (setSelectedSession:)
+- (void)giveKeyboardOf:(TerminalSession *)session {
+    if (session.keyboardUp == self.termView.isFirstResponder)
+        return;
+    if (session.keyboardUp)
+        [self.termView becomeFirstResponder];
+    else
+        [self.termView resignFirstResponder];
 }
 
 // The keyboard up for the terminal: it, or its find bar, typed in
