@@ -110,7 +110,10 @@ struct rowcol {
     // A long press selects the word under it, and a drag on from there as far
     // as the finger goes (the page's selection: term.js); letting go shows its
     // menu (Copy). The page draws the text, so there is no text of the web
-    // view's to select.
+    // view's to select. In a program that asked for the mouse's reports it is
+    // the program's mouse instead, the left button held down from the press
+    // until it is let go (term.js's pressBegan), and the program's to select
+    // and copy.
     UILongPressGestureRecognizer *select = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(selectByPress:)];
     select.minimumPressDuration = 0.4;
     select.delegate = self;
@@ -522,31 +525,41 @@ static const int kMaxFontSize = 72;
     if (webView.superview == nil)
         return;
     NSString *script;
+    void (^done)(id, NSError *) = nil;
     switch (press.state) {
         case UIGestureRecognizerStateBegan:
             // the drag is the selection's, not a scroll
             self.scrollbarView.panGestureRecognizer.enabled = NO;
             // a tap felt as the word is taken, as in a text field
             [self.pressFeedback impactOccurred];
-            script = @"exports.selectWordAt(x, y)";
+            script = @"exports.pressBegan(x, y)";
             break;
         case UIGestureRecognizerStateChanged:
-            script = @"exports.extendSelectionTo(x, y)";
+            script = @"exports.pressMoved(x, y)";
             break;
-        case UIGestureRecognizerStateEnded:
+        case UIGestureRecognizerStateEnded: {
             self.scrollbarView.panGestureRecognizer.enabled = YES;
-            [self showSelectionMenu];
-            return;
+            // the selection's menu, unless the program had the press
+            script = @"return exports.pressEnded(x, y)";
+            __weak typeof(self) weakSelf = self;
+            done = ^(id showsMenu, NSError *error) {
+                if ([showsMenu isKindOfClass:NSNumber.class] && [showsMenu boolValue])
+                    [weakSelf showSelectionMenu];
+            };
+            break;
+        }
         default:
+            // cancelled: no menu, but a program's button let go all the same
             self.scrollbarView.panGestureRecognizer.enabled = YES;
-            return;
+            script = @"exports.pressEnded(x, y)";
+            break;
     }
     CGPoint point = [press locationInView:webView];
     [webView callAsyncJavaScript:script
                        arguments:@{@"x": @(point.x), @"y": @(point.y)}
                          inFrame:nil
                   inContentWorld:WKContentWorld.pageWorld
-               completionHandler:nil];
+               completionHandler:done];
 }
 
 // The selection's menu, pointing at its rows

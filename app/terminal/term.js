@@ -91,8 +91,9 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // Touches are the app's (its scroll view scrolls the terminal, its long press
-// selects): xterm.js's touch scrolling, its gestures on the document, gets
-// none. A tap still comes to xterm.js as the mouse's click.
+// selects or is a program's mouse: pressBegan): xterm.js's touch scrolling,
+// its gestures on the document, gets none. A tap still comes to xterm.js as
+// the mouse's click.
 for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel'])
     window.addEventListener(type, (e) => e.stopImmediatePropagation(), {capture: true});
 
@@ -304,12 +305,13 @@ function modesToRestore() {
 // tapped, the first of the input's (the cursor's logical line, a command that
 // wraps from the lines above it), both in the buffer's lines, and whether the
 // alternate screen shows (a full-screen program's, whose input is anywhere).
+// A long press that is the program's mouse (pressReported) asks for nothing.
 let pressedOnSelection = false;
 term.element.addEventListener('mousedown', () => {
     pressedOnSelection = term.hasSelection();
 }, {capture: true});
 term.element.addEventListener('mousedown', (e) => {
-    if (pressedOnSelection)
+    if (pressedOnSelection || pressReported)
         return;
     const buffer = term.buffer.active;
     const tapped = cellAt(e.clientX, e.clientY);
@@ -685,7 +687,7 @@ function joined(a, b) {
     const later = Math.max(Math.floor(a / term.cols), Math.floor(b / term.cols));
     return Math.floor(a / term.cols) == Math.floor(b / term.cols) || term.buffer.active.getLine(later).isWrapped;
 }
-exports.selectWordAt = (x, y) => {
+function selectWordAt(x, y) {
     const cell = cellAt(x, y);
     if (cell === null)
         return;
@@ -706,18 +708,61 @@ exports.selectWordAt = (x, y) => {
     }
     anchor = {from, to};
     selectCells(from, to);
-};
-exports.extendSelectionTo = (x, y) => {
+}
+function extendSelectionTo(x, y) {
     const cell = cellAt(x, y);
     if (anchor === null || cell === null)
         return;
     const at = cellIndex(cell);
     selectCells(Math.min(at, anchor.from), Math.max(at, anchor.to));
-};
+}
 term.onSelectionChange(() => {
     if (!selecting)
         anchor = selected = null;
 });
+
+// The app's long press (TerminalView's selectByPress:): where it began, where
+// the finger goes after it, where it was let go. In a program that asked for
+// the mouse's reports (claude, tmux, vim with mouse=a) it is the program's, as
+// a pointer's drag there is (xterm.js makes no selection of its own then): the
+// left button pressed where it began, held down as the finger goes, let go
+// where it ends. Such a program selects and copies itself (OSC 52), and only
+// it knows which of the rows it draws it wrapped a line into: to the terminal
+// each of them is a line of its own, which a selection of the terminal's
+// copies as lines apart. Claude Code copies them as the one line, its gutters
+// left out. Elsewhere the press is the terminal's selection, as above.
+let pressReported = false;
+function reportPress(type, x, y) {
+    // the press to the terminal's element, where xterm.js takes it; the
+    // drag and the release to the document, where xterm.js takes a drag's
+    const target = type == 'mousedown' ? term.element : document;
+    target.dispatchEvent(new MouseEvent(type, {
+        clientX: x, clientY: y, button: 0, buttons: type == 'mouseup' ? 0 : 1,
+        bubbles: true, cancelable: true,
+    }));
+}
+exports.pressBegan = (x, y) => {
+    pressReported = term.modes.mouseTrackingMode != 'none';
+    if (pressReported)
+        reportPress('mousedown', x, y);
+    else
+        selectWordAt(x, y);
+};
+exports.pressMoved = (x, y) => {
+    if (pressReported)
+        reportPress('mousemove', x, y);
+    else
+        extendSelectionTo(x, y);
+};
+// Let go, or taken from the app (cancelled): whether the selection's menu is
+// to show, which it is not after a press the program had
+exports.pressEnded = (x, y) => {
+    if (!pressReported)
+        return true;
+    pressReported = false;
+    reportPress('mouseup', x, y);
+    return false;
+};
 // What is selected, where its rows are in the page (where the app shows its
 // menu), and the URL it opens if it is a URL long pressed and no more
 exports.getSelection = () => {
