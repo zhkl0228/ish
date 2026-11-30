@@ -98,7 +98,7 @@ packages() {
         # the compiler alone: thrift-dev brings Qt's and GLib's libraries
         thrift) echo "thrift" ;;
         bash)   echo "bash" ;;
-        zsh)    echo "zsh zsh-autosuggestions zsh-syntax-highlighting" ;;
+        zsh)    echo "zsh zsh-autosuggestions" ;;
         fish)   echo "fish" ;;
     esac
 }

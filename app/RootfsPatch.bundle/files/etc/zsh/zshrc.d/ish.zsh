@@ -42,5 +42,45 @@ source /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
 # Suggestions found in this shell: its async mode starts a process for each
 # key typed (a process substitution), which in iSH costs more than the search
 unset ZSH_AUTOSUGGEST_USE_ASYNC
-# Last, as it asks: it colors what the widgets before it leave
-source /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+
+# Each command colored as it is typed: green, or red where there is no such
+# command. Not zsh-syntax-highlighting, which colored every word: its shell
+# functions, run emulated three times a key (each redraw), took 20.7 ms a key
+# on the phone, 11% of a core at 6 keys a second (2026-12-01); this takes
+# about 4 ms, the words looked at again only when the line has changed. The
+# redraw widget itself, not add-zle-hook-widget's (2 ms a key more), which
+# keeps it and calls it first if a hook is added to it later.
+_ish_highlighted=
+_ish_highlight_commands() {
+    [[ $BUFFER == "$_ish_highlighted" ]] && return
+    _ish_highlighted=$BUFFER
+    region_highlight=(${region_highlight:#*memo=ish})
+    local word at=0 command=1
+    for word in ${(z)BUFFER}; do
+        # the word's place: the first at or after the last one's end (a
+        # parameter in a pattern is matched as it is, GLOB_SUBST being off)
+        local rest=${BUFFER:$at}
+        local skip=${rest%%${word}*}
+        (( at += ${#skip} ))
+        case $word in
+            '|'|'||'|'&&'|';'|'&'|'|&'|'('|'{'|'!'|'then'|'do'|'else'|'elif')
+                command=1 ;;
+            *=*|-*)
+                ;;   # an assignment, or a precommand's option: the command after it
+            *)
+                if (( command )); then
+                    if whence -- ${(Q)word} >/dev/null; then
+                        region_highlight+=("$at $(( at + ${#word} )) fg=green memo=ish")
+                    else
+                        region_highlight+=("$at $(( at + ${#word} )) fg=red,bold memo=ish")
+                    fi
+                    case $word in
+                        nohup|time|exec|command|builtin|noglob|nocorrect) ;;
+                        *) command=0 ;;
+                    esac
+                fi ;;
+        esac
+        (( at += ${#word} ))
+    done
+}
+zle -N zle-line-pre-redraw _ish_highlight_commands
