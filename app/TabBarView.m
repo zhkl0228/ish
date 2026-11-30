@@ -6,7 +6,6 @@
 #import <GameController/GameController.h>
 #import "TabBarView.h"
 #import "Theme.h"
-#include "debug.h"
 
 // As tall as a finger needs, at least: a tab takes the touches in all of it
 static const CGFloat kMinStripHeight = 44;
@@ -221,7 +220,9 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
 // the fill follows the selected one there. The strip's own layout read it
 // where it had been (2026-11-29, 866 on iOS 27.2.1: the middle of three tabs
 // exited, and the fill stayed where the third had been, past the last tab;
-// iOS 18.4's simulator put it under the tab)
+// iOS 18.4's simulator put it under the tab). 867 logged the tabs laid out
+// after the strip at launch, for each new tab, and for a title whose width
+// changed, the selected tab's or one before it.
 @interface TabStackView : UIStackView
 @property (nullable, copy) void (^didLayOut)(void);
 @end
@@ -638,14 +639,8 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
 // The tabs laid out after the strip was (TabStackView): the fill under where
 // the selected tab is now
 - (void)tabsLaidOut {
-    if (self.layingOut)
-        return;
-    CGRect was = self.indicator.frame;
-    [self placeIndicator];
-    if (!self.indicator.hidden && !CGRectEqualToRect(self.indicator.frame, was))
-        printk("tab strip: its tabs laid out after it, the fill moved from %s to %s, under tab %lu of %lu\n",
-               NSStringFromCGRect(was).UTF8String, NSStringFromCGRect(self.indicator.frame).UTF8String,
-               (unsigned long) self.selectedIndex + 1, (unsigned long) self.stack.arrangedSubviews.count);
+    if (!self.layingOut)
+        [self placeIndicator];
 }
 
 // The fill under the selected tab: slid there from the last one selected, or
