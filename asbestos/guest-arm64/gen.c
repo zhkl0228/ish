@@ -21,6 +21,7 @@
 
 #include <assert.h>
 #include <stdlib.h>
+#include <string.h>
 #include <stdint.h>
 #include <stdio.h>
 #include "asbestos/gen.h"
@@ -951,6 +952,25 @@ bool gen_start(addr_t addr, struct gen_state *state) {
 }
 
 void gen_end(struct gen_state *state) {
+    // The gadgets' array no longer than they are: it doubled as they were
+    // written (gen), and a block kept what it had grown to, 16, 32, 64 or
+    // more unsigned longs. Blocks are most of what iSH mallocs: 1.42M of them
+    // held 607MB on the phone (2026-11-30, three Claude Codes; 1034MB in
+    // malloc, a 3246MB footprint). A copy, not a realloc: Darwin's keeps a
+    // block that shrinks by less than half (bltx: blocks' bytes 262 -> 220MB,
+    // malloc's in use the same 476MB). Before any pointer into it is taken
+    // (the jump_ip[] below, block_patch_ip); with no memory for the copy the
+    // block stays as it is.
+    if (state->size < state->capacity) {
+        size_t bytes = sizeof(struct fiber_block) + state->size * sizeof(unsigned long);
+        struct fiber_block *fit = malloc(bytes);
+        if (fit != NULL) {
+            memcpy(fit, state->block, bytes);
+            free(state->block);
+            state->block = fit;
+            state->capacity = state->size;
+        }
+    }
     struct fiber_block *block = state->block;
     for (int i = 0; i <= 1; i++) {
         if (state->jump_ip[i] != 0) {
