@@ -102,7 +102,8 @@
 // (columnProfileForSession:): tab and / for a shell, an AI agent and most
 // programs; : and / for vi; space and q for a pager. An AI agent's pad and
 // Ctrl-C key are its up and down arrows instead (columnKeysAlways). top's
-// first key is q, its quit, where esc is for the others (columnKeysAlways).
+// first key is q, its quit, where esc is for the others (columnKeysAlways,
+// and with the keyboard up columnKeysUp).
 typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
     ColumnKeyProfileDefault,
     ColumnKeyProfileEditor,
@@ -172,9 +173,9 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // Keys in the column, right under its meters, while it is shown
 // (updateColumnKeys, addColumnKeys): with the keyboard down, what a program's
 // menus take (claude's: / for its commands, esc to leave one) without the
-// keyboard over the terminal. With the keyboard up, esc and tab only, while
-// the CPU and the memory leave them the room above the keyboard's bar
-// (columnKeysAboveKeyboard).
+// keyboard over the terminal. With the keyboard up, esc (top's q) and tab
+// only, while the CPU and the memory leave them the room above the keyboard's
+// bar (columnKeysAboveKeyboard).
 @property ColumnKeysView *columnKeys;
 // The keys' capsule of glass, as the system's own bars in the column are
 // (Feather's tab bar and its toolbar's buttons, the phone's screenshots): the
@@ -188,14 +189,16 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // one Ctrl-C held: there the prompt's history and a menu's choices go up and
 // down more often than what runs is interrupted, and the pad's up and down
 // wanted a slide each, its left and right seldom. With it up, esc and tab
-// whatever runs (columnKeysUp): the bar over the keyboard has the arrows, and
-// ctrl for Ctrl-C, which the column's two then were again, and its own esc
-// and tab are at its left end, away from the right hand, where Claude Code's
-// menus and vi want esc, and Claude Code's modes shift-tab (tab held).
+// (columnKeysUp), top's q for esc as with it down: the bar over the keyboard
+// has the arrows, and ctrl for Ctrl-C, which the column's two then were
+// again, and its own esc and tab are at its left end, away from the right
+// hand, where Claude Code's menus and vi want esc, and Claude Code's modes
+// shift-tab (tab held). top quits on q and takes no esc: up, the column kept
+// esc for it till 2026-11-29 (the phone's screenshots).
 @property NSArray<UIView *> *columnKeysEveryProfile;
 @property NSDictionary<NSNumber *, NSArray<UIView *> *> *columnProfileKeys;
 @property NSDictionary<NSNumber *, NSArray<UIView *> *> *columnKeysAlways;
-@property NSArray<UIView *> *columnKeysUp;
+@property NSDictionary<NSNumber *, NSArray<UIView *> *> *columnKeysUp;
 @property ColumnKeyProfile columnProfile;
 // The marks of what a held key sends, in its corner (badgeKey:), in the
 // theme's colors as the keys are
@@ -1615,7 +1618,13 @@ static const CGFloat kColumnKeysBottom = 24;
         @(ColumnKeyProfileAgent): @[escape, previous, next],
         @(ColumnKeyProfileTop): @[topQuit, pad, interrupt],
     };
-    self.columnKeysUp = @[escape, tab];
+    self.columnKeysUp = @{
+        @(ColumnKeyProfileDefault): @[escape, tab],
+        @(ColumnKeyProfileEditor): @[escape, tab],
+        @(ColumnKeyProfilePager): @[escape, tab],
+        @(ColumnKeyProfileAgent): @[escape, tab],
+        @(ColumnKeyProfileTop): @[topQuit, tab],
+    };
     // The keys in their capsule, kColumnKeysInset from its ends. Its room, as
     // tall as it, is at the column's bottom: the meters' room is the column's,
     // down to it, and the rows that fit in it show (MonitorColumnView's
@@ -2010,8 +2019,9 @@ static NSString *ArrowGlyph(char direction) {
 }
 
 // Shown while the column is, right under its meters: with the keyboard down
-// six, the profile's (updateColumnProfile); up esc and tab (columnKeysUp),
-// while the CPU and the memory leave them the room above the keyboard's bar.
+// six, the profile's (updateColumnProfile); up esc (top's q) and tab
+// (columnKeysUp), while the CPU and the memory leave them the room above the
+// keyboard's bar.
 // The bar keeps its own esc and tab: folded, or with the column hidden, they
 // are their only place. Folded, the column has not the room for two from the
 // status bar's region (174) to the bar (371): it squashed the memory.
@@ -2020,8 +2030,8 @@ static NSString *ArrowGlyph(char direction) {
     BOOL up = self.keyboardUp;
     if (self.columnKeys.hidden == shown)
         self.columnKeys.hidden = !shown;
-    // Up, esc and tab, where they fit; down, all the profile's
-    NSArray<UIView *> *upKeys = self.columnKeysUp;
+    // Up, esc (top's q) and tab, where they fit; down, all the profile's
+    NSArray<UIView *> *upKeys = self.columnKeysUp[@(self.columnProfile)];
     BOOL upKeysFit = up && [self columnHasRoomForKeys:upKeys];
     NSArray<UIView *> *alwaysKeys = self.columnKeysAlways[@(self.columnProfile)];
     NSArray<UIView *> *middle = self.columnProfileKeys[@(self.columnProfile)];
