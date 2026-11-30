@@ -49,6 +49,13 @@ struct host_memory get_host_memory(void);
 // /proc/self/io is not read).
 bool get_host_writes(uint64_t *logical, uint64_t *storage);
 
+// The app's host threads now, each as each(ctx, ...): an id that stays its
+// while the app runs, its name (a guest thread's is "<comm>-<pid>",
+// update_thread_name), and the CPU time it has taken, user and system, in
+// microseconds. How many there were, or -1 where they cannot be listed.
+typedef void (*host_thread_fn)(void *ctx, uint64_t id, const char *name, uint64_t user_us, uint64_t system_us);
+int host_threads_each(host_thread_fn each, void *ctx);
+
 // Whether the app's code signature, as the kernel keeps it, grants it an
 // entitlement: an entitlements file asks for one, and a signature made
 // without it (a re-signing that drops what its profile has not) does not

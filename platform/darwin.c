@@ -122,6 +122,30 @@ struct host_memory get_host_memory(void) {
     return m;
 }
 
+int host_threads_each(host_thread_fn each, void *ctx) {
+    thread_act_array_t threads;
+    mach_msg_type_number_t count;
+    if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS)
+        return -1;
+    int listed = 0;
+    for (mach_msg_type_number_t i = 0; i < count; i++) {
+        thread_identifier_info_data_t ident;
+        mach_msg_type_number_t ident_count = THREAD_IDENTIFIER_INFO_COUNT;
+        thread_extended_info_data_t ext;
+        mach_msg_type_number_t ext_count = THREAD_EXTENDED_INFO_COUNT;
+        // one gone since the list was taken is passed over
+        if (thread_info(threads[i], THREAD_IDENTIFIER_INFO, (thread_info_t) &ident, &ident_count) == KERN_SUCCESS &&
+            thread_info(threads[i], THREAD_EXTENDED_INFO, (thread_info_t) &ext, &ext_count) == KERN_SUCCESS) {
+            ext.pth_name[sizeof(ext.pth_name) - 1] = '\0';
+            each(ctx, ident.thread_id, ext.pth_name, ext.pth_user_time / 1000, ext.pth_system_time / 1000);
+            listed++;
+        }
+        mach_port_deallocate(mach_task_self(), threads[i]);
+    }
+    vm_deallocate(mach_task_self(), (vm_address_t) threads, count * sizeof(*threads));
+    return listed;
+}
+
 bool get_host_writes(uint64_t *logical, uint64_t *storage) {
     struct rusage_info_v4 info;
     if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *) &info) != 0)

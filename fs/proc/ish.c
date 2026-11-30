@@ -389,10 +389,22 @@ static ssize_t proc_ish_write_poll_spin(struct proc_entry *UNUSED(entry), struct
 }
 
 // What clone and futex waits cost (kernel/task.h's thread_stats_describe)
+static void show_host_thread(void *ctx, uint64_t id, const char *name, uint64_t user_us, uint64_t system_us) {
+    proc_printf(ctx, "  %llu %.3f %.3f %s\n", (unsigned long long) id, user_us / 1e6, system_us / 1e6, name);
+}
+
+// And the app's host threads, the CPU each has taken: the guests' (named
+// "<comm>-<pid>") and the app's own, its main thread (the UI) among them. A
+// device's CPU on its meter that no guest's /proc/<pid>/stat had (a Claude
+// Code drag on 869: the device 122-218% of 600, claude 26-47%) is there, or
+// in another process (the terminal's page, WebKit's).
 static int proc_ish_show_threads(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
     char text[768];
     thread_stats_describe(text, sizeof(text));
     proc_printf(buf, "%s", text);
+    proc_printf(buf, "host threads (id, user and system CPU in seconds, name):\n");
+    if (host_threads_each(show_host_thread, buf) < 0)
+        proc_printf(buf, "  not listed on this host\n");
     return 0;
 }
 

@@ -1,4 +1,6 @@
 #include <sys/sysinfo.h>
+#include <dirent.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <malloc.h>
 #include <unistd.h>
@@ -75,6 +77,38 @@ struct mem_usage get_mem_usage() {
     usage.inactive *= 1024;
 
     return usage;
+}
+
+int host_threads_each(host_thread_fn each, void *ctx) {
+    DIR *dir = opendir("/proc/self/task");
+    if (dir == NULL)
+        return -1;
+    long ticks = sysconf(_SC_CLK_TCK);
+    int listed = 0;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] == '.')
+            continue;
+        char path[64], stat[512], name[64] = "";
+        snprintf(path, sizeof(path), "/proc/self/task/%s/stat", ent->d_name);
+        FILE *f = fopen(path, "r");
+        if (f == NULL)
+            continue;   // gone since the directory was read
+        size_t n = fread(stat, 1, sizeof(stat) - 1, f);
+        fclose(f);
+        stat[n] = '\0';
+        // name in parentheses, then the fields; utime and stime are the 12th and 13th after it
+        char *open = strchr(stat, '('), *close = strrchr(stat, ')');
+        if (open == NULL || close == NULL)
+            continue;
+        snprintf(name, sizeof(name), "%.*s", (int) (close - open - 1), open + 1);
+        unsigned long long utime = 0, stime = 0;
+        sscanf(close + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu", &utime, &stime);
+        each(ctx, strtoull(ent->d_name, NULL, 10), name, utime * 1000000 / ticks, stime * 1000000 / ticks);
+        listed++;
+    }
+    closedir(dir);
+    return listed;
 }
 
 bool get_host_writes(uint64_t *UNUSED(logical), uint64_t *UNUSED(storage)) {
