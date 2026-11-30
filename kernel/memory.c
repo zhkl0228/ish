@@ -55,6 +55,8 @@ void mem_init(struct mem *mem) {
     lock_init(&mem->mmu.tlbs_lock);
     list_init(&mem->mmu.tlbs);
     wrlock_init(&mem->lock);
+    lock_init(&mem->resident_lock);
+    mem->resident_at = 0;
     // A thread running guest code holds mem->lock for reading until it
     // leaves the code, which a loop that makes no syscall may never do: a
     // waiting writer (mmap, munmap, mprotect) pokes it out.

@@ -1,6 +1,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <stdint.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include "kernel/memory.h"
 #include "kernel/calls.h"
@@ -36,29 +39,108 @@ static void proc_put_task(struct task *UNUSED(task)) {
     unlock(&pids_lock);
 }
 
-// The task's memory in pages, by walking its page table: all mapped, resident
-// (backed by real data, not a PROT_NONE reservation or lazy anonymous memory)
-// and resident shared. Caller holds task->general_lock, which keeps task->mem
-// alive (do_exit unpublishes the mm under it).
-static void task_mem_pages(struct task *task, unsigned long *total, unsigned long *resident, unsigned long *shared) {
+// Guest pages whose host bytes follow one another, asked of the host at once
+// whether it has them in memory (mincore): at most RUN_PAGES of them, all
+// shared or none
+#define RUN_PAGES 4096
+struct resident_run {
+    char *start; // the first page's host bytes
+    unsigned long pages;
+    bool shared;
+};
+
+// Of a run's pages, those whose host page is in memory (mincore's bit 0, on
+// Darwin and Linux). One the host cannot say of is taken as in memory, as all
+// were, and said once.
+static unsigned long run_resident(const struct resident_run *run) {
+    uintptr_t first = (uintptr_t) run->start & ~(uintptr_t) (real_page_size - 1);
+    uintptr_t end = (uintptr_t) run->start + run->pages * PAGE_SIZE;
+    // a host page is a guest page or larger: one more for a run not on a
+    // host page's start
+    unsigned char vec[RUN_PAGES + 1];
+    if (mincore((void *) first, end - first, (void *) vec) != 0) {
+        static _Atomic bool said;
+        if (!atomic_exchange(&said, true))
+            printk("resident pages: mincore(%#lx, %#lx): errno %d; such pages are taken as resident\n",
+                   (unsigned long) first, (unsigned long) (end - first), errno);
+        return run->pages;
+    }
+    unsigned long resident = 0;
+    for (unsigned long i = 0; i < run->pages; i++)
+        resident += vec[((uintptr_t) run->start + i * PAGE_SIZE - first) / real_page_size] & 1;
+    return resident;
+}
+
+// How old a count of a process's pages /proc takes (struct mem's
+// resident_at): its mappings change all the time in Claude Code, and top
+// reads a process's stat, statm and status every 3 s
+#define PROC_RESIDENT_KEEP_NS 1000000000ull
+// and the app's list of the busiest processes, every second (MonitorSampler)
+#define APP_RESIDENT_KEEP_NS 5000000000ull
+
+// The task's memory in pages, by walking its page table: all mapped; resident,
+// those whose bytes the host has in memory; and of them shared. Caller holds
+// task->general_lock, which keeps task->mem alive (do_exit unpublishes the mm
+// under it). Every page with bytes was resident: top's RES was its VIRT,
+// though the host had never touched some of them, a file's pages not read, a
+// thread's stack (Claude Code's 766MB, 458MB in the host's memory, on bltx).
+// A count up to keep_ns old is taken.
+static void task_mem_pages(struct task *task, uint64_t keep_ns, unsigned long *total, unsigned long *resident,
+                           unsigned long *shared) {
     *total = *resident = *shared = 0;
     struct mem *mem = task->mem;
     if (mem == NULL)
         return;
+    struct resident_run run = {};
     read_wrlock(&mem->lock);
+    uint64_t now = stat_now_ns();
+    lock(&mem->resident_lock);
+    bool kept = mem->resident_at != 0 && now - mem->resident_at < keep_ns;
+    if (kept) {
+        *total = mem->resident_total;
+        *resident = mem->resident_pages;
+        *shared = mem->resident_shared;
+    }
+    unlock(&mem->resident_lock);
+    if (kept) {
+        read_wrunlock(&mem->lock);
+        return;
+    }
     page_t page = 0;
     while (page < MEM_PAGES) {
         struct pt_entry *pt = mem_pt(mem, page);
         if (pt != NULL) {
             (*total)++;
             if (pt->data != NULL) {
-                (*resident)++;
-                if (pt->flags & P_SHARED)
-                    (*shared)++;
+                char *bytes = (char *) pt->data->data + pt->offset;
+                bool page_shared = pt->flags & P_SHARED;
+                if (run.pages == 0 || bytes != run.start + run.pages * PAGE_SIZE || page_shared != run.shared ||
+                    run.pages == RUN_PAGES) {
+                    if (run.pages != 0) {
+                        unsigned long in = run_resident(&run);
+                        *resident += in;
+                        if (run.shared)
+                            *shared += in;
+                    }
+                    run = (struct resident_run) {.start = bytes, .shared = page_shared};
+                }
+                run.pages++;
             }
         }
         mem_next_page(mem, &page);
     }
+    if (run.pages != 0) {
+        unsigned long in = run_resident(&run);
+        *resident += in;
+        if (run.shared)
+            *shared += in;
+    }
+    lock(&mem->resident_lock);
+    mem->resident_at = now;
+    mem->resident_total = *total;
+    mem->resident_pages = *resident;
+    mem->resident_shared = *shared;
+    unlock(&mem->resident_lock);
     read_wrunlock(&mem->lock);
 }
 
@@ -104,7 +186,7 @@ uint64_t ish_process_resident(int pid, uint64_t start_ticks) {
     // as /proc/<pid>/status does it, pids_lock then the task's general_lock
     lock(&task->general_lock);
     unsigned long pages, resident, shared;
-    task_mem_pages(task, &pages, &resident, &shared);
+    task_mem_pages(task, APP_RESIDENT_KEEP_NS, &pages, &resident, &shared);
     unlock(&task->general_lock);
     unlock(&pids_lock);
     return (uint64_t) resident * PAGE_SIZE;
@@ -193,7 +275,7 @@ static int proc_stat_show(struct proc_entry *entry, struct proc_data *buf, bool 
     // lock, which signal delivery takes under sighand's.
     lock(&task->general_lock);
     unsigned long pages, resident, shared;
-    task_mem_pages(task, &pages, &resident, &shared);
+    task_mem_pages(task, PROC_RESIDENT_KEEP_NS, &pages, &resident, &shared);
     // before the group's lock, which this takes
     struct rusage_ rusage = whole ? rusage_of_group(task->group) : rusage_of_thread(task);
     lock(&task->group->lock);
@@ -286,7 +368,7 @@ static int proc_pid_status_show(struct proc_entry *entry, struct proc_data *buf)
     // the page walk first, as in proc_pid_stat_show
     lock(&task->general_lock);
     unsigned long pages, resident, shared;
-    task_mem_pages(task, &pages, &resident, &shared);
+    task_mem_pages(task, PROC_RESIDENT_KEEP_NS, &pages, &resident, &shared);
     char comm[sizeof(task->comm) + 1] = "";
     strncpy(comm, task->comm, sizeof(task->comm));
     unlock(&task->general_lock);
@@ -392,7 +474,7 @@ static int proc_pid_statm_show(struct proc_entry *entry, struct proc_data *buf) 
     // while we walk it (do_exit unpublishes the mm under it); cmdline/environ
     // already did this, statm/maps/mem did not.
     lock(&task->general_lock);
-    task_mem_pages(task, &total, &resident, &shared);
+    task_mem_pages(task, PROC_RESIDENT_KEEP_NS, &total, &resident, &shared);
     unlock(&task->general_lock);
 
     // the fields with a space between them, as Linux's: there was one after

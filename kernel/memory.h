@@ -51,6 +51,15 @@ struct mem {
 
     wrlock_t lock;
     lock_t cow_lock;
+
+    // The pages /proc last counted (task_mem_pages, fs/proc/pid.c), kept a
+    // while: asking the host which are in memory takes it a while per page
+    // (mincore: 17-50ms for 800MB on bltx), and top reads a process's stat,
+    // statm and status at once. Each reader says how old a count it takes.
+    // Locked by resident_lock.
+    lock_t resident_lock;
+    uint64_t resident_at;       // CLOCK_MONOTONIC ns of the count, 0 for none
+    unsigned long resident_total, resident_pages, resident_shared;
 };
 
 // Address space layout for ARM64 guest.
