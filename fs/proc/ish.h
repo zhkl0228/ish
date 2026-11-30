@@ -81,6 +81,13 @@ extern int (*get_crash_report)(void **data, size_t *size);
 // caller to free (_ENODATA while none has been).
 extern int (*capture_syslog)(const char *seconds, size_t size);
 extern int (*get_syslog)(void **text, size_t *size);
+// Every process of the device, sampled once a second for the seconds written
+// with the attributes named after them ("10 pid name cpuUsage"), by
+// instruments' sysmontap (/proc/ish/processes): taken as the write waits, the
+// samples what a read then gives, *text malloc'd for the caller to free
+// (_ENODATA while none have been).
+extern int (*capture_processes)(const char *request, size_t size);
+extern int (*get_processes)(void **text, size_t *size);
 // The processes the meters' details list, those taking the most of the CPUs
 // (app/MonitorSampler.m). Each process (its leader) but init and the zombies:
 // its pid, when it started (a pid used again is another process: start_ticks

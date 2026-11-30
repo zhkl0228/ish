@@ -1,5 +1,5 @@
 # Installed by the iSH app, which rewrites this file when it updates the root.
-# Sourced by ish-crashlog, ish-syslog and ish-screenshot --screen: the tunnel
+# Sourced by ish-crashlog, ish-syslog, ish-top and ish-screenshot --screen: the tunnel
 # to the device's own services (/proc/ish/tunnel), which they are read through
 # (app/DeviceServices.m), brought up for the command as ipa-install brings it
 # up, and taken down after if it was down before. And by ish-update, for

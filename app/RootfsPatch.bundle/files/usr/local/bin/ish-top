@@ -1,0 +1,58 @@
+#!/bin/sh
+# Installed by the iSH app, which rewrites this file when it updates the root.
+# ish-top [SECONDS] [--raw]: the device's processes over SECONDS (10 if none,
+# at most 120), each one's CPU (sysmontap's cpuUsage, a core's 100%) on
+# average and at most, and its memory (physFootprint) at the end, through its
+# own services (/proc/ish/processes, instruments' sysmontap sampling once a
+# second): the busiest first, every process of the device, iSH's and its web
+# content's among them. --raw prints the samples as taken. On Wi-Fi only, and
+# only once Settings > Built-in JIT > Device Services for Programs allows it.
+seconds=10
+raw=no
+for arg in "$@"; do
+    case $arg in
+        --raw) raw=yes ;;
+        *[!0-9]* | '')
+            echo 'usage: ish-top [SECONDS] [--raw]' >&2
+            exit 1
+            ;;
+        *) seconds=$arg ;;
+    esac
+done
+. /usr/libexec/ish-device-services
+device_services_up ish-top || exit 1
+status=0
+err=$(mktemp)
+if echo -n "$seconds name cpuUsage physFootprint" 2> "$err" > /proc/ish/processes; then
+    if [ $raw = yes ]; then
+        cat /proc/ish/processes
+    else
+        # pid, name, cpuUsage, physFootprint a line; "sample N" between.
+        # The first sample's cpuUsage is "-" (none: no sample before it to
+        # count from); the average is over the samples with it.
+        awk -F '\t' '
+            NR == 1 { next }
+            /^sample / { samples++; counted = 0; next }
+            {
+                name[$1] = $2; foot[$1] = $4; max[$1] += 0
+                if ($3 != "-") {
+                    if (!counted) { cpusamples++; counted = 1 }
+                    sum[$1] += $3
+                    if ($3 > max[$1]) max[$1] = $3
+                }
+            }
+            END {
+                printf "%d samples, CPU in %d; CPU in %% of a core, on average and at most\n", samples, cpusamples
+                printf "%7s %7s %9s %7s  %s\n", "avg", "max", "memory", "pid", "name"
+                for (p in name)
+                    printf "%7.1f %7.1f %7.1fMB %7s  %s\n", cpusamples ? sum[p] / cpusamples : 0, max[p],
+                           foot[p] / 1048576, p, name[p]
+            }' /proc/ish/processes | { IFS= read -r line; echo "$line"; IFS= read -r line; echo "$line"; sort -rn | head -30; }
+    fi
+else
+    device_services_failed ish-top "$(cat "$err")"
+    status=1
+fi
+rm -f "$err"
+device_services_down
+exit $status

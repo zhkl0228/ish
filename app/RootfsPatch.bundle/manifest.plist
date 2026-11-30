@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>53</integer>
+    <integer>55</integer>
     <key>files</key>
     <array>
         <dict>
@@ -180,6 +180,15 @@
             <string>files/usr/local/bin/ish-syslog</string>
             <key>dst</key>
             <string>/usr/local/bin/ish-syslog</string>
+            <!-- 0755 -->
+            <key>mode</key>
+            <integer>493</integer>
+        </dict>
+        <dict>
+            <key>src</key>
+            <string>files/usr/local/bin/ish-top</string>
+            <key>dst</key>
+            <string>/usr/local/bin/ish-top</string>
             <!-- 0755 -->
             <key>mode</key>
             <integer>493</integer>

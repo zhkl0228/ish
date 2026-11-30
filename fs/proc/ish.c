@@ -45,6 +45,8 @@ int (*fetch_crash_report)(const char *name, size_t size);
 int (*get_crash_report)(void **data, size_t *size);
 int (*capture_syslog)(const char *seconds, size_t size);
 int (*get_syslog)(void **text, size_t *size);
+int (*capture_processes)(const char *request, size_t size);
+int (*get_processes)(void **text, size_t *size);
 int (*get_thermal_state)(void);
 char *(*get_builtin_jit_report)(void);
 
@@ -588,6 +590,20 @@ static ssize_t proc_ish_write_syslog(struct proc_entry *UNUSED(entry), struct pr
     return err < 0 ? err : (ssize_t) data->size;
 }
 
+// The device's processes as sysmontap sampled them, the last time asked
+static int proc_ish_show_processes(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    return proc_ish_show_taken(get_processes, buf);
+}
+
+// The seconds to sample them for and the attributes to sample, one write; it
+// returns once the seconds have passed
+static ssize_t proc_ish_write_processes(struct proc_entry *UNUSED(entry), struct proc_data *data, off_t UNUSED(off)) {
+    if (capture_processes == NULL)
+        return _ENODEV;
+    int err = capture_processes(data->data, data->size);
+    return err < 0 ? err : (ssize_t) data->size;
+}
+
 // The kernel log of iSH's run before this one, as it was when that run ended,
 // however it did (kernel/log.c keeps it in a file)
 static int proc_ish_show_dmesg_previous(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
@@ -632,6 +648,7 @@ struct proc_children proc_ish_children = PROC_CHILDREN({
     {"screen", .show = proc_ish_show_screen},
     {"screenshot", .show = proc_ish_show_screenshot},
     {"syslog", S_IFREG | 0644, .show = proc_ish_show_syslog, .pwrite = proc_ish_write_syslog},
+    {"processes", S_IFREG | 0644, .show = proc_ish_show_processes, .pwrite = proc_ish_write_processes},
     {"thermal", .show = proc_ish_show_thermal},
     {"threads", .show = proc_ish_show_threads},
     {"translations", S_IFREG | 0644, .show = proc_ish_show_translations, .pwrite = proc_ish_write_translations},
