@@ -3493,14 +3493,21 @@ static void jit_native(struct fiber_block *b, const struct jit_units *U, struct 
 // library code. The key names the module and the block's offset in it, which
 // also gives each translation its own index in the module contexts.
 
+// A translation is known by its key's two hashes (reg_hash()) and length:
+// the key itself, 7 + 9 words a unit, was most of an entry (314 of about 360
+// bytes; 369K entries held 134MB of a Claude Code's 456MB in malloc on bltx,
+// 2026-11-30), and is kept only while images are recorded (e->record), whose
+// source it goes into (rec_flush()). Its module and offset stay apart.
 struct reg_entry {
     struct reg_entry *next;
-    uint64_t hash;
+    uint64_t hash, hash2;
+    uint64_t off;
+    int mod;
     unsigned nkey, nseg, idx;
     uint32_t *link[2];
     uint32_t link_orig[2];   // what a link replaces at link[i]: an evicted target's is undone (evict_arena())
     struct { unsigned pos; uint8_t *code; struct rec_seg *rec; } *seg;
-    uint32_t key[];
+    uint32_t key[];          // nkey words while recording, else none
 };
 #define REG_BUCKETS (1u << 16)
 static struct reg_entry **reg_table;
@@ -3538,16 +3545,27 @@ static unsigned reg_key(const struct fiber_block *b, const struct jit_units *U, 
 }
 #define REG_KEY_MAX (7 + 9 * JIT_MAX_UNITS)
 
-// Two independent hashes of a key in one pass (the second only checks a hit in
-// the AOT memo; its chain runs alongside the first).
+// MurmurHash3's finalizer: every bit of k into every bit of the result. The
+// chains below only multiply, which carries a bit up and never down.
+static uint64_t fmix64(uint64_t k) {
+    k ^= k >> 33;
+    k *= 0xff51afd7ed558ccdull;
+    k ^= k >> 33;
+    k *= 0xc4ceb9fe1a85ec53ull;
+    k ^= k >> 33;
+    return k;
+}
+
+// Two independent hashes of a key in one pass: what the registry and the AOT
+// memo know a translation by, its key's words not kept (struct reg_entry)
 static uint64_t reg_hash(const uint32_t *k, unsigned n, uint64_t *h2_out) {
     uint64_t h = 0xcbf29ce484222325ull, h2 = 0x84222325cbf29ce4ull;
     for (unsigned i = 0; i < n; i++) {
         h = (h ^ k[i]) * 0x100000001b3ull;
         h2 = (h2 ^ (k[i] + 0x9e3779b9u)) * 0xff51afd7ed558ccdull;
     }
-    *h2_out = h2;
-    return h;
+    *h2_out = fmix64(h2 ^ n);
+    return fmix64(h + n);
 }
 
 // ---- module contexts: one per (address space, module, base)
@@ -4431,7 +4449,7 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
         reg_table = calloc(REG_BUCKETS, sizeof(*reg_table));
     struct reg_entry *r = reg_table ? reg_table[h & (REG_BUCKETS - 1)] : NULL;
     for (; r; r = r->next)
-        if (r->hash == h && r->nkey == nkey && !memcmp(r->key, key, nkey * 4))
+        if (r->hash == h && r->hash2 == h2 && r->nkey == nkey)
             break;
     // a translation of its own: not before it is hot (taking no slot till then)
     if (!r && !hot && jit_hot_runs != 0 && !rec_file) {
@@ -4464,7 +4482,7 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
     enum jit_outcome native = e->ninst > 0 ? JIT_NATIVE : JIT_GADGETS;
     if (e->ninst > sizeof(e->inst) / sizeof(e->inst[0]))
         return native;
-    r = malloc(sizeof(*r) + nkey * 4);
+    r = malloc(sizeof(*r) + (e->record ? nkey * 4 : 0));
     if (!r)
         return native;
     r->seg = malloc(e->ninst * sizeof(*r->seg) + 1);
@@ -4473,6 +4491,9 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
         return native;
     }
     r->hash = h;
+    r->hash2 = h2;
+    r->mod = mod;
+    r->off = off;
     r->nkey = nkey;
     r->idx = idx;
     r->link[0] = b->native_link[0];
@@ -4480,7 +4501,8 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
     r->link_orig[0] = b->native_link_orig[0];
     r->link_orig[1] = b->native_link_orig[1];
     r->nseg = e->ninst;
-    memcpy(r->key, key, nkey * 4);
+    if (e->record)
+        memcpy(r->key, key, nkey * 4);
     for (unsigned i = 0; i < e->ninst; i++) {
         r->seg[i].pos = e->inst[i].pos;
         r->seg[i].code = e->inst[i].code;
@@ -4798,8 +4820,8 @@ static size_t fault_ctx_report(char *buf, size_t size, const struct cpu_state *c
                 }
             }
     if (tr != NULL) {
-        tr_mod = tr->key[0];
-        tr_off = tr->key[1] | (uint64_t) tr->key[2] << 32;
+        tr_mod = (unsigned) tr->mod;
+        tr_off = tr->off;
         tr_idx = tr->idx;
         tr_nseg = tr->nseg;
     }
@@ -5177,11 +5199,12 @@ static void rec_write(const char *path) {
     fprintf(f, "]}}\n");
     // Pass 2: write them.
     for (size_t k = 0; t && w && k < n; k++) {
+        // recorded, so its key kept (e->record)
         struct reg_entry *r = t[k];
-        uint64_t off = r->key[1] | (uint64_t) r->key[2] << 32;
+        uint64_t off = r->off;
         fprintf(f, "{\"mod\": ");
         pthread_mutex_lock(&cm_lock);
-        fprintf(f, "\"%s\"", r->key[0] < cm_nmods ? cm_mods[r->key[0]].path : "?");
+        fprintf(f, "\"%s\"", (unsigned) r->mod < cm_nmods ? cm_mods[r->mod].path : "?");
         pthread_mutex_unlock(&cm_lock);
         fprintf(f, ", \"off\": %llu, \"idx\": %u, \"key\": [", (unsigned long long) off, r->idx);
         for (unsigned i = 0; i < r->nkey; i++)
@@ -5861,7 +5884,7 @@ static void evict_arena(unsigned k) {
                 in |= (uintptr_t) r->seg[i].code >= lo && (uintptr_t) r->seg[i].code < hi;
             if (in) {
                 *p = r->next;
-                idx_free((int) r->key[0], r->idx);
+                idx_free(r->mod, r->idx);
                 free(r->seg);
                 free(r);
                 continue;
