@@ -959,7 +959,9 @@ struct jit_slot {
     struct fiber_block *blk;    // the block holding the translation
     uint64_t base;              // guest address its constants are relative to
     unsigned long chain[2];     // a copy of blk's jump_ip slots (jit_chain_written()), which its
-                                // block ends test: one load from x29, not blk's then the slot's
+                                // block ends test: one load from x29, not blk's then the slot's.
+                                // Chained only once the chain is decided for native code
+                                // (jit_chain_ok()): slot_set() copies none chained
 };
 // ... and what it rarely needs, below x29 (far[idx] at x29 - CTX_FAR * (idx + 1)).
 struct jit_far {
@@ -3680,13 +3682,28 @@ void jit_block_free(struct fiber_block *b) {
 
 // Point a slot at block b, whose translation's constants are relative to base.
 // The slot must be free or b's (slot_claim()).
+//
+// A jump_ip slot chained while b ran as gadgets is copied unchained (its fake
+// ip): that chain was made for the gadgets. A shared translation's direct
+// links are made by whichever address space chains first (jit_chain_ok()),
+// so in another one the branch can go to a successor's translation that the
+// successor there does not run yet, its slot there unclaimed. A chained copy
+// took it as soon as the code was in, and the successor's code read that
+// slot: 0, or an earlier owner's chains to freed blocks (bltx, 2026-11-29,
+// four Claude Codes in one ish: their GC threads faulted at STUB_GENERIC
+// with x9 0 as on the device, or ran other code, each time in a block whose
+// shared translation had just been installed in its address space again,
+// as every eviction makes them be). fiber_block_hot() decides which chains
+// stay and writes those (jit_chain_written()).
 static void slot_set(struct jit_ctx *ctx, unsigned idx, struct fiber_block *b, uint64_t base, uint64_t dbase) {
     b->jit_idx = idx;
     ctx_far(ctx, idx)->alt[0] = ctx_far(ctx, idx)->alt[1] = 0;
     ctx_far(ctx, idx)->dbase = dbase;
     ctx->slot[idx].base = base;
-    for (int i = 0; i < 2; i++)
-        ctx->slot[idx].chain[i] = b->jump_ip[i] ? *b->jump_ip[i] : 1UL << 63;
+    for (int i = 0; i < 2; i++) {
+        unsigned long v = b->jump_ip[i] ? *b->jump_ip[i] : 1UL << 63;
+        ctx->slot[idx].chain[i] = v & 1UL << 63 ? v : b->old_jump_ip[i];
+    }
     __atomic_store_n(&ctx->slot[idx].blk, b, __ATOMIC_RELEASE);
     slot_note(ctx, idx, b, SLOT_CLAIMED);
 }

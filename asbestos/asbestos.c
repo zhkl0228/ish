@@ -1037,6 +1037,8 @@ static void fiber_block_hot(struct asbestos *asbestos, struct tlb *tlb, addr_t i
             continue;  // not chained: the successor's fake ip
         struct fiber_block *to = (struct fiber_block *) (slot - offsetof(struct fiber_block, code));
         if (jit_chain_ok(block, i, to)) {
+            // its context slot had it unchained (slot_set()) till now
+            jit_chain_written(block, i);
             jit_link(block, i, to);
             continue;
         }
