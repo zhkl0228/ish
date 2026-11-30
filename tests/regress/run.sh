@@ -1722,6 +1722,17 @@ EOF
         status=1
     fi
     echo
+    section "mincore: ENOMEM where a page is not mapped, as gnulib's stack probing needs"
+    if "$CC_GUEST" -static -O0 -Wall -o "$GUEST_ROOT/tmp/regress_mincore" tests/regress/regress_mincore.c; then
+        out=$(timeout 60 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_mincore 2>&1)
+        echo "$out"
+        echo "$out" | grep -Eq '^[0-9]+ passed, 0 failed$' || status=1
+        rm -f "$GUEST_ROOT/tmp/regress_mincore"
+    else
+        echo "failed to build regress_mincore" >&2
+        status=1
+    fi
+    echo
     section "floating-point environment: exception flags, rounding mode"
     if "$CC_GUEST" -static -O0 -Wall -o "$GUEST_ROOT/tmp/regress_fenv" tests/regress/regress_fenv.c -lm; then
         out=$(timeout 60 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_fenv 2>&1)

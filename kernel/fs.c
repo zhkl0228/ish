@@ -1613,22 +1613,39 @@ dword_t sys_fadvise64(fd_t f, uint64_t offset, uint64_t len, dword_t advice) {
     return 0;  // Success - hint acknowledged (and ignored)
 }
 
-// ARM64: mincore (syscall 232)
-// Determines which pages of a memory mapping are currently in RAM.
-// For our emulator, we just pretend all pages are in memory.
+// ARM64: mincore (syscall 232): which pages of [addr, addr + length) are in
+// memory, as Linux's: those with bytes behind them, not a lazy reservation's
+// untouched page; EINVAL for addr off a page, ENOMEM where a page is not
+// mapped or past the address space (whose high bits PT_INDEX would drop). It
+// said every page of every range was there: gnulib's stack probing (c-stack,
+// in GNU grep), which goes page by page until mincore fails, went on and on,
+// a grep at 99% CPU for 35 minutes in mincore of 0x1992f45bfe000
+// (2026-11-30).
 dword_t sys_mincore(addr_t addr, dword_t length, addr_t vec_addr) {
-    STRACE("mincore(%#x, %u, %#x)", addr, length, vec_addr);
-
-    // Page size is 4096
-    size_t page_size = 4096;
-    size_t pages = (length + page_size - 1) / page_size;
-
-    // Write 1 (page in memory) for each page
-    for (size_t i = 0; i < pages; i++) {
-        unsigned char in_mem = 1;
-        if (user_put(vec_addr + i, in_mem))
-            return _EFAULT;
+    STRACE("mincore(%#llx, %u, %#llx)", (unsigned long long) addr, length, (unsigned long long) vec_addr);
+    if (PGOFFSET(addr) != 0)
+        return _EINVAL;
+    pages_t pages = PAGE_ROUND_UP(length);
+    if (pages == 0)
+        return 0;
+    if (PAGE(addr) > USER_ADDR_MAX_PAGE || pages > USER_ADDR_MAX_PAGE + 1 - PAGE(addr))
+        return _ENOMEM;
+    unsigned char *vec = malloc(pages);
+    if (vec == NULL)
+        return _ENOMEM;
+    struct mem *mem = current->mem;
+    read_wrlock(&mem->lock);
+    for (pages_t i = 0; i < pages; i++) {
+        struct pt_entry *pt = mem_pt(mem, PAGE(addr) + i);
+        if (pt == NULL && mem_find_reservation(mem, PAGE(addr) + i) == NULL) {
+            read_wrunlock(&mem->lock);
+            free(vec);
+            return _ENOMEM;
+        }
+        vec[i] = pt != NULL && pt->data != NULL;
     }
-
-    return 0;  // Success
+    read_wrunlock(&mem->lock);
+    int err = user_write(vec_addr, vec, pages) ? _EFAULT : 0;
+    free(vec);
+    return err;
 }
