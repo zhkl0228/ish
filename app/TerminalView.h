@@ -49,6 +49,16 @@ enum OverrideAppearance {
 // there, and puts the cursor in it); a full-screen program's taps (vi, less)
 // are its input anywhere.
 @property BOOL agentInput;
+// The lines a full-screen program's wheel report scrolls: the finger's way
+// for each the drag sends (scrollPanned:, term.js's wheel). 2 for Claude Code,
+// which claude-wrapper's CLAUDE_CODE_SCROLL_SPEED makes scroll 2; 1 for the
+// others (vim, tmux; less and man take arrow keys).
+@property NSUInteger wheelLines;
+// The reports a program takes for nothing as the wheel turns the other way,
+// sent with the first of the new way so that it moves at once: Claude Code's
+// first (2.1.332: a turn within 1.5 s of the last report is pendingFlip, 0
+// lines). 0 for the others.
+@property NSUInteger wheelTurnEaten;
 
 @property (weak) IBOutlet UIInputView *inputAccessoryView;
 @property (weak) IBOutlet UIButton *controlKey;

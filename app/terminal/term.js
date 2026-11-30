@@ -412,8 +412,13 @@ exports.scrollToTop = () => term.scrollToTop();
 
 // The app's drags in a full-screen program's screen (TerminalView's
 // scrollPanned:), the finger's way down in points: the program's mouse wheel,
-// a notch for each line the finger goes, turned up as the finger goes down (to
-// what is above). xterm.js sends a notch as it does a wheel's: a report to a
+// a notch for each line the finger goes (each lines of them: the lines a
+// notch scrolls in that program, 2 in Claude Code, TerminalView's
+// wheelLines), turned up as the finger goes down (to what is above). As the
+// wheel turns the other way, the notches a program takes for nothing then
+// (turnEaten: Claude Code's first, within 1.5 s of the last) go with the
+// first of the new way, so that it moves at once: with 3 lines a notch the
+// first 3 lines a drag turned back went for nothing. xterm.js sends a notch as it does a wheel's: a report to a
 // program that asked for the mouse's (claude, tmux, vim with mouse=a), at the
 // cell under the finger; the arrow keys to one that did not (less, man). What
 // is left of a line is kept for the next, unless the finger turns back.
@@ -426,17 +431,22 @@ exports.scrollToTop = () => term.scrollToTop();
 // second, each a read, its redraws 17-48KB a second, its CPU 26-47%, the
 // device's 122-218% of 600 where idle it was 45-55%.
 const WHEEL_INTERVAL = 33;
+// A turn eats a notch only so soon after the last (Claude Code's 1500 ms, less
+// what the two clocks may differ by)
+const WHEEL_TURN_WITHIN = 1400;
 let wheelPartial = 0, wheelNotches = 0, wheelTimer = null, wheelLast = -WHEEL_INTERVAL;
-let wheelX = 0, wheelY = 0;
-exports.wheel = (dy, x, y) => {
+let wheelX = 0, wheelY = 0, wheelTurnEaten = 0, wheelWay = 0, wheelSent = -Infinity;
+exports.wheel = (dy, x, y, lines, turnEaten) => {
+    wheelTurnEaten = turnEaten;
     const cell = cellSize();
     if (cell.height == 0)
         return;
+    const notch = cell.height * lines;
     if (Math.sign(dy) != Math.sign(wheelPartial))
         wheelPartial = 0;
     wheelPartial += dy;
-    const notches = Math.trunc(wheelPartial / cell.height);
-    wheelPartial -= notches * cell.height;
+    const notches = Math.trunc(wheelPartial / notch);
+    wheelPartial -= notches * notch;
     wheelNotches += notches;
     wheelX = Math.min(Math.max(x, cell.rect.left), cell.rect.right - 1);
     wheelY = Math.min(Math.max(y, cell.rect.top), cell.rect.bottom - 1);
@@ -455,8 +465,14 @@ function wheelFlush() {
     if (notches == 0)
         return;
     wheelLast = performance.now();
+    const way = Math.sign(notches);
+    let count = Math.abs(notches);
+    if (wheelWay != 0 && way != wheelWay && wheelLast - wheelSent < WHEEL_TURN_WITHIN)
+        count += wheelTurnEaten;
+    wheelWay = way;
+    wheelSent = wheelLast;
     wheelBatch = '';
-    for (let i = 0; i < Math.abs(notches); i++) {
+    for (let i = 0; i < count; i++) {
         term.element.dispatchEvent(new WheelEvent('wheel', {
             deltaY: notches > 0 ? -1 : 1,
             deltaMode: WheelEvent.DOM_DELTA_LINE,

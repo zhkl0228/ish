@@ -113,6 +113,15 @@ export NPM_CONFIG_PREFIX=/opt/claude-code
 # installs; an update would run on without most of it. A new version comes
 # with an app whose images were recorded on it (benchmark/aojit/README.md).
 export DISABLE_AUTOUPDATER=1
+# A wheel report scrolls its fullscreen 2 lines, and the app sends one for
+# each 2 lines a drag goes (TerminalView's wheelLines): what Claude Code
+# draws, about a screen a report (2.1KB), half as often, the terminal's page
+# half the work. On a Mac (2026-11-30, a 20 s scroll at 50-60 lines a
+# second): 2.05MB drawn with a line a report, 0.78MB with 3, its own CPU 72%
+# -> 64%; on the phone 3 lines took 38% less of the device a line scrolled,
+# but jumped too far a time. Whatever was set: the app's reports come 2
+# lines apart.
+export CLAUDE_CODE_SCROLL_SPEED=2
 # JavaScriptCore's tiers as iSH runs, unless a BUN_JSC_ setting of them is
 # given already (as kernel/exec.c chooses node's):
 # - iSH translating (/proc/ish/jit's "mode: JIT"): its JITs but FTL. What they

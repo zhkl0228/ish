@@ -1976,6 +1976,14 @@ static NSString *ArrowGlyph(char direction) {
     BOOL agentInput = [self programProfileForSession:self.selectedSession] == ColumnKeyProfileAgent;
     if (self.termView.agentInput != agentInput)
         self.termView.agentInput = agentInput;
+    // Claude Code's wheel reports scroll 2 lines (claude-wrapper), and the
+    // first after a turn none
+    BOOL claude = [self.selectedSession.foregroundJobPrograms containsObject:@"claude"];
+    NSUInteger wheelLines = claude ? 2 : 1, wheelTurnEaten = claude ? 1 : 0;
+    if (self.termView.wheelLines != wheelLines)
+        self.termView.wheelLines = wheelLines;
+    if (self.termView.wheelTurnEaten != wheelTurnEaten)
+        self.termView.wheelTurnEaten = wheelTurnEaten;
     if (self.columnKeys.hidden)
         return;
     ColumnKeyProfile profile = [self columnProfileForSession:self.selectedSession];

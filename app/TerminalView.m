@@ -737,8 +737,10 @@ static const int kMaxFontSize = 72;
 - (void)turnWheelBy:(CGFloat)way at:(CGPoint)point {
     if (way == 0)
         return;
-    [self.terminal.webView callAsyncJavaScript:@"exports.wheel(dy, x, y)"
-                                     arguments:@{@"dy": @(way), @"x": @(point.x), @"y": @(point.y)}
+    [self.terminal.webView callAsyncJavaScript:@"exports.wheel(dy, x, y, lines, turnEaten)"
+                                     arguments:@{@"dy": @(way), @"x": @(point.x), @"y": @(point.y),
+                                                 @"lines": @(MAX(self.wheelLines, 1)),
+                                                 @"turnEaten": @(self.wheelTurnEaten)}
                                        inFrame:nil
                                 inContentWorld:WKContentWorld.pageWorld
                              completionHandler:nil];
