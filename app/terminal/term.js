@@ -583,8 +583,6 @@ exports.clearScreen = () => {
 };
 exports.reset = () => term.reset();
 exports.setAccessibilityEnabled = (enabled) => term.options.screenReaderMode = enabled;
-// hterm's, for VoiceOver's announcements: xterm.js's screen reader mode needs none
-exports.setUserGesture = () => {};
 
 // The text of a line, and where in it each of its cells is: a wide character
 // takes two cells and one place, both its cells at that place; a cell of

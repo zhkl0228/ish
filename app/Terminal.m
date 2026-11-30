@@ -485,7 +485,6 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     if (self.tty == NULL)
         return;
     tty_input(self.tty, input.bytes, input.length, 0);
-    [self.webView evaluateJavaScript:@"exports.setUserGesture()" completionHandler:nil];
     [self.scrollToBottomTask schedule];
 }
 
