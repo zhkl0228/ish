@@ -42,6 +42,13 @@ struct host_memory {
 };
 struct host_memory get_host_memory(void);
 
+// The app's writes into files since it started, as the host counts them: the
+// bytes it dirtied in them (Darwin's logical writes, which iOS's disk writes
+// limit counts: "file backed memory dirtied" in its report) and how many it
+// wrote to storage. False where the host does not count them (Linux's
+// /proc/self/io is not read).
+bool get_host_writes(uint64_t *logical, uint64_t *storage);
+
 // Whether the app's code signature, as the kernel keeps it, grants it an
 // entitlement: an entitlements file asks for one, and a signature made
 // without it (a re-signing that drops what its profile has not) does not

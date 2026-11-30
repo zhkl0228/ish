@@ -106,6 +106,8 @@ struct task *task_create_(struct task *parent) {
     atomic_store(&task->exit_started, false);
     // copied from the parent, which is in its clone
     atomic_store(&task->in_syscall, false);
+    // the parent's, copied: a new thread has read and written nothing
+    task->io = (struct task_io) {};
 
     // Invalidate exclusive monitor after copying parent state.
     // Child must not inherit parent's LDXR reservation, as any context

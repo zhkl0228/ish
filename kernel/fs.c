@@ -265,6 +265,7 @@ static ssize_t sys_read_buf(fd_t fd_no, void *buf, size_t size) {
     } else {
         return _EBADF;
     }
+    task_io_read_call(res);
 
     if (res > 0)
         inotify_fd(fd, IN_ACCESS_);
@@ -306,6 +307,7 @@ static ssize_t sys_write_buf(fd_t fd_no, void *buf, size_t size) {
     } else {
         return _EBADF;
     }
+    task_io_write_call(res);
     if (res > 0)
         inotify_fd(fd, IN_MODIFY_);
     return res;
@@ -522,6 +524,7 @@ dword_t sys_pread(fd_t f, addr_t buf_addr, dword_t size, off_t_ off) {
         off_t_ lseek_res = fd->ops->lseek(fd, saved_off, LSEEK_SET);
         assert(lseek_res >= 0);
     }
+    task_io_read_call(res);
     if (res >= 0) {
         buf[res] = '\0';
         STRACE(" \"%.99s\"", buf);
@@ -550,10 +553,12 @@ dword_t sys_pwrite(fd_t f, addr_t buf_addr, dword_t size, off_t_ off) {
     ssize_t res;
     if (fd->ops->pwrite) {
         res = fd->ops->pwrite(fd, buf, size, off);
+        task_io_write_call(res);
     } else {
         off_t_ saved_off = fd->ops->lseek(fd, 0, LSEEK_CUR);
         if ((res = fd->ops->lseek(fd, off, LSEEK_SET)) >= 0) {
             res = fd->ops->write(fd, buf, size);
+            task_io_write_call(res);
             // This really shouldn't fail. The lseek man page lists these reasons:
             // EBADF, ESPIPE: can't happen because the last lseek wouldn't have succeeded.
             // EOVERFLOW: can't happen for LSEEK_SET.
@@ -599,10 +604,12 @@ dword_t sys_preadv(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count,
     ssize_t res;
     if (fd->ops->pread) {
         res = fd->ops->pread(fd, buf, io_size, off);
+        task_io_read_call(res);
     } else if (fd->ops->lseek && fd->ops->read) {
         off_t_ saved_off = fd->ops->lseek(fd, 0, LSEEK_CUR);
         if ((res = fd->ops->lseek(fd, off, LSEEK_SET)) >= 0) {
             res = fd->ops->read(fd, buf, io_size);
+            task_io_read_call(res);
             off_t_ lseek_res = fd->ops->lseek(fd, saved_off, LSEEK_SET);
             assert(lseek_res >= 0);
         }
@@ -663,10 +670,12 @@ dword_t sys_pwritev(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count,
     lock(&fd->lock);
     if (fd->ops->pwrite) {
         res = fd->ops->pwrite(fd, buf, io_size, off);
+        task_io_write_call(res);
     } else if (fd->ops->lseek && fd->ops->write) {
         off_t_ saved_off = fd->ops->lseek(fd, 0, LSEEK_CUR);
         if ((res = fd->ops->lseek(fd, off, LSEEK_SET)) >= 0) {
             res = fd->ops->write(fd, buf, io_size);
+            task_io_write_call(res);
             off_t_ lseek_res = fd->ops->lseek(fd, saved_off, LSEEK_SET);
             assert(lseek_res >= 0);
         }
@@ -1331,6 +1340,9 @@ dword_t sys_sendfile64(fd_t out_fd, fd_t in_fd, addr_t offset_addr, dword_t coun
     dword_t res = sendfile_copy(out_fd, in_fd, offset_addr, count);
     if ((int_t) res > 0)
         inotify_copy(in_fd, out_fd);
+    // a read call and a write call, as Linux's do_sendfile counts it
+    task_io_read_call((int_t) res);
+    task_io_write_call((int_t) res);
     return res;
 }
 static dword_t sendfile_copy(fd_t out_fd, fd_t in_fd, addr_t offset_addr, dword_t count) {
@@ -1485,6 +1497,9 @@ dword_t sys_copy_file_range(fd_t in_fd, addr_t in_off_addr, fd_t out_fd,
     dword_t res = copy_file_range_copy(in_fd, in_off_addr, out_fd, out_off_addr, len, flags);
     if ((int_t) res > 0)
         inotify_copy(in_fd, out_fd);
+    // as Linux's vfs_copy_file_range counts it
+    task_io_read_call((int_t) res);
+    task_io_write_call((int_t) res);
     return res;
 }
 static dword_t copy_file_range_copy(fd_t in_fd, addr_t in_off_addr, fd_t out_fd,

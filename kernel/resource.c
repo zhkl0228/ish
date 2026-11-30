@@ -291,6 +291,38 @@ void rusage_add(struct rusage_ *dst, struct rusage_ *src) {
     timeval_add(&dst->stime, &src->stime);
 }
 
+void task_io_add(struct task_io *dst, const struct task_io *src) {
+    dst->rchar += src->rchar;
+    dst->wchar += src->wchar;
+    dst->syscr += src->syscr;
+    dst->syscw += src->syscw;
+    dst->write_bytes += src->write_bytes;
+}
+
+struct task_io task_io_of_thread(struct task *task) {
+    return (struct task_io) {
+        .rchar = __atomic_load_n(&task->io.rchar, __ATOMIC_RELAXED),
+        .wchar = __atomic_load_n(&task->io.wchar, __ATOMIC_RELAXED),
+        .syscr = __atomic_load_n(&task->io.syscr, __ATOMIC_RELAXED),
+        .syscw = __atomic_load_n(&task->io.syscw, __ATOMIC_RELAXED),
+        .write_bytes = __atomic_load_n(&task->io.write_bytes, __ATOMIC_RELAXED),
+    };
+}
+
+// A thread leaves the group's list as it adds its counts to the group's, both
+// under pids_lock (do_exit): each is counted once
+struct task_io task_io_of_group(struct tgroup *group) {
+    lock(&group->lock);
+    struct task_io io = group->io;
+    unlock(&group->lock);
+    struct task *thread;
+    list_for_each_entry(&group->threads, thread, group_links) {
+        struct task_io thread_io = task_io_of_thread(thread);
+        task_io_add(&io, &thread_io);
+    }
+    return io;
+}
+
 dword_t sys_getrusage(dword_t who, addr_t rusage_addr) {
     struct rusage_ rusage;
     switch (who) {

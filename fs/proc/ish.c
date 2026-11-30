@@ -270,6 +270,19 @@ static int proc_ish_show_host(struct proc_entry *UNUSED(entry), struct proc_data
     proc_printf(buf, "shared file mappings: %llu, %.1f MB; mapped again from them %llu times, %.1f MB\n",
                 (unsigned long long) shared, shared_bytes / 1048576.0, (unsigned long long) reused,
                 reused_bytes / 1048576.0);
+    // The app's writes into files since it started: what processes wrote
+    // into them (each's write_bytes in /proc/<pid>/io), and all the host
+    // counts, which iOS's disk writes limit goes by (a report of the app's
+    // dirtying 17.18GB in 2.8 hours, 2026-11-29): with the fakefs database's,
+    // stores to files mapped shared and the app's other files'
+    uint64_t logical, storage;
+    if (get_host_writes(&logical, &storage))
+        proc_printf(buf, "file writes since the app started: %.1f MB by processes (write_bytes); %.1f MB as the "
+                    "host counts them (logical writes, as iOS's disk writes limit does), %.1f MB of them to "
+                    "storage\n", realfs_written_bytes() / 1048576.0, logical / 1048576.0, storage / 1048576.0);
+    else
+        proc_printf(buf, "file writes since the app started: %.1f MB by processes (write_bytes); the host's count "
+                    "not read on this host\n", realfs_written_bytes() / 1048576.0);
     // Where the host mappings and the app's malloc go. Since the app started:
     // the anonymous host mmaps that became guest memory, each a mapping,
     // PROT_NONE ones too, and of them the commits of a lazy reservation's page

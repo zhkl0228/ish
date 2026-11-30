@@ -80,6 +80,33 @@ struct rusage_ rusage_of_group(struct tgroup *group);
 struct rusage_ rusage_of_thread(struct task *task);
 dword_t sys_getrusage(dword_t who, addr_t rusage_addr);
 
+// What a process read and wrote, as Linux's task_io_accounting
+// (/proc/<pid>/io): a thread's own in its task, added to as it reads and
+// writes (task_io_count, atomic: the app's threads write files as init, and
+// /proc reads them meanwhile), and in its group those of its threads that
+// exited and of the children it reaped, locked by the group's lock (do_exit,
+// reap_if_zombie), as Linux's signal_struct's. Its write_bytes is what iOS
+// counts of the app's disk writes that a process caused: the bytes it wrote
+// into a host file. Stores to a file it mapped shared, and the fakefs
+// database's own writes, are in no process's (/proc/ish/host has the app's
+// whole).
+struct task;
+struct task_io {
+    uint64_t rchar;       // bytes the read calls returned, from any file
+    uint64_t wchar;       // bytes the write calls took, to any file
+    uint64_t syscr;       // read calls
+    uint64_t syscw;       // write calls
+    uint64_t write_bytes; // bytes written into the host's files (realfs, fakefs)
+};
+static inline void task_io_count(uint64_t *counter, uint64_t n) {
+    __atomic_fetch_add(counter, n, __ATOMIC_RELAXED);
+}
+void task_io_add(struct task_io *dst, const struct task_io *src);
+// A thread's, which it may be adding to
+struct task_io task_io_of_thread(struct task *task);
+// A process's: its group's and its running threads'. Caller holds pids_lock.
+struct task_io task_io_of_group(struct tgroup *group);
+
 int_t sys_sched_getaffinity(pid_t_ pid, dword_t cpusetsize, addr_t cpuset_addr);
 int_t sys_sched_setaffinity(pid_t_ pid, dword_t cpusetsize, addr_t cpuset_addr);
 int_t sys_getcpu(addr_t cpu_addr, addr_t node_addr, addr_t tcache_addr);

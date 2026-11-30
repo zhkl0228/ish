@@ -57,6 +57,11 @@ int realfs_mmap(struct fd *fd, struct mem *mem, page_t start, pages_t pages, off
 // The read-only file mappings processes share: how many and their bytes, and
 // how many times and how many bytes one was mapped again from the table
 void realfs_shared_maps_stats(uint64_t *maps, uint64_t *bytes, uint64_t *reused, uint64_t *reused_bytes);
+// Bytes written into a host file through fd (a regular file's: not a FIFO's,
+// a device's): current's write_bytes (/proc/<pid>/io), and the app's
+// (realfs_written_bytes). After the write, its result.
+void realfs_count_written(struct fd *fd, ssize_t res);
+uint64_t realfs_written_bytes(void);
 int realfs_fsync(struct fd *fd);
 int realfs_getflags(struct fd *fd);
 int realfs_setflags(struct fd *fd, dword_t arg);

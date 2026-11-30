@@ -9,6 +9,14 @@
 #include <sys/time.h>
 #include <sys/resource.h>
 #include <errno.h>
+#include <unistd.h>
+#if TARGET_OS_IPHONE
+// libproc's, of which the iOS SDK has the structures (sys/resource.h) but
+// not the header
+int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
+#else
+#include <libproc.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 #include "platform/platform.h"
@@ -112,6 +120,15 @@ struct host_memory get_host_memory(void) {
     malloc_zone_statistics(NULL, &stats);
     m.malloc_in_use = stats.size_in_use;
     return m;
+}
+
+bool get_host_writes(uint64_t *logical, uint64_t *storage) {
+    struct rusage_info_v4 info;
+    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *) &info) != 0)
+        return false;
+    *logical = info.ri_logical_writes;
+    *storage = info.ri_diskio_byteswritten;
+    return true;
 }
 
 // The same walk, with what each region is: vm_region_recurse_64 at depth 0

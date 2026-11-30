@@ -343,6 +343,42 @@ static int proc_pid_status_show(struct proc_entry *entry, struct proc_data *buf)
     return 0;
 }
 
+// What the process read and wrote, as Linux's io (do_io_accounting): its
+// threads', those that exited too, and the children's it reaped; in
+// task/<tid>/io the thread's own. What iOS counts of the app's disk writes is
+// write_bytes's (kernel/resource.h). read_bytes is 0: whether a read came from
+// storage or the host's cache iSH cannot tell. No write's dirty pages are
+// dropped before they are written (cancelled_write_bytes).
+static void proc_show_io(struct proc_data *buf, struct task_io io) {
+    proc_printf(buf, "rchar: %llu\n", (unsigned long long) io.rchar);
+    proc_printf(buf, "wchar: %llu\n", (unsigned long long) io.wchar);
+    proc_printf(buf, "syscr: %llu\n", (unsigned long long) io.syscr);
+    proc_printf(buf, "syscw: %llu\n", (unsigned long long) io.syscw);
+    proc_printf(buf, "read_bytes: 0\n");
+    proc_printf(buf, "write_bytes: %llu\n", (unsigned long long) io.write_bytes);
+    proc_printf(buf, "cancelled_write_bytes: 0\n");
+}
+
+static int proc_pid_io_show(struct proc_entry *entry, struct proc_data *buf) {
+    struct task *task = proc_get_task(entry);
+    if (task == NULL)
+        return _ESRCH;
+    struct task_io io = task_io_of_group(task->group);
+    proc_put_task(task);
+    proc_show_io(buf, io);
+    return 0;
+}
+
+static int proc_tid_io_show(struct proc_entry *entry, struct proc_data *buf) {
+    struct task *task = proc_get_task(entry);
+    if (task == NULL)
+        return _ESRCH;
+    struct task_io io = task_io_of_thread(task);
+    proc_put_task(task);
+    proc_show_io(buf, io);
+    return 0;
+}
+
 static int proc_pid_statm_show(struct proc_entry *entry, struct proc_data *buf) {
     struct task *task = proc_get_task(entry);
     if (task == NULL)
@@ -1006,6 +1042,7 @@ struct proc_children proc_pid_children = PROC_CHILDREN({
     {"environ", S_IFREG | 0400, .show = proc_pid_environ_show},
     {"exe", S_IFLNK, .readlink = proc_pid_exe_readlink},
     {"fd", S_IFDIR, .readdir = proc_pid_fd_readdir},
+    {"io", S_IFREG | 0400, .show = proc_pid_io_show},
     {"map_files", S_IFDIR, .readdir = proc_pid_map_files_readdir, .lookup = proc_pid_map_files_lookup},
     {"maps", .show = proc_pid_maps_show},
     {"smaps", .show = proc_pid_smaps_show},
@@ -1041,6 +1078,7 @@ static struct proc_children proc_tid_children = PROC_CHILDREN({
     {"environ", S_IFREG | 0400, .show = proc_pid_environ_show},
     {"exe", S_IFLNK, .readlink = proc_pid_exe_readlink},
     {"fd", S_IFDIR, .readdir = proc_tid_fd_readdir},
+    {"io", S_IFREG | 0400, .show = proc_tid_io_show},
     {"maps", .show = proc_pid_maps_show},
     {"smaps", .show = proc_pid_smaps_show},
     {"mem", .pread = proc_pid_mem_pread, .pwrite = proc_pid_mem_pwrite, .show = proc_pid_mem_show},

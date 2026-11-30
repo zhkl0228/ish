@@ -77,6 +77,10 @@ struct mem_usage get_mem_usage() {
     return usage;
 }
 
+bool get_host_writes(uint64_t *UNUSED(logical), uint64_t *UNUSED(storage)) {
+    return false;
+}
+
 struct host_memory get_host_memory(void) {
     struct host_memory m = {};
     m.physical = (uint64_t) sysconf(_SC_PHYS_PAGES) * (uint64_t) sysconf(_SC_PAGESIZE);

@@ -195,6 +195,8 @@ static struct tgroup *tgroup_copy(struct tgroup *old_group) {
     // getrusage, and the time bash said of an instant's command)
     group->rusage = (struct rusage_) {};
     group->children_rusage = (struct rusage_) {};
+    // nor read or written anything (/proc/<pid>/io)
+    group->io = (struct task_io) {};
     {
         struct timespec _ts;
         clock_gettime(CLOCK_MONOTONIC, &_ts);

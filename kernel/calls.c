@@ -741,6 +741,7 @@ static inline int fast_read(struct cpu_state *cpu) {
         res = read(fd->real_fd, buf, size);
     } while (res < 0 && errno == EINTR);
 
+    task_io_read_call(res);
     if (res < 0)
         return errno_map();
 
@@ -778,6 +779,9 @@ static inline int fast_write(struct cpu_state *cpu) {
     do {
         res = write(fd->real_fd, buf, size);
     } while (res < 0 && errno == EINTR);
+    // as sys_write counts it, and realfs_write the bytes in the file
+    task_io_write_call(res);
+    realfs_count_written(fd, res);
 
     if (res < 0)
         return errno_map();

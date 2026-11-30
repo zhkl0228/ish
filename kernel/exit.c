@@ -220,6 +220,16 @@ static void exit_current(int status, bool ran) {
 
     // the actual freeing needs pids_lock
     lock(&pids_lock);
+    // What it read and wrote, to its group's as it leaves the group's list
+    // (exit_tgroup, below): each counted once in /proc/<pid>/io
+    // (task_io_of_group). One the safety valve gave up on is gone from the
+    // list, its counts in the group's (do_exit_group).
+    if (!current->exiting) {
+        struct task_io io = task_io_of_thread(current);
+        lock(&current->group->lock);
+        task_io_add(&current->group->io, &io);
+        unlock(&current->group->lock);
+    }
     current->exiting = true;
     // release the sighand (may already be NULL if another thread in the group
     // exited concurrently and released it, e.g. after safety-valve SIGUSR1)
@@ -488,6 +498,8 @@ noreturn void do_exit_group(int status) {
                         (!atomic_load(&task->exit_started) || waited_ms >= EXIT_PROGRESS_CAP_MS)) {
                     task->exiting = true;
                     list_remove(&task->group_links);
+                    struct task_io io = task_io_of_thread(task);
+                    task_io_add(&group->io, &io);
                     // Release resources so pipes get EOF and memory is freed.
                     if (task->sighand != NULL) {
                         sighand_release(task->sighand);
@@ -680,6 +692,10 @@ static bool reap_if_zombie(struct task *task, struct siginfo_ *info_out, struct 
     if (!(options & WNOWAIT_)) {
         lock(&current->group->lock);
         rusage_add(&current->group->children_rusage, &rusage);
+        // what it and its reaped children read and wrote, its parent's own
+        // now, as Linux's wait_task_zombie adds it to the parent's
+        // signal_struct: a shell's /proc/<pid>/io has its commands'
+        task_io_add(&current->group->io, &task->group->io);
         unlock(&current->group->lock);
     }
     if (rusage_out != NULL)

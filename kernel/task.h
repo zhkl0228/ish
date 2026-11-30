@@ -126,6 +126,9 @@ struct task {
     // before task_start. The app's sessions wait there for the boot.
     void (*before_run)(void);
 
+    // what it read and wrote (kernel/resource.h): in its group's once it exits
+    struct task_io io;
+
     // locked by pids_lock
     dword_t exit_code;
     bool zombie;
@@ -199,6 +202,20 @@ struct task {
 // current will always give the process that is currently executing
 // if I have to stop using __thread, current will become a macro
 extern __thread struct task *current;
+
+// A read or a write call that reached the file, and the bytes it moved, in
+// current's /proc/<pid>/io, as Linux's inc_syscr and add_rchar
+// (fs/read_write.c): to any file, a pipe's and a terminal's too
+static inline void task_io_read_call(ssize_t res) {
+    task_io_count(&current->io.syscr, 1);
+    if (res > 0)
+        task_io_count(&current->io.rchar, res);
+}
+static inline void task_io_write_call(ssize_t res) {
+    task_io_count(&current->io.syscw, 1);
+    if (res > 0)
+        task_io_count(&current->io.wchar, res);
+}
 
 static inline void task_set_mm(struct task *task, struct mm *mm) {
     task->mm = mm;
@@ -291,6 +308,10 @@ struct tgroup {
 
     struct rusage_ children_rusage;
     cond_t child_exit;
+    // what its threads that exited and the children it reaped read and wrote
+    // (kernel/resource.h), as Linux's: a child's counts are its parent's
+    // once reaped, in its parent's /proc/<pid>/io. Locked by lock.
+    struct task_io io;
 
     dword_t personality;
 

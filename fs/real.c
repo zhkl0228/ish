@@ -456,12 +456,29 @@ ssize_t realfs_read(struct fd *fd, void *buf, size_t bufsize) {
     }
 }
 
+// The bytes written into host files since the app started, through realfs
+// and fakefs, a memfd's (memfd_create, a host temporary file) too: every
+// process's write_bytes, and the app's own writes there (as init)
+static _Atomic uint64_t realfs_written;
+
+void realfs_count_written(struct fd *fd, ssize_t res) {
+    if (res <= 0 || !S_ISREG(fd->type))
+        return;
+    atomic_fetch_add_explicit(&realfs_written, res, memory_order_relaxed);
+    task_io_count(&current->io.write_bytes, res);
+}
+
+uint64_t realfs_written_bytes(void) {
+    return atomic_load_explicit(&realfs_written, memory_order_relaxed);
+}
+
 ssize_t realfs_write(struct fd *fd, const void *buf, size_t bufsize) {
     for (;;) {
         int err = realfs_wait_ready(fd, POLLOUT);
         if (err < 0)
             return err;
         ssize_t res = write(fd->real_fd, buf, bufsize);
+        realfs_count_written(fd, res);
         if (res >= 0)
             return res;
         if (errno != EINTR)
@@ -484,6 +501,7 @@ ssize_t realfs_pwrite(struct fd *fd, const void *buf, size_t bufsize, off_t off)
     do {
         res = pwrite(fd->real_fd, buf, bufsize, off);
     } while (res < 0 && errno == EINTR);
+    realfs_count_written(fd, res);
     if (res < 0)
         return errno_map();
     return res;
