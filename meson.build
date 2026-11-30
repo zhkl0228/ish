@@ -1685,9 +1685,16 @@ ish_commit = vcs_tag(
 ish_commit_date = vcs_tag(
     command: ['git', 'log', '-1', '--format=%cs'],
     input: 'kernel/ish-commit-date.h.in', output: 'ish-commit-date.h', replace_string: '@DATE@', fallback: 'unknown')
+# And when it was built, which /proc/ish/version and the app's About say in
+# the device's time (ish_build_time_text): a build of the same version and
+# commit installed again (an ipa made off CI, of changes not committed) is
+# told apart by it
+ish_build_time = vcs_tag(
+    command: ['date', '+%s'],
+    input: 'kernel/ish-build-time.h.in', output: 'ish-build-time.h', replace_string: '@TIME@', fallback: '0')
 
 src = [
-    ish_commit, ish_commit_date,
+    ish_commit, ish_commit_date, ish_build_time,
     'kernel/init.c',
     'kernel/errno.c',
 

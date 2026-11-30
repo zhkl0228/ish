@@ -188,10 +188,14 @@ static bool proc_ish_defaults_readdir(struct proc_entry *entry, unsigned long *i
 }
 
 // The build: the app's version (the first line, as it was alone before), the
-// commit and its date, and the JIT's abi, which an AOT image must match
+// commit and its date ("-dirty": built with changes not committed), when it
+// was built, and the JIT's abi, which an AOT image must match
 static int proc_ish_show_version(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
     proc_printf(buf, "%s\n", ish_build_name());
     proc_printf(buf, "commit: %s (%s)\n", ISH_COMMIT, ISH_COMMIT_DATE);
+    char built[40];
+    ish_build_time_text(built, sizeof(built));
+    proc_printf(buf, "built: %s\n", built);
 #ifdef ISH_JIT
     proc_printf(buf, "abi: %08x (JIT_CODE_VERSION %u)\n", jit_abi(), jit_code_version());
 #else

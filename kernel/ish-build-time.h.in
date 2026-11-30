@@ -1,0 +1,3 @@
+// Made by meson (vcs_tag, meson.build) at every build: when it was built,
+// seconds since 1970 (date +%s)
+#define ISH_BUILD_TIME @TIME@

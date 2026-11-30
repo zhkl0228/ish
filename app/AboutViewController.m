@@ -16,6 +16,7 @@
 #import "iOSFS.h"
 #import "UIApplication+OpenURL.h"
 #import "NSObject+SaneKVO.h"
+#include "kernel/calls.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface AboutViewController () <UIDocumentPickerDelegate>
@@ -82,9 +83,14 @@ static NSInteger ClaudeProxyMode(void) {
                                                                                  action:@selector(exitRecovery:)];
         self.navigationItem.leftBarButtonItem = nil;
     }
-    _versionLabel.text = [NSString stringWithFormat:@"iSH %@ (Build %@)",
+    // and when it was built: the same build installed again, an ipa made off
+    // CI of changes not committed, is told apart by it (/proc/ish/version
+    // says its commit too)
+    char built[40];
+    ish_build_time_text(built, sizeof(built));
+    _versionLabel.text = [NSString stringWithFormat:@"iSH %@ (Build %@), built %s",
                           [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
-                          [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"]];
+                          [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"], built];
 
     [UserPreferences.shared observe:@[@"capsLockMapping", @"fontSize", @"launchCommand", @"bootCommand", @"claudeProxy", @"claudeNoProxy", @"claudeMemory"]
                             options:0 owner:self usingBlock:^(typeof(self) self) {

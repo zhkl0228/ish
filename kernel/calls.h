@@ -292,6 +292,8 @@ struct uname {
 void do_uname(struct uname *uts);
 // The app's name and version, "iSH cli" in the command line tool (kernel/uname.c)
 const char *ish_build_name(void);
+// When it was built, in this device's time zone: "2026-11-30 23:05 +0800"
+void ish_build_time_text(char *buf, size_t size);
 dword_t sys_uname(addr_t uts_addr);
 dword_t sys_sethostname(addr_t hostname_addr, dword_t hostname_len);
 

@@ -5,6 +5,8 @@
 #include "platform/platform.h"
 #include "ish-commit.h"
 #include "ish-commit-date.h"
+#include "ish-build-time.h"
+#include <time.h>
 
 #if __linux__
 #include <sys/sysinfo.h>
@@ -19,6 +21,13 @@
 // io_uring from 5.10 on).
 const char *ish_build_name(void) {
     return proc_ish_version[0] != '\0' ? proc_ish_version : "iSH cli";
+}
+
+void ish_build_time_text(char *buf, size_t size) {
+    time_t built = ISH_BUILD_TIME;
+    struct tm tm;
+    localtime_r(&built, &tm);
+    strftime(buf, size, "%Y-%m-%d %H:%M %z", &tm);
 }
 const char *uname_hostname_override = NULL;
 
