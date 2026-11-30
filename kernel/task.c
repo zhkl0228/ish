@@ -381,6 +381,12 @@ void update_thread_name(void) {
     size_t name_width = snprintf(name, sizeof(name), "%s", current->comm);
     sprintf(name + (name_width < sizeof(name) - 1 - pid_width ? name_width : sizeof(name) - 1 - pid_width), "-%d", current->pid);
 #if __APPLE__
+    // A new tab's first program is exec'd by the app's main thread, as that
+    // task, before the task's own thread starts (AppDelegate's do_execve then
+    // task_start, which names that thread): the UI's thread keeps its name
+    // (it took the tab's login's, as "login-378", in /proc/ish/threads)
+    if (pthread_main_np())
+        return;
     pthread_setname_np(name);
 #else
     pthread_setname_np(pthread_self(), name);
