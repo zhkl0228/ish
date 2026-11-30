@@ -126,7 +126,15 @@ exports.write = (data) => new Promise((resolve) => {
         resolve();
     });
 });
-term.onData((data) => native.sendInput(data));
+// While the wheel's notches are dispatched (wheelFlush), what they make goes
+// to the terminal as one write
+let wheelBatch = null;
+term.onData((data) => {
+    if (wheelBatch !== null)
+        wheelBatch += data;
+    else
+        native.sendInput(data);
+});
 term.onBinary((data) => native.sendBinary(data));
 
 // A paste, bracketed if the program asked for that (term.paste): to the
@@ -409,7 +417,17 @@ exports.scrollToTop = () => term.scrollToTop();
 // program that asked for the mouse's (claude, tmux, vim with mouse=a), at the
 // cell under the finger; the arrow keys to one that did not (less, man). What
 // is left of a line is kept for the next, unless the finger turns back.
-let wheelPartial = 0;
+//
+// The notches go WHEEL_INTERVAL ms apart at least, those of the time between
+// in one write: a program that draws its whole screen for each report it
+// reads (claude, its fullscreen) draws it once for them. Each notch a report
+// still, a line each, the content with the finger. A drag's first goes at
+// once. On the phone (869, 2026-11-30) a drag sent claude up to 70 reports a
+// second, each a read, its redraws 17-48KB a second, its CPU 26-47%, the
+// device's 122-218% of 600 where idle it was 45-55%.
+const WHEEL_INTERVAL = 33;
+let wheelPartial = 0, wheelNotches = 0, wheelTimer = null, wheelLast = -WHEEL_INTERVAL;
+let wheelX = 0, wheelY = 0;
 exports.wheel = (dy, x, y) => {
     const cell = cellSize();
     if (cell.height == 0)
@@ -419,16 +437,37 @@ exports.wheel = (dy, x, y) => {
     wheelPartial += dy;
     const notches = Math.trunc(wheelPartial / cell.height);
     wheelPartial -= notches * cell.height;
-    const clientX = Math.min(Math.max(x, cell.rect.left), cell.rect.right - 1);
-    const clientY = Math.min(Math.max(y, cell.rect.top), cell.rect.bottom - 1);
+    wheelNotches += notches;
+    wheelX = Math.min(Math.max(x, cell.rect.left), cell.rect.right - 1);
+    wheelY = Math.min(Math.max(y, cell.rect.top), cell.rect.bottom - 1);
+    if (wheelNotches == 0 || wheelTimer !== null)
+        return;
+    const wait = wheelLast + WHEEL_INTERVAL - performance.now();
+    if (wait <= 0)
+        wheelFlush();
+    else
+        wheelTimer = setTimeout(wheelFlush, wait);
+};
+function wheelFlush() {
+    wheelTimer = null;
+    const notches = wheelNotches;
+    wheelNotches = 0;
+    if (notches == 0)
+        return;
+    wheelLast = performance.now();
+    wheelBatch = '';
     for (let i = 0; i < Math.abs(notches); i++) {
         term.element.dispatchEvent(new WheelEvent('wheel', {
             deltaY: notches > 0 ? -1 : 1,
             deltaMode: WheelEvent.DOM_DELTA_LINE,
-            clientX, clientY, bubbles: true, cancelable: true,
+            clientX: wheelX, clientY: wheelY, bubbles: true, cancelable: true,
         }));
     }
-};
+    const data = wheelBatch;
+    wheelBatch = null;
+    if (data !== '')
+        native.sendInput(data);
+}
 
 // Called by the app when a TerminalView (re)attaches, since what it was told
 // of the scroll, the cursor and the cells' edge while detached was dropped.
