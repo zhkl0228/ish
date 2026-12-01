@@ -213,6 +213,23 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     return _webView;
 }
 
++ (NSDictionary<NSString *, id> *)styleWithPalette:(Palette *)palette {
+    UserPreferences *prefs = UserPreferences.shared;
+    NSMutableDictionary<NSString *, id> *style = [@{
+        @"fontFamily": prefs.fontFamily,
+        @"fontSize": prefs.fontSize,
+        @"foregroundColor": palette.foregroundColor,
+        @"backgroundColor": palette.backgroundColor,
+        @"blinkCursor": @(prefs.blinkCursor),
+        @"minimumContrastRatio": @(UIAccessibilityDarkerSystemColorsEnabled() ? 4.5 : 1),
+        @"cursorShape": prefs.cursorShapeName,
+    } mutableCopy];
+    if (prefs.palette.colorPaletteOverrides) {
+        style[@"colorPaletteOverrides"] = palette.colorPaletteOverrides;
+    }
+    return style;
+}
+
 - (void)loadPage {
     NSURL *xtermHtmlFile = [NSBundle.mainBundle URLForResource:@"term" withExtension:@"html"];
     [_webView loadFileURL:xtermHtmlFile allowingReadAccessToURL:xtermHtmlFile];
@@ -252,14 +269,25 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
             _pendingData = data;
             unlock(&_dataLock);
         }
+        // The preferences' style, before the size is taken: a page no view
+        // shows has no other (TerminalView's, as it shows it), xterm.js's own
+        // font not the preferences'. A hidden tab's page loaded again was 51x18,
+        // not 43x15, its program given that size till the tab was shown
+        // (2026-12-01).
+        // Sent before loaded is set, for a view's style, its palette maybe
+        // not the preferences', to come after it.
+        NSDictionary<NSString *, id> *style = [Terminal styleWithPalette:UserPreferences.shared.palette];
+        NSString *json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:style options:0 error:nil] encoding:NSUTF8StringEncoding];
+        [self.webView evaluateJavaScript:[NSString stringWithFormat:@"exports.updateStyle(%@)", json] completionHandler:^(id _, NSError *error) {
+            // the tty's size, which it may not have had (setTty:)
+            [self syncWindowSize];
+            if (reloaded)
+                [self redrawProgram];
+        }];
         self.loaded = YES;
         [self.refreshTask schedule];
-        // the tty's size, which it may not have had (setTty:)
-        [self syncWindowSize];
         // make sure this setting works if it's set before loading
         self.enableVoiceOverAnnounce = self.enableVoiceOverAnnounce;
-        if (reloaded)
-            [self redrawProgram];
     } else if ([message.name isEqualToString:@"log"]) {
         NSLog(@"%@", message.body);
     } else if ([message.name isEqualToString:@"sendInput"]) {

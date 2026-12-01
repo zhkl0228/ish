@@ -143,8 +143,15 @@ exports.paste = (text) => term.paste(text);
 
 // xterm.js's size follows the page's, and the terminal's follows it: each
 // size it takes told to the app, even one it leaves before the app asks for
-// the size (Terminal.m's resize)
-term.onResize(({cols, rows}) => native.resize([cols, rows, window.innerWidth, window.innerHeight]));
+// the size (Terminal.m's resize). None before the app's style (updateStyle):
+// sizes in xterm.js's own font, which the app's then changes, a new tab's
+// page 63x44 for a moment, 53x37 in the app's font (2026-12-01). The app
+// takes the size once it has given the style (Terminal.m's load).
+let styled = false;
+term.onResize(({cols, rows}) => {
+    if (styled)
+        native.resize([cols, rows, window.innerWidth, window.innerHeight]);
+});
 // Its element's size, not the window's resize: WebKit's came with the window
 // at its new size but the page still laid out at the old one, and none came
 // once it was laid out (2026-11-29, 864: "its page 101x16, its window
@@ -545,6 +552,7 @@ exports.updateStyle = ({foregroundColor, backgroundColor, fontFamily, fontSize, 
     term.options.cursorBlink = blinkCursor;
     term.options.cursorStyle = cursorStyles[cursorShape];
     term.options.minimumContrastRatio = minimumContrastRatio;
+    styled = true;
     fit.fit();
     syncScroll();
     syncCursor();

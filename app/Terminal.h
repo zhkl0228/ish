@@ -9,6 +9,7 @@
 #import <WebKit/WebKit.h>
 
 struct tty;
+@class Palette;
 
 // WKUserContentController retains its message handlers, so anything that owns
 // the web view must register through this to avoid a retain cycle.
@@ -79,6 +80,10 @@ struct tty;
 @property (readonly) NSString *attentionText;
 
 @property (readonly) WKWebView *webView;
+// The page's style (term.js's updateStyle): the preferences' font and cursor,
+// in this palette. Each load of the page is given the preferences' own
+// (TerminalView gives it its view's, as it shows it).
++ (NSDictionary<NSString *, id> *)styleWithPalette:(Palette *)palette;
 // The tty's name for the kernel log (pts/3, tty1), "no tty" without one
 @property (readonly) NSString *ttyName;
 @property (nonatomic) BOOL enableVoiceOverAnnounce;

@@ -295,18 +295,7 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollRange", 
     if (self.overrideAppearance != OverrideAppearanceNone) {
         palette = self.overrideAppearance == OverrideAppearanceLight ? prefs.theme.lightPalette : prefs.theme.darkPalette;
     }
-    NSMutableDictionary<NSString *, id> *themeInfo = [@{
-        @"fontFamily": prefs.fontFamily,
-        @"fontSize": prefs.fontSize,
-        @"foregroundColor": palette.foregroundColor,
-        @"backgroundColor": palette.backgroundColor,
-        @"blinkCursor": @(prefs.blinkCursor),
-        @"minimumContrastRatio": @(UIAccessibilityDarkerSystemColorsEnabled() ? 4.5 : 1),
-        @"cursorShape": prefs.cursorShapeName,
-    } mutableCopy];
-    if (prefs.palette.colorPaletteOverrides) {
-        themeInfo[@"colorPaletteOverrides"] = palette.colorPaletteOverrides;
-    }
+    NSDictionary<NSString *, id> *themeInfo = [Terminal styleWithPalette:palette];
     NSString *json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:themeInfo options:0 error:nil] encoding:NSUTF8StringEncoding];
     int fontSize = prefs.fontSize.intValue;
     // updateStyle returns the columns and rows the style makes
