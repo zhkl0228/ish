@@ -420,14 +420,40 @@ static int TunnelAction(const char *bytes, size_t size);
 // and the JIT's start (the loopback tunnel, the helper, the attach and the
 // code region's pages) in the same second made a peak of more than three
 // cores. A JIT enabled meanwhile (Settings) is found translating then.
+// Only on Wi-Fi: off it, the tunnel to the device's services is not reached
+// (on a cellular network, 2026-12-01: "Timed out connecting to
+// 10.7.0.1:49152"), so it is not tried, and is enabled once iSH is on Wi-Fi
+// (the person's wish).
 - (void)startIfEnabled {
     if (!self.enabledAtStart)
         return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), _queue, ^{
+        [self enableOnWiFi];
+    });
+}
+
+// On the queue: the JIT enabled now if a Wi-Fi network is there, or else
+// once one is, the status saying meanwhile that it waits
+- (void)enableOnWiFi {
+    nw_path_monitor_t monitor = nw_path_monitor_create_with_type(nw_interface_type_wifi);
+    nw_path_monitor_set_queue(monitor, _queue);
+    __block BOOL waiting = NO;
+    nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
+        if (nw_path_get_status(path) != nw_path_status_satisfied) {
+            if (!waiting) {
+                waiting = YES;
+                NSLog(@"Built-in JIT: not on Wi-Fi: waiting for it to enable the JIT");
+                self.status = @"Not on Wi-Fi: the JIT is enabled once iSH is on it";
+                [self changed];
+            }
+            return;
+        }
+        nw_path_monitor_cancel(monitor);
         [self run:@"Enabling the JIT" with:^NSString *{
             return [self enableJIT];
         }];
     });
+    nw_path_monitor_start(monitor);
 }
 
 - (void)enable {

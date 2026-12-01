@@ -61,7 +61,7 @@ extern NSNotificationName const BuiltinJITChangedNotification;
 // Enables the JIT now, if it does not translate already
 - (void)enable;
 // At the start, if enabledAtStart: three seconds after it, once the app's
-// launch is done
+// launch is done, on Wi-Fi; off it, once iSH is on Wi-Fi
 - (void)startIfEnabled;
 // Reaches the device's services and mounts the developer disk image (which
 // enable does too), to see that all is there
