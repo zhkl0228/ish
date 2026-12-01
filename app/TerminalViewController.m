@@ -98,12 +98,11 @@
 
 @end
 
-// What the column's two middle keys are, by the program in the foreground
-// (columnProfileForSession:): tab and / for a shell, an AI agent and most
-// programs; : and / for vi; space and q for a pager. An AI agent's pad and
-// Ctrl-C key are its up and down arrows instead (columnKeysAlways). top's
-// first key is q, its quit, where esc is for the others (columnKeysAlways,
-// and with the keyboard up columnKeysUp).
+// What the column's keys over the arrows are, by the program in the
+// foreground (columnProfileForSession:): tab for a shell and most programs,
+// and for an AI agent, which has / last too (its commands); : for vi; space
+// and q for a pager. top's first key is q, its quit, where esc is for the
+// others (columnKeysAlways, and with the keyboard up columnKeysUp).
 typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
     ColumnKeyProfileDefault,
     ColumnKeyProfileEditor,
@@ -182,13 +181,16 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // keys in it without a key's color of their own, until pressed, a hairline
 // between each two (ColumnKeysView). Hidden with none of its keys shown.
 @property UIVisualEffectView *columnKeysGlass;
-// With the keyboard down: return whatever runs (columnKeysEveryProfile),
-// the profile's two keys (columnProfileKeys) and three more by the profile
-// (columnKeysAlways): esc (for top its quit, q), the
-// arrows' pad and Ctrl-C, or for an AI agent the up and down arrows, the up
-// one Ctrl-C held: there the prompt's history and a menu's choices go up and
-// down more often than what runs is interrupted, and the pad's up and down
-// wanted a slide each, its left and right seldom. With it up, esc and tab
+// With the keyboard down: the up and down arrows with return between them,
+// whatever runs (columnKeysEveryProfile), the up one Ctrl-C held; the
+// profile's keys (columnProfileKeys); and by the profile (columnKeysAlways)
+// esc (for top its quit, q) and Ctrl-C, but for an AI agent esc alone: there
+// the prompt's history and a menu's choices go up and down more often than
+// what runs is interrupted; and for a pager esc alone and for top its q
+// alone, as q ends them (the person's wish). The others had a pad for the arrows instead,
+// slid each of the four ways, and / last: the person found the pad hard to
+// use, and wanted up and down alone, return between them (2026-12-01).
+// With it up, esc and tab
 // (columnKeysUp), top's q for esc as with it down: the bar over the keyboard
 // has the arrows, and ctrl for Ctrl-C, which the column's two then were
 // again, and its own esc and tab are at its left end, away from the right
@@ -205,15 +207,6 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 @property NSMutableArray<UILabel *> *columnKeyBadges;
 // A tap's hint by a key, gone after a moment (flashCallout:besideKey:)
 @property UILabel *flashCallout;
-// The arrows' pad (arrowPadMoved:): the direction the finger went from where
-// it touched, the bar's modifiers taken as it did, and the repeat
-@property CGPoint padOrigin;
-@property char padDirection;
-@property UIKeyModifierFlags padModifiers;
-@property NSUInteger padSent;
-@property CFTimeInterval padLastSent;
-@property CGFloat padDistance;
-@property NSTimer *padRepeat;
 // Where the keys' room ends, the lowest the capsule goes: by the home
 // indicator, or above the keyboard's bar (addColumnKeys, updateColumnKeys)
 @property NSLayoutConstraint *columnKeysAtBottom;
@@ -1531,19 +1524,18 @@ static const CGFloat kColumnKeysBottom = 24;
 // One over another right under the column's meters, on their middle, in a
 // capsule of glass: esc, or for top its quit, q, in esc's place (2026-11-29,
 // the person's wish: top quits on q, takes no esc); tab, for a shell, an AI
-// agent and most programs;
-// return, toward the column's middle, where the thumb of the hand holding
-// the phone reaches it more easily than at the capsule's end, where it was;
-// : for vi, space and q for a pager; the arrows' pad (arrowPadKey) and Ctrl-C,
-// sent only held (a tap would end what runs), or for an AI agent the up
-// arrow, Ctrl-C held, and the down arrow, next under return as the arrows
-// pick what it then takes; / last, but for a pager, which takes none
-// (columnProfileKeys, updateColumnProfile: the profile's two of tab, :, space,
-// q and /). Held, esc is backspace, tab shift-tab, / Ctrl-U (clearing the
-// line) and space b (a pager's page up), each said in a callout before it is
-// let go (columnKeyHeld:) and marked in its key's corner (badgeKey:with:). Esc and /
-// are named as on the bar; the bar's / keeps its held symbols, whose popup
-// opens over its row.
+// agent and most programs; : for vi, space and q for a pager
+// (columnProfileKeys, updateColumnProfile); the up arrow, Ctrl-C held,
+// return, and the down arrow, whatever runs, return toward the column's
+// middle, where the thumb of the hand holding the phone reaches it more
+// easily than at the capsule's end, and between the arrows that pick what it
+// then takes (2026-12-01, the person's wish); last Ctrl-C, sent only held (a
+// tap would end what runs), or for an AI agent / (its commands), whose
+// Ctrl-C is its up arrow held, and for a pager and top, which q ends, none. Held, esc is backspace, tab shift-tab, /
+// Ctrl-U (clearing the line) and space b (a pager's page up), each said in a
+// callout before it is let go (columnKeyHeld:) and marked in its key's corner
+// (badgeKey:with:). Esc and / are named as on the bar; the bar's / keeps its
+// held symbols, whose popup opens over its row.
 - (void)addColumnKeys {
     __weak typeof(self) weakSelf = self;
     self.columnKeyBadges = [NSMutableArray new];
@@ -1574,7 +1566,6 @@ static const CGFloat kColumnKeysBottom = 24;
     // top's quit, first, where esc is for the others
     BarButton *topQuit = [self columnKeyNamed:@"q" name:NSLocalizedString(@"Q", @"The column's q key (a pager's quit), read aloud")];
     [topQuit addTarget:self action:@selector(pressColumnText:) forControlEvents:UIControlEventTouchUpInside];
-    BarButton *pad = [self arrowPadKey];
     BarButton *interrupt = [self columnKeyNamed:@"⌃C" name:NSLocalizedString(@"Control-C", @"The column's Ctrl-C key, read aloud")];
     [interrupt addTarget:self action:@selector(pressInterrupt:) forControlEvents:UIControlEventTouchUpInside];
     [self holdKey:interrupt badge:nil
@@ -1590,8 +1581,8 @@ static const CGFloat kColumnKeysBottom = 24;
     BarButton *enter = [self columnKey:@"return" name:NSLocalizedString(@"Return", @"The column's return key, read aloud")];
     [enter addTarget:self action:@selector(pressReturn:) forControlEvents:UIControlEventTouchUpInside];
 
-    ColumnKeysView *keys = [[ColumnKeysView alloc] initWithArrangedSubviews:@[escape, topQuit, tab, enter, colon, space,
-                                                                              quit, pad, interrupt, previous, next, slash]];
+    ColumnKeysView *keys = [[ColumnKeysView alloc] initWithArrangedSubviews:@[escape, topQuit, tab, colon, space, quit,
+                                                                              previous, enter, next, interrupt, slash]];
     keys.axis = UILayoutConstraintAxisVertical;
     keys.spacing = kColumnKeysSpacing;
     keys.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1603,20 +1594,20 @@ static const CGFloat kColumnKeysBottom = 24;
     [self.view addSubview:glass];
     self.columnKeys = keys;
     self.columnKeysGlass = glass;
-    self.columnKeysEveryProfile = @[enter];
+    self.columnKeysEveryProfile = @[previous, enter, next];
     self.columnProfileKeys = @{
-        @(ColumnKeyProfileDefault): @[tab, slash],
-        @(ColumnKeyProfileEditor): @[colon, slash],
+        @(ColumnKeyProfileDefault): @[tab],
+        @(ColumnKeyProfileEditor): @[colon],
         @(ColumnKeyProfilePager): @[space, quit],
         @(ColumnKeyProfileAgent): @[tab, slash],
-        @(ColumnKeyProfileTop): @[tab, slash],
+        @(ColumnKeyProfileTop): @[tab],
     };
     self.columnKeysAlways = @{
-        @(ColumnKeyProfileDefault): @[escape, pad, interrupt],
-        @(ColumnKeyProfileEditor): @[escape, pad, interrupt],
-        @(ColumnKeyProfilePager): @[escape, pad, interrupt],
-        @(ColumnKeyProfileAgent): @[escape, previous, next],
-        @(ColumnKeyProfileTop): @[topQuit, pad, interrupt],
+        @(ColumnKeyProfileDefault): @[escape, interrupt],
+        @(ColumnKeyProfileEditor): @[escape, interrupt],
+        @(ColumnKeyProfilePager): @[escape],
+        @(ColumnKeyProfileAgent): @[escape],
+        @(ColumnKeyProfileTop): @[topQuit],
     };
     self.columnKeysUp = @{
         @(ColumnKeyProfileDefault): @[escape, tab],
@@ -1805,8 +1796,7 @@ static const CGFloat kColumnKeysBottom = 24;
              besideKey:key];
 }
 
-// An AI agent's up and down arrows, with the bar's modifiers as the pad's
-// arrows
+// The column's up and down arrows, with the bar's modifiers as its arrows'
 - (void)pressColumnUp:(UIView *)key {
     [self.termView insertSequence:[self.terminal arrow:'A' modifiers:[self.termView takeBarModifiers]]];
 }
@@ -1819,117 +1809,6 @@ static const CGFloat kColumnKeysBottom = 24;
 - (void)pressColumnText:(BarButton *)key {
     NSString *text = [key titleForState:UIControlStateNormal];
     [self pressKey:text != nil ? text : @" "];
-}
-
-// The arrows' pad: a key that, touched and slid, sends the arrow of the way
-// the finger went (the larger of across and along) once it is 14 points from
-// where it touched, again after a third of a second, and then faster the
-// further it is (every 0.3 s at 14 points to every 0.04 s from 70), as the
-// keyboard's space bar is a trackpad. Another way, another arrow at once. Up
-// and down were two keys; the pad has left and right too in the room of one.
-// Tapped, it says how it is used.
-- (BarButton *)arrowPadKey {
-    BarButton *pad = [self columnKey:@"arrow.up.and.down.and.arrow.left.and.right"
-                                name:NSLocalizedString(@"Arrows", @"The column's arrows' pad, read aloud")];
-    UILongPressGestureRecognizer *slide = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(arrowPadMoved:)];
-    slide.minimumPressDuration = 0;
-    slide.allowableMovement = CGFLOAT_MAX;
-    slide.cancelsTouchesInView = NO;
-    [pad addGestureRecognizer:slide];
-    __weak typeof(self) weakSelf = self;
-    NSMutableArray<UIAccessibilityCustomAction *> *actions = [NSMutableArray new];
-    NSArray<NSArray *> *arrows = @[
-        @[NSLocalizedString(@"Up", @"The column's arrows' pad: the up arrow, read aloud"), @('A')],
-        @[NSLocalizedString(@"Down", @"The column's arrows' pad: the down arrow, read aloud"), @('B')],
-        @[NSLocalizedString(@"Left", @"The column's arrows' pad: the left arrow, read aloud"), @('D')],
-        @[NSLocalizedString(@"Right", @"The column's arrows' pad: the right arrow, read aloud"), @('C')],
-    ];
-    for (NSArray *arrow in arrows) {
-        NSString *spoken = arrow[0];
-        char direction = (char) [arrow[1] charValue];
-        [actions addObject:[[UIAccessibilityCustomAction alloc] initWithName:spoken actionHandler:^BOOL(UIAccessibilityCustomAction *_) {
-            [weakSelf.termView insertSequence:[weakSelf.terminal arrow:direction modifiers:[weakSelf.termView takeBarModifiers]]];
-            return YES;
-        }]];
-    }
-    pad.accessibilityCustomActions = actions;
-    return pad;
-}
-
-static NSString *ArrowGlyph(char direction) {
-    switch (direction) {
-        case 'A': return @"↑";
-        case 'B': return @"↓";
-        case 'D': return @"←";
-        default: return @"→";
-    }
-}
-
-- (void)arrowPadMoved:(UILongPressGestureRecognizer *)slide {
-    UIView *pad = slide.view;
-    CGPoint at = [slide locationInView:self.view];
-    switch (slide.state) {
-        case UIGestureRecognizerStateBegan:
-            [self.flashCallout removeFromSuperview];
-            self.flashCallout = nil;
-            self.padOrigin = at;
-            self.padDirection = 0;
-            self.padSent = 0;
-            self.padModifiers = [self.termView takeBarModifiers];
-            break;
-        case UIGestureRecognizerStateChanged: {
-            CGFloat dx = at.x - self.padOrigin.x, dy = at.y - self.padOrigin.y;
-            CGFloat distance = MAX(fabs(dx), fabs(dy));
-            self.padDistance = distance;
-            char direction = distance < 14 ? 0 : fabs(dx) > fabs(dy) ? (dx < 0 ? 'D' : 'C') : (dy < 0 ? 'A' : 'B');
-            if (direction == self.padDirection)
-                break;
-            self.padDirection = direction;
-            [self.padRepeat invalidate];
-            self.padRepeat = nil;
-            if (direction == 0) {
-                [self.holdCallout removeFromSuperview];
-                self.holdCallout = nil;
-                break;
-            }
-            if (self.holdCallout == nil)
-                self.holdCallout = [self makeCallout];
-            [self placeCallout:self.holdCallout text:ArrowGlyph(direction) armed:YES
-                     besideKey:[self.view convertRect:pad.bounds fromView:pad]];
-            [self.holdChangeFeedback selectionChanged];
-            [self sendPadArrow];
-            __weak typeof(self) weakSelf = self;
-            self.padRepeat = [NSTimer scheduledTimerWithTimeInterval:0.02 repeats:YES block:^(NSTimer *_) {
-                [weakSelf repeatPadArrow];
-            }];
-            break;
-        }
-        default:
-            [self.padRepeat invalidate];
-            self.padRepeat = nil;
-            [self.holdCallout removeFromSuperview];
-            self.holdCallout = nil;
-            if (slide.state == UIGestureRecognizerStateEnded && self.padSent == 0)
-                [self flashCallout:NSLocalizedString(@"Slide for the arrows", @"The column's arrows' pad tapped: it is slid")
-                         besideKey:pad];
-            break;
-    }
-}
-
-- (void)sendPadArrow {
-    [self.termView insertSequence:[self.terminal arrow:self.padDirection modifiers:self.padModifiers]];
-    self.padSent++;
-    self.padLastSent = CACurrentMediaTime();
-}
-
-// Again after a third of a second, then every 0.3 s at 14 points, every
-// 0.04 s from 70
-- (void)repeatPadArrow {
-    CFTimeInterval interval = MAX(0.04, 0.3 - (self.padDistance - 14) * (0.26 / 56));
-    if (self.padSent == 1)
-        interval = MAX(interval, 0.35);
-    if (CACurrentMediaTime() - self.padLastSent >= interval)
-        [self sendPadArrow];
 }
 
 // The profile of what runs in a session: a pager's while any program of its
@@ -2027,7 +1906,7 @@ static NSString *ArrowGlyph(char direction) {
 }
 
 // Shown while the column is, right under its meters: with the keyboard down
-// six, the profile's (updateColumnProfile); up esc (top's q) and tab
+// six, five for top, the profile's (updateColumnProfile); up esc (top's q) and tab
 // (columnKeysUp), while the CPU and the memory leave them the room above the
 // keyboard's bar.
 // The bar keeps its own esc and tab: folded, or with the column hidden, they

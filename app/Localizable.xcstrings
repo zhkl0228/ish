@@ -408,17 +408,6 @@
         }
       }
     },
-    "Slide for the arrows" : {
-      "comment" : "The column's arrows' pad tapped: it is slid",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "滑动发送方向键"
-          }
-        }
-      }
-    },
     "Slightly warm." : {
       "comment" : "Heat details: fair",
       "localizations" : {
