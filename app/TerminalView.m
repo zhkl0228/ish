@@ -121,12 +121,13 @@ struct rowcol {
     self.selectPress = select;
     self.pressFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
 
-    // Two fingers tapped twice: Ctrl-L (clearTapped:). One finger's taps are
-    // the page's clicks (a word or a line selected, a program's mouse), two
-    // fingers' are no one's.
+    // A finger tapped three times, quickly: Ctrl-L (clearTapped:). The taps
+    // are the page's clicks as well, as one finger's always are: one in the
+    // input asks for the keyboard, a program that asked for the mouse's
+    // reports gets the three (the user's wish over two fingers tapped twice,
+    // which were no one's, 2026-12-01).
     UITapGestureRecognizer *clear = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(clearTapped:)];
-    clear.numberOfTouchesRequired = 2;
-    clear.numberOfTapsRequired = 2;
+    clear.numberOfTapsRequired = 3;
     clear.delegate = self;
     [self addGestureRecognizer:clear];
 
@@ -338,9 +339,12 @@ static const int kMaxFontSize = 72;
 }
 
 // Ctrl-L, as typed: a shell's clear, the prompt drawn again at the top; a
-// full-screen program's redraw. Felt as it is sent.
+// full-screen program's redraw. Felt as it is sent. What the taps, as clicks,
+// selected (xterm.js's double and triple clicks select a word, a line) goes
+// with the screen.
 - (void)clearTapped:(UITapGestureRecognizer *)tap {
     [self.pressFeedback impactOccurred];
+    [self.terminal.webView evaluateJavaScript:@"exports.clearSelection()" completionHandler:nil];
     [self insertControlChar:'l'];
 }
 
