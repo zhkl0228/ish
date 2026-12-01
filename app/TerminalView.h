@@ -49,6 +49,13 @@ enum OverrideAppearance {
 // there, and puts the cursor in it); a full-screen program's taps (vi, less)
 // are its input anywhere.
 @property BOOL agentInput;
+// A tap brings the keyboard up nowhere: the column's letter pad is shown
+// (TerminalViewController's padShown), what is typed is typed on it
+@property BOOL keyboardWithheld;
+// The cursor's cell in this view (an input method's candidates go by it), and
+// told each time the page says it moved: the letter pad keeps off it
+- (CGRect)cursorRectInView;
+@property (copy, nullable) void (^cursorMoved)(void);
 // The lines a full-screen program's wheel report scrolls: the finger's way
 // for each the drag sends (scrollPanned:, term.js's wheel). 2 for Claude Code,
 // which claude-wrapper's CLAUDE_CODE_SCROLL_SPEED makes scroll 2; 1 for the
@@ -69,6 +76,9 @@ enum OverrideAppearance {
 // Sends an already encoded key sequence (an arrow with its modifiers) without
 // applying the bar's ctrl key again.
 - (void)insertSequence:(nonnull NSString *)sequence;
+// What Ctrl and a key send, as xterm sends it (a letter's control character),
+// or the key as it is where it has none: the letter pad's ctrl
+- (void)insertControlChar:(unichar)key;
 
 @property (nonatomic, nullable) Terminal *terminal;
 

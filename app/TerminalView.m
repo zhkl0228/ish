@@ -456,6 +456,8 @@ static const int kMaxFontSize = 72;
         NSInteger line = [tap[@"line"] integerValue];
         if (inputOnly && (line < [tap[@"input"] integerValue] - 1 || line > [tap[@"inputEnd"] integerValue] + 1))
             return;
+        if (self.keyboardWithheld)
+            return;
         if (!self.isFirstResponder) {
             [self becomeFirstResponder];
         }
@@ -485,6 +487,8 @@ static const int kMaxFontSize = 72;
     } else if ([message.name isEqualToString:@"cursorRect"]) {
         NSArray<NSNumber *> *rect = message.body;
         self.cursorRect = CGRectMake(rect[0].doubleValue, rect[1].doubleValue, rect[2].doubleValue, rect[3].doubleValue);
+        if (self.cursorMoved != nil)
+            self.cursorMoved();
     } else if ([message.name isEqualToString:@"screenEdge"]) {
         // The page's points are this view's: the web view is at its left
         // edge, as wide as it is (installTerminalView)

@@ -27,6 +27,7 @@
 #import "MonitorStripView.h"
 #import "MonitorColumnView.h"
 #import "MonitorDetailViewController.h"
+#import "FlickPadView.h"
 #include "kernel/init.h"
 #include "kernel/task.h"
 #include "kernel/calls.h"
@@ -35,15 +36,6 @@
 #include "debug.h"
 
 @class FindBar;
-
-// A column key held: what it sends then, and what its callout says it sends
-// (columnKeyHeld:)
-@interface ColumnKeyHold : UILongPressGestureRecognizer
-@property (copy) NSString *callout;
-@property (copy) void (^send)(void);
-@end
-@implementation ColumnKeyHold
-@end
 
 // The column's keys, one over another (addColumnKeys), a hairline between
 // each two shown: without a color of their own till pressed, on the glass,
@@ -172,9 +164,9 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // Keys in the column, right under its meters, while it is shown
 // (updateColumnKeys, addColumnKeys): with the keyboard down, what a program's
 // menus take (claude's: / for its commands, esc to leave one) without the
-// keyboard over the terminal. With the keyboard up, esc (top's q) and tab
-// only, while the CPU and the memory leave them the room above the keyboard's
-// bar (columnKeysAboveKeyboard).
+// keyboard over the terminal, and the letter pad's key. With the keyboard up,
+// esc (top's q) and tab only, while the CPU and the memory leave them the
+// room above the keyboard's bar (columnKeysAboveKeyboard).
 @property ColumnKeysView *columnKeys;
 // The keys' capsule of glass, as the system's own bars in the column are
 // (Feather's tab bar and its toolbar's buttons, the phone's screenshots): the
@@ -182,44 +174,60 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // between each two (ColumnKeysView). Hidden with none of its keys shown.
 @property UIVisualEffectView *columnKeysGlass;
 // With the keyboard down: the up and down arrows with return between them,
-// whatever runs (columnKeysEveryProfile), the up one Ctrl-C held; the
-// profile's keys (columnProfileKeys); and by the profile (columnKeysAlways)
-// esc (for top its quit, q) and Ctrl-C, but for an AI agent esc alone: there
-// the prompt's history and a menu's choices go up and down more often than
-// what runs is interrupted; and for a pager esc alone and for top its q
-// alone, as q ends them (the person's wish). The others had a pad for the arrows instead,
-// slid each of the four ways, and / last: the person found the pad hard to
-// use, and wanted up and down alone, return between them (2026-12-01).
+// whatever runs (columnKeysEveryProfile); the profile's keys
+// (columnProfileKeys); and by the profile (columnKeysAlways) first the letter
+// pad's key (padKey), top's quit, q, and last esc for an AI agent and vi,
+// which take it (a menu left, vi's modes), away from the pad's key. A shell,
+// a pager and the rest have no esc there since the pad came, nor a Ctrl-C
+// key, which was sent only held: the pad's ctrl and c send it (2026-12-01,
+// the person's wish: keys seldom used took the column's room, and held keys
+// were not used). With the pad shown, the keys that type what it types go
+// (columnTextKeys).
+// The column had a pad for the arrows instead, slid each of the four ways:
+// the person found it hard to use, and wanted up and down alone, return
+// between them (2026-12-01).
 // With it up, esc and tab
 // (columnKeysUp), top's q for esc as with it down: the bar over the keyboard
 // has the arrows, and ctrl for Ctrl-C, which the column's two then were
 // again, and its own esc and tab are at its left end, away from the right
-// hand, where Claude Code's menus and vi want esc, and Claude Code's modes
-// shift-tab (tab held). top quits on q and takes no esc: up, the column kept
+// hand, where Claude Code's menus and vi want esc, and tab (Claude Code's
+// modes, shift-tab, are the bar's tab held). top quits on q and takes no esc: up, the column kept
 // esc for it till 2026-11-29 (the phone's screenshots).
 @property NSArray<UIView *> *columnKeysEveryProfile;
 @property NSDictionary<NSNumber *, NSArray<UIView *> *> *columnProfileKeys;
 @property NSDictionary<NSNumber *, NSArray<UIView *> *> *columnKeysAlways;
 @property NSDictionary<NSNumber *, NSArray<UIView *> *> *columnKeysUp;
+// An agent's /, vi's :, a pager's space and q, top's q: gone while the
+// letter pad, which types them, is shown
+@property NSSet<UIView *> *columnTextKeys;
+// By the profile, keys shown only with the letter pad: a shell's right
+// arrow, over the up one, which takes zsh's suggestion (zsh-autosuggestions'
+// grey rest of the line) as typed on the pad, a tap where the pad's space
+// flicked right was a flick (2026-12-02, the person's wish)
+@property NSDictionary<NSNumber *, NSArray<UIView *> *> *columnPadKeys;
+// Of them, those that give way, first to last, with the keyboard down, where
+// the column has not the room for them under the CPU and the memory
+// (updateColumnKeys): an agent's /, vi's :, a pager's b, space and q
+@property NSArray<UIView *> *columnKeysGivingWay;
+// The letter pad (FlickPadView), to type with the keyboard down: shown and
+// put away by the column's first key (padKey: pressPadKey:), on its glass
+// left of the column's keys (padGlass). Put away as the keyboard comes up,
+// or the column goes; while shown, a tap brings the keyboard up nowhere
+// (TerminalView's keyboardWithheld).
+@property BarButton *padKey;
+@property FlickPadView *pad;
+@property UIVisualEffectView *padGlass;
+@property (nonatomic) BOOL padShown;
+// Where the pad's top is, moved off the cursor (placePad:), or NAN: beside
+// the column keys' top, where it opens
+@property CGFloat padTop;
 @property ColumnKeyProfile columnProfile;
-// The marks of what a held key sends, in its corner (badgeKey:), in the
-// theme's colors as the keys are
-@property NSMutableArray<UILabel *> *columnKeyBadges;
-// A tap's hint by a key, gone after a moment (flashCallout:besideKey:)
-@property UILabel *flashCallout;
 // Where the keys' room ends, the lowest the capsule goes: by the home
 // indicator, or above the keyboard's bar (addColumnKeys, updateColumnKeys)
 @property NSLayoutConstraint *columnKeysAtBottom;
 @property NSLayoutConstraint *columnKeysAboveKeyboard;
 // A tap of one: the keyboard's click is heard only while a keyboard shows
 @property UIImpactFeedbackGenerator *columnKeyFeedback;
-// A column key held (columnKeyHeld:): the callout left of it, saying what
-// letting go sends, or that it sends nothing, the finger moved off; a firmer
-// tap as it shows, a tick as it changes
-@property UILabel *holdCallout;
-@property BOOL holdArmed;
-@property UIImpactFeedbackGenerator *holdFeedback;
-@property UISelectionFeedbackGenerator *holdChangeFeedback;
 // The on-screen keyboard up (keyboardMoved:)
 @property BOOL keyboardUp;
 // The layout updateMonitorColumn last logged
@@ -1069,9 +1077,9 @@ static NSURL *SavedTabsDirectory(void) {
                 pressedColor:[foreground colorWithAlphaComponent:0.18]
                    textColor:foreground];
         }
-        for (UILabel *badge in self.columnKeyBadges)
-            badge.textColor = [foreground colorWithAlphaComponent:0.55];
         self.columnKeys.separatorColor = [foreground colorWithAlphaComponent:0.3];
+        self.padGlass.overrideUserInterfaceStyle = self.columnKeysGlass.overrideUserInterfaceStyle;
+        self.pad.foregroundColor = foreground;
         // the gaps between the keys and the rest of the row
         self.barView.backgroundColor = self.view.backgroundColor;
     }];
@@ -1522,67 +1530,72 @@ static const CGFloat kColumnKeysSpacing = 4;
 static const CGFloat kColumnKeysBottom = 24;
 
 // One over another right under the column's meters, on their middle, in a
-// capsule of glass: esc, or for top its quit, q, in esc's place (2026-11-29,
-// the person's wish: top quits on q, takes no esc); tab, for a shell, an AI
-// agent and most programs; : for vi, space and q for a pager
-// (columnProfileKeys, updateColumnProfile); the up arrow, Ctrl-C held,
-// return, and the down arrow, whatever runs, return toward the column's
-// middle, where the thumb of the hand holding the phone reaches it more
-// easily than at the capsule's end, and between the arrows that pick what it
-// then takes (2026-12-01, the person's wish); last Ctrl-C, sent only held (a
-// tap would end what runs), or for an AI agent / (its commands), whose
-// Ctrl-C is its up arrow held, and for a pager and top, which q ends, none. Held, esc is backspace, tab shift-tab, /
-// Ctrl-U (clearing the line) and space b (a pager's page up), each said in a
-// callout before it is let go (columnKeyHeld:) and marked in its key's corner
-// (badgeKey:with:). Esc and / are named as on the bar; the bar's / keeps its
-// held symbols, whose popup opens over its row.
+// capsule of glass: the letter pad's key (padKey); for top its quit, q
+// (2026-11-29, the person's wish: top quits on q, takes no esc); tab, for a
+// shell, an AI agent and most programs; : for vi; space, b and q for a pager
+// (columnProfileKeys, updateColumnProfile); the up arrow, return, and the
+// down arrow, whatever runs, return toward the column's middle, where the
+// thumb of the hand holding the phone reaches it more easily than at the
+// capsule's end, and between the arrows that pick what it then takes
+// (2026-12-01, the person's wish); for an AI agent / (its commands); last
+// esc for an AI agent and vi (lowEscape), at the capsule's other end from
+// the pad's key, tapped often: a tap meant for that key and taken by esc
+// would end an agent's turn (2026-12-01). With the keyboard up esc is first,
+// over tab, as it was (escape). Each sends what it says
+// tapped, nothing held: a key's second key, sent held, was seldom used and
+// hard to use, and an AI agent's backspace, esc held, risked esc, ending its
+// turn, for a hold that came short (2026-12-01, the person's wish). The
+// letter pad has backspace, Ctrl-U and Ctrl (Ctrl-C), shift-tab, which esc,
+// /, the up arrow and tab had held; the pager's page up, space's, is b. Esc
+// and / are named as on the bar; the bar's / keeps its held symbols, whose
+// popup opens over its row.
 - (void)addColumnKeys {
     __weak typeof(self) weakSelf = self;
-    self.columnKeyBadges = [NSMutableArray new];
+    BarButton *pad = [self columnKey:@"square.grid.3x3" name:NSLocalizedString(@"Letter Pad", @"The column's key that shows the letter pad, read aloud")];
+    // Filled while the pad shows, pressed too
+    for (NSNumber *state in @[@(UIControlStateSelected), @(UIControlStateSelected | UIControlStateHighlighted)]) {
+        [pad setImage:[UIImage systemImageNamed:@"square.grid.3x3.fill"] forState:state.unsignedIntegerValue];
+        [pad setPreferredSymbolConfiguration:[pad preferredSymbolConfigurationForImageInState:UIControlStateNormal]
+                             forImageInState:state.unsignedIntegerValue];
+    }
+    [pad addTarget:self action:@selector(pressPadKey:) forControlEvents:UIControlEventTouchUpInside];
+    pad.toggleable = YES;
+    pad.accessibilityTraits |= UIAccessibilityTraitToggleButton;
+    self.padKey = pad;
     BarButton *escape = [self columnKeyNamed:@"esc" name:NSLocalizedString(@"Escape", @"The column's escape key, read aloud")];
     [escape addTarget:self action:@selector(pressEscape:) forControlEvents:UIControlEventTouchUpInside];
-    [self holdKey:escape badge:@"⌫"
-          callout:[@"⌫ " stringByAppendingString:NSLocalizedString(@"Backspace", @"The column's esc key held: what it sends")]
-             send:^{ [weakSelf.termView deleteBackward]; }];
+    // with the keyboard down, last
+    BarButton *lowEscape = [self columnKeyNamed:@"esc" name:NSLocalizedString(@"Escape", @"The column's escape key, read aloud")];
+    [lowEscape addTarget:self action:@selector(pressEscape:) forControlEvents:UIControlEventTouchUpInside];
     BarButton *tab = [self columnKey:@"arrow.right.to.line" name:NSLocalizedString(@"Tab", @"The column's tab key, read aloud")];
     [tab addTarget:self action:@selector(pressTab:) forControlEvents:UIControlEventTouchUpInside];
-    [self holdKey:tab badge:@"⇧"
-          callout:[@"⇧⇥ " stringByAppendingString:NSLocalizedString(@"Shift-Tab", @"The column's tab key held: what it sends")]
-             send:^{ [weakSelf.termView insertSequence:@"\x1b[Z"]; }];
     BarButton *colon = [self columnKeyNamed:@":" name:NSLocalizedString(@"Colon", @"The column's colon key (vi's), read aloud")];
     [colon addTarget:self action:@selector(pressColumnText:) forControlEvents:UIControlEventTouchUpInside];
     BarButton *space = [self columnKey:@"space" name:NSLocalizedString(@"Space", @"The column's space key (a pager's next page), read aloud")];
     [space addTarget:self action:@selector(pressColumnText:) forControlEvents:UIControlEventTouchUpInside];
-    [self holdKey:space badge:@"b"
-          callout:[@"b " stringByAppendingString:NSLocalizedString(@"Page up", @"The column's space key held in a pager: what it sends (b)")]
-             send:^{ [weakSelf pressKey:@"b"]; }];
+    BarButton *pageBack = [self columnKeyNamed:@"b" name:NSLocalizedString(@"Page up", @"The column's b key (a pager's page up), read aloud")];
+    [pageBack addTarget:self action:@selector(pressColumnText:) forControlEvents:UIControlEventTouchUpInside];
     BarButton *slash = [self columnKeyNamed:kSymbolKeySymbol name:NSLocalizedString(@"Slash", @"The column's slash key, read aloud")];
     [slash addTarget:self action:@selector(pressSymbolKey:) forControlEvents:UIControlEventTouchUpInside];
-    [self holdKey:slash badge:@"⌃U"
-          callout:[@"⌃U " stringByAppendingString:NSLocalizedString(@"Clear the line", @"The column's / key held: what it sends (Ctrl-U)")]
-             send:^{ [weakSelf.termView insertSequence:@"\x15"]; }];
     BarButton *quit = [self columnKeyNamed:@"q" name:NSLocalizedString(@"Q", @"The column's q key (a pager's quit), read aloud")];
     [quit addTarget:self action:@selector(pressColumnText:) forControlEvents:UIControlEventTouchUpInside];
     // top's quit, first, where esc is for the others
     BarButton *topQuit = [self columnKeyNamed:@"q" name:NSLocalizedString(@"Q", @"The column's q key (a pager's quit), read aloud")];
     [topQuit addTarget:self action:@selector(pressColumnText:) forControlEvents:UIControlEventTouchUpInside];
-    BarButton *interrupt = [self columnKeyNamed:@"⌃C" name:NSLocalizedString(@"Control-C", @"The column's Ctrl-C key, read aloud")];
-    [interrupt addTarget:self action:@selector(pressInterrupt:) forControlEvents:UIControlEventTouchUpInside];
-    [self holdKey:interrupt badge:nil
-          callout:[@"⌃C " stringByAppendingString:NSLocalizedString(@"Interrupt", @"The column's Ctrl-C key held: what it sends")]
-             send:^{ [weakSelf.termView insertSequence:@"\x03"]; }];
     BarButton *previous = [self columnKey:@"arrow.up" name:NSLocalizedString(@"Up", @"The column's up arrow key, read aloud")];
     [previous addTarget:self action:@selector(pressColumnUp:) forControlEvents:UIControlEventTouchUpInside];
-    [self holdKey:previous badge:@"⌃C"
-          callout:[@"⌃C " stringByAppendingString:NSLocalizedString(@"Interrupt", @"The column's Ctrl-C key held: what it sends")]
-             send:^{ [weakSelf.termView insertSequence:@"\x03"]; }];
+    // A shell's with the pad shown: zsh's suggestion taken, the line's
+    // rest, as the cursor goes right past its end
+    BarButton *right = [self columnKey:@"arrow.right" name:NSLocalizedString(@"Right", @"The column's right arrow key (a shell's suggestion taken), read aloud")];
+    [right addTarget:self action:@selector(pressColumnRight:) forControlEvents:UIControlEventTouchUpInside];
     BarButton *next = [self columnKey:@"arrow.down" name:NSLocalizedString(@"Down", @"The column's down arrow key, read aloud")];
     [next addTarget:self action:@selector(pressColumnDown:) forControlEvents:UIControlEventTouchUpInside];
     BarButton *enter = [self columnKey:@"return" name:NSLocalizedString(@"Return", @"The column's return key, read aloud")];
     [enter addTarget:self action:@selector(pressReturn:) forControlEvents:UIControlEventTouchUpInside];
 
-    ColumnKeysView *keys = [[ColumnKeysView alloc] initWithArrangedSubviews:@[escape, topQuit, tab, colon, space, quit,
-                                                                              previous, enter, next, interrupt, slash]];
+    ColumnKeysView *keys = [[ColumnKeysView alloc] initWithArrangedSubviews:@[pad, escape, topQuit, tab, colon, space,
+                                                                              pageBack, quit, right, previous, enter, next, slash,
+                                                                              lowEscape]];
     keys.axis = UILayoutConstraintAxisVertical;
     keys.spacing = kColumnKeysSpacing;
     keys.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1594,21 +1607,56 @@ static const CGFloat kColumnKeysBottom = 24;
     [self.view addSubview:glass];
     self.columnKeys = keys;
     self.columnKeysGlass = glass;
+    // The letter pad on its glass, left of the capsule: placed by frames
+    // (placePad:), as it moves off the cursor
+    FlickPadView *letterPad = [[FlickPadView alloc] initWithFrame:(CGRect) {CGPointZero, FlickPadView.preferredSize}];
+    letterPad.overlayView = self.view;
+    letterPad.insertText = ^(NSString *text) {
+        [weakSelf pressKey:text];
+    };
+    letterPad.deleteBackward = ^{
+        [weakSelf.termView deleteBackward];
+    };
+    letterPad.insertControl = ^(unichar key) {
+        [weakSelf.termView insertControlChar:key];
+    };
+    letterPad.moveCursor = ^(char direction) {
+        [weakSelf.termView insertSequence:[weakSelf.terminal arrow:direction modifiers:0]];
+    };
+    letterPad.insertSequence = ^(NSString *sequence) {
+        [weakSelf.termView insertSequence:sequence];
+    };
+    UIVisualEffectView *padGlass = ClipGlassView(kBarKeyRadius + 4);
+    padGlass.frame = letterPad.frame;
+    padGlass.hidden = YES;
+    [padGlass.contentView addSubview:letterPad];
+    [self.view addSubview:padGlass];
+    self.pad = letterPad;
+    self.padGlass = padGlass;
+    self.padTop = NAN;
+    self.termView.cursorMoved = ^{
+        [weakSelf placePad:YES];
+    };
     self.columnKeysEveryProfile = @[previous, enter, next];
     self.columnProfileKeys = @{
         @(ColumnKeyProfileDefault): @[tab],
         @(ColumnKeyProfileEditor): @[colon],
-        @(ColumnKeyProfilePager): @[space, quit],
+        @(ColumnKeyProfilePager): @[space, pageBack, quit],
         @(ColumnKeyProfileAgent): @[tab, slash],
-        @(ColumnKeyProfileTop): @[tab],
+        @(ColumnKeyProfileTop): @[],
     };
     self.columnKeysAlways = @{
-        @(ColumnKeyProfileDefault): @[escape, interrupt],
-        @(ColumnKeyProfileEditor): @[escape, interrupt],
-        @(ColumnKeyProfilePager): @[escape],
-        @(ColumnKeyProfileAgent): @[escape],
-        @(ColumnKeyProfileTop): @[topQuit],
+        @(ColumnKeyProfileDefault): @[pad],
+        @(ColumnKeyProfileEditor): @[pad, lowEscape],
+        @(ColumnKeyProfilePager): @[pad],
+        @(ColumnKeyProfileAgent): @[pad, lowEscape],
+        @(ColumnKeyProfileTop): @[pad, topQuit],
     };
+    self.columnPadKeys = @{
+        @(ColumnKeyProfileDefault): @[right],
+    };
+    self.columnTextKeys = [NSSet setWithArray:@[slash, colon, space, pageBack, quit, topQuit]];
+    self.columnKeysGivingWay = @[slash, colon, pageBack, space, quit];
     self.columnKeysUp = @{
         @(ColumnKeyProfileDefault): @[escape, tab],
         @(ColumnKeyProfileEditor): @[escape, tab],
@@ -1651,8 +1699,6 @@ static const CGFloat kColumnKeysBottom = 24;
     // as the terminal's bottom is (applyBottomPad)
     self.columnKeysAboveKeyboard = [room.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor];
     self.columnKeyFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    self.holdFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-    self.holdChangeFeedback = [UISelectionFeedbackGenerator new];
     // What runs in the selected tab, seen once a second as the tabs' titles
     // are (TerminalSessionStore): a pager a job runs (git log's less) owns no
     // title of its own. And, in front, where the column's meters begin: UIKit
@@ -1669,139 +1715,15 @@ static const CGFloat kColumnKeysBottom = 24;
     [NSRunLoop.mainRunLoop addTimer:profile forMode:NSRunLoopCommonModes];
 }
 
-// A column key's second key, sent by holding it (columnKeyHeld:) and, with
-// VoiceOver, by its action of that name; marked in its corner by badge
-- (void)holdKey:(BarButton *)key badge:(NSString *)badge callout:(NSString *)callout send:(void (^)(void))send {
-    if (badge != nil)
-        [self badgeKey:key with:badge];
-    ColumnKeyHold *hold = [[ColumnKeyHold alloc] initWithTarget:self action:@selector(columnKeyHeld:)];
-    hold.minimumPressDuration = 0.4;
-    hold.callout = callout;
-    hold.send = send;
-    [key addGestureRecognizer:hold];
-    key.accessibilityCustomActions = @[[[UIAccessibilityCustomAction alloc] initWithName:callout actionHandler:^BOOL(UIAccessibilityCustomAction *_) {
-        send();
-        return YES;
-    }]];
-}
-
-// Held, a key's callout shows left of it what letting go sends; the key's
-// own key is not sent (the hold took its touch). Moved off the key and the
-// callout, the finger lets go of nothing ("Release to cancel"), and back on
-// them of the second key again: a hold that was a mistake is undone.
-- (void)columnKeyHeld:(ColumnKeyHold *)hold {
-    UIView *key = hold.view;
-    CGRect keyFrame = [self.view convertRect:key.bounds fromView:key];
-    switch (hold.state) {
-        case UIGestureRecognizerStateBegan: {
-            [self.flashCallout removeFromSuperview];
-            self.flashCallout = nil;
-            UILabel *callout = [self makeCallout];
-            self.holdCallout = callout;
-            self.holdArmed = YES;
-            [self showHoldCallout:hold.callout armed:YES besideKey:keyFrame];
-            [self.holdFeedback impactOccurred];
-            break;
-        }
-        case UIGestureRecognizerStateChanged: {
-            CGPoint at = [hold locationInView:self.view];
-            BOOL armed = CGRectContainsPoint(CGRectInset(keyFrame, -24, -24), at) ||
-                CGRectContainsPoint(CGRectInset(self.holdCallout.frame, -16, -16), at);
-            if (armed == self.holdArmed)
-                break;
-            self.holdArmed = armed;
-            [self showHoldCallout:armed ? hold.callout : NSLocalizedString(@"Release to cancel", @"A held column key's callout, the finger moved off it: nothing is sent")
-                            armed:armed besideKey:keyFrame];
-            [self.holdChangeFeedback selectionChanged];
-            break;
-        }
-        case UIGestureRecognizerStateEnded:
-            if (self.holdArmed) {
-                [UIDevice.currentDevice playInputClick];
-                hold.send();
-            }
-            [self.holdCallout removeFromSuperview];
-            self.holdCallout = nil;
-            break;
-        default:
-            [self.holdCallout removeFromSuperview];
-            self.holdCallout = nil;
-            break;
-    }
-}
-
-// The callout 8 points left of the key, level with it, as wide as its text
-- (void)showHoldCallout:(NSString *)text armed:(BOOL)armed besideKey:(CGRect)keyFrame {
-    [self placeCallout:self.holdCallout text:text armed:armed besideKey:keyFrame];
-}
-
-- (UILabel *)makeCallout {
-    UILabel *callout = [UILabel new];
-    callout.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-    callout.textAlignment = NSTextAlignmentCenter;
-    callout.backgroundColor = UIColor.secondarySystemBackgroundColor;
-    callout.layer.cornerRadius = 10;
-    callout.layer.masksToBounds = YES;
-    [self.view addSubview:callout];
-    return callout;
-}
-
-- (void)placeCallout:(UILabel *)callout text:(NSString *)text armed:(BOOL)armed besideKey:(CGRect)keyFrame {
-    callout.text = text;
-    callout.textColor = armed ? UIColor.labelColor : UIColor.secondaryLabelColor;
-    CGSize size = [callout sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
-    CGFloat width = size.width + 24, height = 36;
-    callout.frame = CGRectMake(CGRectGetMinX(keyFrame) - 8 - width, CGRectGetMidY(keyFrame) - height / 2, width, height);
-}
-
-// A tap's hint beside a key, for a second and a half: what a key that does
-// nothing tapped does held (Ctrl-C), or how it is used (the arrows' pad)
-- (void)flashCallout:(NSString *)text besideKey:(UIView *)key {
-    [self.flashCallout removeFromSuperview];
-    UILabel *callout = [self makeCallout];
-    [self placeCallout:callout text:text armed:NO besideKey:[self.view convertRect:key.bounds fromView:key]];
-    self.flashCallout = callout;
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t) (1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (weakSelf.flashCallout != callout)
-            return;
-        [UIView animateWithDuration:0.2 animations:^{
-            callout.alpha = 0;
-        } completion:^(BOOL _) {
-            [callout removeFromSuperview];
-            if (weakSelf.flashCallout == callout)
-                weakSelf.flashCallout = nil;
-        }];
-    });
-}
-
-// A held key's mark: what holding it sends, small in its top right corner
-- (void)badgeKey:(BarButton *)key with:(NSString *)badge {
-    UILabel *mark = [UILabel new];
-    mark.text = badge;
-    mark.font = [UIFont systemFontOfSize:8 weight:UIFontWeightSemibold];
-    mark.translatesAutoresizingMaskIntoConstraints = NO;
-    mark.isAccessibilityElement = NO;
-    [key addSubview:mark];
-    [NSLayoutConstraint activateConstraints:@[
-        [mark.centerXAnchor constraintEqualToAnchor:key.leadingAnchor constant:30],
-        [mark.centerYAnchor constraintEqualToAnchor:key.topAnchor constant:9],
-    ]];
-    [self.columnKeyBadges addObject:mark];
-}
-
-// Ctrl-C would end what runs, so a tap only says it is sent held
-- (void)pressInterrupt:(UIView *)key {
-    [self flashCallout:NSLocalizedString(@"Hold to send ⌃C", @"The column's Ctrl-C key tapped: it is sent only held")
-             besideKey:key];
-}
-
 // The column's up and down arrows, with the bar's modifiers as its arrows'
 - (void)pressColumnUp:(UIView *)key {
     [self.termView insertSequence:[self.terminal arrow:'A' modifiers:[self.termView takeBarModifiers]]];
 }
 - (void)pressColumnDown:(UIView *)key {
     [self.termView insertSequence:[self.terminal arrow:'B' modifiers:[self.termView takeBarModifiers]]];
+}
+- (void)pressColumnRight:(UIView *)key {
+    [self.termView insertSequence:[self.terminal arrow:'C' modifiers:[self.termView takeBarModifiers]]];
 }
 
 // The middle keys a profile has that are plain text: vi's :, a pager's
@@ -1905,6 +1827,84 @@ static const CGFloat kColumnKeysBottom = 24;
     [self.columnKeyFeedback impactOccurred];
 }
 
+#pragma mark The letter pad
+
+- (void)pressPadKey:(id)sender {
+    self.padShown = !self.padShown;
+    [self updateColumnKeys];
+}
+
+// Shown, letters in lower case, by its keys; put away, nothing of it left
+// (a touched key's choices)
+- (void)setPadShown:(BOOL)padShown {
+    if (_padShown == padShown)
+        return;
+    _padShown = padShown;
+    self.padKey.selected = padShown;
+    self.termView.keyboardWithheld = padShown;
+    [self.pad reset];
+    self.padTop = NAN;
+    if (padShown)
+        [self placePad:NO];
+    self.padGlass.hidden = !padShown;
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self placePad:NO];
+}
+
+// Left of the column's keys, 6 points from their capsule, its top at theirs,
+// where the key that shows it is (2026-12-01, the person's wish: by that key,
+// folded too), under the tab bar and over the safe area's bottom. Off the
+// line typed on, from the cursor to the line's end, where what is typed goes:
+// where it is would cover it, it goes back by the keys, or, there too, above
+// the cursor's line or under it, whichever is nearer to there and has the
+// room; it stays where it went until it would cover the line again, not
+// following the cursor line by line. Off the cursor's cell alone, it covered
+// the right of Claude Code's input at the bottom, folded, till what was typed
+// reached it (2026-12-02, the phone's screenshot).
+- (void)placePad:(BOOL)animated {
+    if (!self.padShown)
+        return;
+    CGSize size = FlickPadView.preferredSize;
+    CGRect keys = self.columnKeysGlass.frame;
+    CGFloat x = CGRectGetMinX(keys) - 6 - size.width;
+    CGFloat least = MAX(self.view.safeAreaInsets.top, CGRectGetMaxY(self.tabBar.frame)) + 4;
+    CGFloat most = self.view.bounds.size.height - MAX(self.view.safeAreaInsets.bottom, 8) - size.height;
+    CGFloat home = MAX(MIN(CGRectGetMinY(keys), most), least);
+    CGRect cursor = [self.view convertRect:[self.termView cursorRectInView] fromView:self.termView];
+    if (!CGRectIsEmpty(cursor))
+        cursor.size.width = MAX(CGRectGetMaxX(self.view.bounds) - CGRectGetMinX(cursor), cursor.size.width);
+    BOOL (^covers)(CGFloat) = ^BOOL(CGFloat top) {
+        CGRect pad = CGRectInset(CGRectMake(x, top, size.width, size.height), -4, -4);
+        return !CGRectIsEmpty(cursor) && CGRectIntersectsRect(pad, cursor);
+    };
+    CGFloat y = isnan(self.padTop) ? home : self.padTop;
+    if (covers(y)) {
+        y = home;
+        if (covers(home)) {
+            CGFloat above = CGRectGetMinY(cursor) - 8 - size.height, below = CGRectGetMaxY(cursor) + 8;
+            BOOL aboveFits = above >= least, belowFits = below <= most;
+            if (aboveFits && (!belowFits || home - above <= below - home))
+                y = above;
+            else if (belowFits)
+                y = below;
+        }
+    }
+    self.padTop = y == home ? NAN : y;
+    CGRect frame = CGRectMake(x, y, size.width, size.height);
+    if (CGRectEqualToRect(self.padGlass.frame, frame))
+        return;
+    if (animated && !self.padGlass.hidden) {
+        [UIView animateWithDuration:0.2 animations:^{
+            self.padGlass.frame = frame;
+        }];
+    } else {
+        self.padGlass.frame = frame;
+    }
+}
+
 // Shown while the column is, right under its meters: with the keyboard down
 // six, five for top, the profile's (updateColumnProfile); up esc (top's q) and tab
 // (columnKeysUp), while the CPU and the memory leave them the room above the
@@ -1915,6 +1915,9 @@ static const CGFloat kColumnKeysBottom = 24;
 - (void)updateColumnKeys {
     BOOL shown = !self.monitorColumn.hidden;
     BOOL up = self.keyboardUp;
+    // The letter pad put away as the keyboard comes up, or the column goes
+    if (self.padShown && (!shown || up))
+        self.padShown = NO;
     if (self.columnKeys.hidden == shown)
         self.columnKeys.hidden = !shown;
     // Up, esc (top's q) and tab, where they fit; down, all the profile's
@@ -1922,11 +1925,31 @@ static const CGFloat kColumnKeysBottom = 24;
     BOOL upKeysFit = up && [self columnHasRoomForKeys:upKeys];
     NSArray<UIView *> *alwaysKeys = self.columnKeysAlways[@(self.columnProfile)];
     NSArray<UIView *> *middle = self.columnProfileKeys[@(self.columnProfile)];
-    BOOL anyKey = NO;
+    NSArray<UIView *> *padKeys = self.padShown ? self.columnPadKeys[@(self.columnProfile)] : nil;
+    NSMutableArray<UIView *> *wantedKeys = [NSMutableArray array];
     for (UIView *key in self.columnKeys.arrangedSubviews) {
         BOOL wanted = up ? upKeysFit && [upKeys containsObject:key]
-                         : [alwaysKeys containsObject:key] || [self.columnKeysEveryProfile containsObject:key] ||
-                               [middle containsObject:key];
+                         : ([alwaysKeys containsObject:key] || [self.columnKeysEveryProfile containsObject:key] ||
+                            [middle containsObject:key] || [padKeys containsObject:key]) &&
+                               !(self.padShown && [self.columnTextKeys containsObject:key]);
+        if (wanted)
+            [wantedKeys addObject:key];
+    }
+    // Down, the keys that type a character give way for the CPU and the
+    // memory, one at a time, as they do with the pad shown: the island's
+    // Live Activity (music played) took the column's top to 264, and an AI
+    // agent's seventh key took the memory's ring (2026-12-02, the phone's
+    // screenshots)
+    if (!up) {
+        for (UIView *key in self.columnKeysGivingWay) {
+            if ([self columnHasRoomForKeys:wantedKeys])
+                break;
+            [wantedKeys removeObject:key];
+        }
+    }
+    BOOL anyKey = NO;
+    for (UIView *key in self.columnKeys.arrangedSubviews) {
+        BOOL wanted = [wantedKeys containsObject:key];
         if (key.hidden != !wanted)
             key.hidden = !wanted;
         anyKey |= wanted;
@@ -1963,15 +1986,17 @@ static const CGFloat kColumnKeysBottom = 24;
         on.active = YES;
 }
 
-// Whether the column, the keyboard up, has the room for these keys under its
-// CPU and memory: from where the meters begin (updateMonitorColumn) to 8
-// points over the keyboard (applyBottomPad), 8 between the meters and the
-// keys' capsule, the keys kColumnKeysInset from its ends (addColumnKeys)
+// Whether the column has the room for these keys under its CPU and memory:
+// from where the meters begin (updateMonitorColumn) to, the keyboard up, 8
+// points over it (applyBottomPad), or, down, the keys' room's bottom
+// (columnKeysAtBottom); 8 between the meters and the keys' capsule, the keys
+// kColumnKeysInset from its ends (addColumnKeys)
 - (BOOL)columnHasRoomForKeys:(NSArray<UIView *> *)keys {
     CGFloat height = self.monitorColumn.leastHeight + 8 + 2 * kColumnKeysInset - self.columnKeys.spacing;
     for (UIView *key in keys)
         height += self.columnKeys.spacing + [key systemLayoutSizeFittingSize:UILayoutFittingCompressedSize].height;
-    CGFloat bottom = self.view.bounds.size.height - MAX(self.keyboardPad, self.view.safeAreaInsets.bottom) - 8;
+    CGFloat bottom = self.keyboardUp ? self.view.bounds.size.height - MAX(self.keyboardPad, self.view.safeAreaInsets.bottom) - 8
+                                     : self.view.bounds.size.height - kColumnKeysBottom;
     return self.monitorColumnTop.constant + height <= bottom;
 }
 
