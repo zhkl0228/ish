@@ -201,10 +201,12 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
                                         @"Meter details: the kernel's memory governor refuses new memory");
     self.brake.textColor = UIColor.systemRedColor;
 
-    // The JIT, while it translates (showReading:): its share of native code,
+    // The JIT (showReading:). While it translates: its share of native code,
     // as the column's gauge has it, and its code region, which fills as it
     // translates; its bar red while full, till it is flushed (no line says
-    // so: the red says it)
+    // so: the red says it). While it does not: off, and the share of the
+    // code AOT images make native (the person's wish, 2026-12-01: shown only
+    // while it translated, its absence said nothing)
     self.jitValue = [self addHeading:@"JIT"];
     self.jitHeading = self.jitValue.superview;
     self.regionAmount = [self addDetail];
@@ -326,12 +328,17 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
     for (UIView *view in @[self.memoryBarRow, self.brake])
         [self.stack setCustomSpacing:view == last ? 16 : UIStackViewSpacingUseDefault afterView:view];
 
-    // the JIT while it translates, and the heat, but with the keyboard up
-    BOOL jit = reading.jitTranslating && !self.keyboardUp;
-    for (UIView *view in @[self.jitHeading, self.regionAmount, self.regionBarRow]) {
+    // the JIT and the heat, but with the keyboard up; the JIT's code region's
+    // bar while it translates, the heat's heading 16 under the JIT's last line
+    BOOL jit = !self.keyboardUp;
+    BOOL region = jit && reading.jitTranslating;
+    for (UIView *view in @[self.jitHeading, self.regionAmount]) {
         if (view.hidden == jit)
             view.hidden = !jit;
     }
+    if (self.regionBarRow.hidden == region)
+        self.regionBarRow.hidden = !region;
+    [self.stack setCustomSpacing:region ? UIStackViewSpacingUseDefault : 16 afterView:self.regionAmount];
     BOOL heat = !self.keyboardUp;
     for (UIView *view in @[self.heatHeading, self.heatMeaning]) {
         if (view.hidden == heat)
@@ -340,14 +347,20 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
     self.heatValue.text = MonitorThermalName(reading.thermalState);
     self.heatValue.textColor = MonitorThermalColor(reading.thermalState, UIColor.labelColor);
     self.heatMeaning.text = ThermalMeaning(reading.thermalState);
-    if (jit) {
-        self.jitValue.text = reading.nativeKnown ? Percent(reading.nativeShare) : @"–";
+    NSString *nativeShare = reading.nativeKnown ? Percent(reading.nativeShare) : @"–";
+    if (region) {
+        self.jitValue.text = nativeShare;
         self.regionAmount.text = [NSString stringWithFormat:NSLocalizedString(@"Code region: %1$@ of %2$@",
                                                                               @"Meter details: the JIT's code region used, of its size"),
                                   Bytes(reading.codeRegionUsed), Bytes(reading.codeRegionSize)];
         self.regionBar.fraction = (double) reading.codeRegionUsed / reading.codeRegionSize;
         self.regionBar.fill.backgroundColor = reading.codeRegionFull ? UIColor.systemRedColor
                                                                      : [UIColor.labelColor colorWithAlphaComponent:0.55];
+    } else if (jit) {
+        self.jitValue.text = NSLocalizedString(@"Off", @"Meter details: the JIT not enabled");
+        self.regionAmount.text = [NSString stringWithFormat:NSLocalizedString(@"AOT images: %@ of the code native",
+                                                                              @"Meter details: the share of the code compiled that AOT images made native code, the JIT not enabled"),
+                                  nativeShare];
     }
 
     [self updateSize];

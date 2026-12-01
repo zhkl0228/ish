@@ -45,6 +45,17 @@
         }
       }
     },
+    "AOT images: %@ of the code native" : {
+      "comment" : "Meter details: the share of the code compiled that AOT images made native code, the JIT not enabled",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOT 镜像：%@ 的代码为原生代码"
+          }
+        }
+      }
+    },
     "Backspace" : {
       "comment" : "The column's esc key held: what it sends",
       "localizations" : {
@@ -327,6 +338,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不热。"
+          }
+        }
+      }
+    },
+    "Off" : {
+      "comment" : "Meter details: the JIT not enabled",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未启用"
           }
         }
       }
