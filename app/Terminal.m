@@ -58,6 +58,10 @@ typedef struct tty *tty_t;
 // The page loading again, its web content process having ended: the modes and
 // a redraw to come once it has (redrawProgram)
 @property BOOL reloading;
+// Its web content process ended with the app in the background, its page not
+// loaded again yet: it is on output for it (refresh), or as the app comes
+// back (applicationWillEnterForeground:)
+@property BOOL reloadWaiting;
 
 @property NSNumber *terminalsKey;
 @property NSUUID *uuid;
@@ -95,6 +99,50 @@ typedef struct tty *tty_t;
 }
 @end
 
+// WKProcessPool is deprecated as of iOS 15 ("Creating and using multiple
+// instances of WKProcessPool no longer has any effect"), yet a web view's
+// configuration still takes one, and its pool is what decides its process
+// (WebKit's WKWebViewConfiguration.mm, WebProcessPool.cpp, 2026-12-01)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+// WebKit's private interface for a pool of one web content process
+// (_WKProcessPoolConfiguration.h, WKProcessPoolPrivate.h)
+@protocol ISHWKProcessPoolConfiguration <NSObject>
+@property (nonatomic) BOOL usesSingleWebProcess;
+@end
+@interface WKProcessPool (ISHPrivate)
+- (instancetype)_initWithConfiguration:(id<ISHWKProcessPoolConfiguration>)configuration;
+@end
+
+// The pool of every terminal's web view: all their pages in one web content
+// process (WebKit's usesSingleWebProcess), not a process each. iOS ends a web
+// content process none of whose pages has been shown for about 5 minutes
+// (2026-12-01: "killing_idle_process ... (long-idle-exit 0 326s ...)", jetsam
+// reason 17, with memory to spare): a hidden tab's own process was ended, its
+// page loaded again with its scrollback gone, and ended again 5 minutes on.
+// In the shown tab's process, a hidden tab's page lives while the app is in
+// the foreground. It saves a process's memory for each tab too.
+static WKProcessPool *TerminalProcessPool(void) {
+    static WKProcessPool *pool;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class configurationClass = NSClassFromString(@"_WKProcessPoolConfiguration");
+        if (![WKProcessPool instancesRespondToSelector:@selector(_initWithConfiguration:)] ||
+            ![configurationClass instancesRespondToSelector:@selector(setUsesSingleWebProcess:)]) {
+            printk("terminal: WebKit has no single web content process mode (_WKProcessPoolConfiguration %s): a process for each tab's page\n",
+                   configurationClass == nil ? "missing" : "without usesSingleWebProcess, or WKProcessPool without _initWithConfiguration:");
+            pool = [WKProcessPool new];
+            return;
+        }
+        id<ISHWKProcessPoolConfiguration> configuration = [configurationClass new];
+        configuration.usesSingleWebProcess = YES;
+        pool = [[WKProcessPool alloc] _initWithConfiguration:configuration];
+    });
+    return pool;
+}
+#pragma clang diagnostic pop
+
 @implementation Terminal
 @synthesize webView = _webView;
 
@@ -122,6 +170,8 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
             [terminals setObject:self forKey:self.terminalsKey];
             self.uuid = [NSUUID UUID];
             [terminalsByUUID setObject:self forKey:self.uuid];
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationWillEnterForeground:)
+                                                       name:UIApplicationWillEnterForegroundNotification object:nil];
         }
         return self;
     }
@@ -137,6 +187,10 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 - (WKWebView *)webView {
     if (_webView == nil) {
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        config.processPool = TerminalProcessPool();
+#pragma clang diagnostic pop
         id <WKScriptMessageHandler> handler = [[WeakScriptMessageHandler alloc] initWithHandler:self];
         for (size_t i = 0; i < sizeof(TERMINAL_HANDLERS)/sizeof(TERMINAL_HANDLERS[0]); i++)
             [config.userContentController addScriptMessageHandler:handler name:TERMINAL_HANDLERS[i]];
@@ -317,14 +371,20 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     [NSNotificationCenter.defaultCenter postNotificationName:TerminalProgramStatusDidChangeNotification object:self];
 }
 
-// Its page's web content process ended (iOS ends one, of a tab not shown,
-// as the memory runs short): the page is loaded again, given the modes the
+// Its page's web content process ended (iOS ends one idle for some minutes,
+// with no page of it shown, the app in the background: TerminalProcessPool;
+// or as the memory runs short): the page is loaded again, given the modes the
 // program had set before its output goes on, and the program is made to draw
 // its screen again (redrawProgram). What the page showed, the scrollback
 // too, is gone. Without this WebKit loaded the page again of itself, blank:
 // 2026-11-28, Claude Code in full screen, its output went on over a normal
 // screen, as repeated and overlapping lines, its scrollback the drags'
 // (mouse reporting gone), its history out of their reach.
+// With the app in the background and no output waiting (a writer may be
+// waiting for it to be taken), the page waits for output for it or for the
+// app to come back (reloadWaiting): loaded at once, its new process was as
+// idle, and was ended again some minutes on, each tab's page loaded and its
+// program drawing its screen again each time (2026-12-01).
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
     lock(&_dataLock);
     _pageGeneration++;
@@ -332,12 +392,32 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     _outputInProgress = NO;
     NSUInteger waiting = _pendingData.length;
     unlock(&_dataLock);
-    printk("terminal %s: its page's web content process ended; the page loaded again, %lu bytes of output waiting, the modes given back: %s\n",
-           self.uuid.UUIDString.UTF8String, (unsigned long) waiting,
+    BOOL wait = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && waiting == 0;
+    printk("terminal %s: its page's web content process ended; %s, %lu bytes of output waiting, the modes to give back: %s\n",
+           self.uuid.UUIDString.UTF8String,
+           wait ? "the app in the background: the page loads again on output or as the app comes back" : "the page loaded again",
+           (unsigned long) waiting,
            [self.modes stringByReplacingOccurrencesOfString:@"\x1b" withString:@"\\e"].UTF8String);
     self.loaded = NO;
     self.reloading = YES;
+    if (wait) {
+        self.reloadWaiting = YES;
+        return;
+    }
     [self loadPage];
+}
+
+// The page waiting to load again (reloadWaiting), loaded: why, for the log
+- (void)loadWaitingPage:(const char *)why {
+    if (!self.reloadWaiting)
+        return;
+    self.reloadWaiting = NO;
+    printk("terminal %s: its page loaded again, %s\n", self.uuid.UUIDString.UTF8String, why);
+    [self loadPage];
+}
+
+- (void)applicationWillEnterForeground:(NSNotification *)notification {
+    [self loadWaitingPage:"the app coming back"];
 }
 
 // The program owning the terminal made to draw its screen again (the page
@@ -515,8 +595,11 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 }
 
 - (void)refresh {
-    if (!self.loaded)
+    if (!self.loaded) {
+        // output for a page not loaded yet, or one waiting to load again
+        [self loadWaitingPage:"output for it"];
         return;
+    }
 
     lock(&_dataLock);
     if (_outputInProgress) {
