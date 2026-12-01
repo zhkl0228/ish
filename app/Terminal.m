@@ -151,6 +151,15 @@ static const int BUF_SIZE = 1<<14;
 static NSMapTable<NSNumber *, Terminal *> *terminals;
 static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
 
+// The size a shown terminal's page last gave its tty, kept for the app's next
+// start (defaults; main thread): a new tty starts at it (setTty:), not at 0x0,
+// which its first program read before its page had a size. zsh took 0 columns
+// for 80, and its first prompt's PROMPT_SP mark, a "#" and 79 spaces, wrapped
+// at 43, stayed above the prompt (2026-12-01: a new tab's tty read 16 times
+// at 0x0, the page's size reported once it had the app's style).
+static NSString *const kLastWinsizeKey = @"Terminal Size";
+static struct winsize_ lastWinsize;
+
 - (instancetype)initWithType:(int)type number:(int)num {
     @synchronized (Terminal.class) {
         self.terminalsKey = @(dev_make(type, num));
@@ -246,13 +255,18 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     @synchronized (self) {
         _tty = tty;
     }
-    // The window's size from the page, if it has one already: a terminal no
-    // view has shown (the consoles init's gettys open, tty1 to tty6) gets one
+    // a new tty, no one else's yet: its opener waits for this (ios_tty_init)
+    if (tty != NULL)
+        tty->winsize = lastWinsize;
+    // The window's size from the page, if it has loaded: a terminal no view
+    // has shown (the consoles init's gettys open, tty1 to tty6) gets a page
     // as a view shows it, the size then once it loads. Asking made it one, a
     // web content process loading the page for each console as the app
     // started: seven of them for one tab, a tenth of a second of a core each.
+    // Asked of a page still loading, its getSize had no answer, read as 0x0:
+    // the size above taken back (2026-12-01, a tab as the app started).
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->_webView != nil)
+        if (self.loaded)
             [self syncWindowSize];
     });
 }
@@ -512,6 +526,10 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         tty_set_winsize(self.tty, (struct winsize_) {.col = cols, .row = rows});
         self.winsizeReadsAtSet = self.tty->winsize_reads;
         unlock(&self.tty->lock);
+        if (self.webView.window != nil && (lastWinsize.col != cols || lastWinsize.row != rows)) {
+            lastWinsize = (struct winsize_) {.col = cols, .row = rows};
+            [NSUserDefaults.standardUserDefaults setObject:@[@(cols), @(rows)] forKey:kLastWinsizeKey];
+        }
         BOOL changed = was.row != rows || was.col != cols;
         BOOL unread = changed && reads == 0 && was.row != 0;
         BOOL passed = pageRows != 0 && (pageCols != cols || pageRows != rows);
@@ -803,6 +821,8 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     if (self == Terminal.class) {
         terminals = [NSMapTable strongToWeakObjectsMapTable];
         terminalsByUUID = [NSMapTable strongToWeakObjectsMapTable];
+        NSArray<NSNumber *> *size = [NSUserDefaults.standardUserDefaults arrayForKey:kLastWinsizeKey];
+        lastWinsize = (struct winsize_) {.col = size[0].unsignedShortValue, .row = size[1].unsignedShortValue};
     }
 }
 
