@@ -316,10 +316,11 @@ function modesToRestore() {
 // the press goes down (capture), before xterm.js's own mousedown, on this
 // element too and added first, has made the press a new selection: none.
 // The app is told where the tap was, for it to give the keyboard to a tap in
-// the input only where it knows one (TerminalView's inputTapsOnly): the line
-// tapped, the first of the input's (the cursor's logical line, a command that
-// wraps from the lines above it), both in the buffer's lines, and whether the
-// alternate screen shows (a full-screen program's, whose input is anywhere).
+// the input only where it knows one (TerminalView's focus): the line tapped,
+// the first and the last of the input's (the cursor's logical line, a command
+// that wraps from the lines above it and into those below), all in the
+// buffer's lines, and whether the alternate screen shows (a full-screen
+// program's, whose input is anywhere).
 // A long press that is the program's mouse (pressReported) asks for nothing.
 let pressedOnSelection = false;
 term.element.addEventListener('mousedown', () => {
@@ -331,9 +332,12 @@ term.element.addEventListener('mousedown', (e) => {
     const buffer = term.buffer.active;
     const tapped = cellAt(e.clientX, e.clientY);
     let input = buffer.baseY + buffer.cursorY;
+    let inputEnd = input;
     while (input > 0 && buffer.getLine(input).isWrapped)
         input--;
-    native.focus({line: tapped === null ? input : tapped.y, input, alternate: buffer.type === 'alternate'});
+    while (inputEnd + 1 < buffer.length && buffer.getLine(inputEnd + 1).isWrapped)
+        inputEnd++;
+    native.focus({line: tapped === null ? input : tapped.y, input, inputEnd, alternate: buffer.type === 'alternate'});
 });
 // Focused or not, as xterm.js takes it from its text field's events, which
 // the field itself never has
