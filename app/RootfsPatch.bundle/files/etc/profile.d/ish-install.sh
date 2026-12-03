@@ -10,11 +10,12 @@ for ish_install_cmd in python3 node kimi go java gcc clang redis-server mariadb 
         break
     fi
 done
+# The app installs the claude wrapper even before Claude Code is installed.
 if [ -x /opt/claude-code/bin/claude ]; then
     ish_install_hint=
 fi
 if [ -n "$ish_install_hint" ]; then
-    echo "Python, Node.js, Claude Code, Kimi Code, Go, Java, C/C++ and more are not installed yet:"
+    echo "Python, Node.js, Claude Code, Kimi Code, Codex, Go, Java, C/C++ and more are not installed yet:"
     echo "  ish-install              installs them all"
     echo "  ish-install go python    installs only those (ish-install -l lists them)"
     echo "  ish-install --cn ...     the same, from Alibaba Cloud's mirrors (in China)"

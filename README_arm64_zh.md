@@ -403,7 +403,7 @@ x86 minirootfs 缺 bind-tools/解析器配置，非模拟器 bug。
 |------|------|
 | **包管理器** | apk、pip、npm、npx、uv |
 | **语言** | Python 3.14、Node.js 24、Go、Java（OpenJDK 25）、Perl、Ruby、Lua |
-| **AI 智能体** | Claude Code、Kimi Code（`ish-install claude kimi`） |
+| **AI 智能体** | Claude Code、Kimi Code、Codex（`ish-install claude kimi codex`） |
 | **开发工具** | git、curl、wget、ssh、vim、nano |
 | **构建工具** | gcc、g++、cmake、make、meson |
 | **数据工具** | sqlite3、jq、yt-dlp、ffmpeg（通过 native offload） |

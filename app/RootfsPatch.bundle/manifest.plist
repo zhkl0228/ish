@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>61</integer>
+    <integer>63</integer>
     <key>files</key>
     <array>
         <dict>
@@ -134,6 +134,31 @@
             <string>/usr/local/bin/claude</string>
             <key>link</key>
             <string>/usr/libexec/claude-wrapper</string>
+        </dict>
+        <!-- Codex the same way, with Claude's proxy and Claude's global memory
+             as its AGENTS.md; npm's link of an install in /usr/local replaced -->
+        <dict>
+            <key>src</key>
+            <string>files/usr/libexec/codex-wrapper</string>
+            <key>dst</key>
+            <string>/usr/libexec/codex-wrapper</string>
+            <!-- 0755 -->
+            <key>mode</key>
+            <integer>493</integer>
+        </dict>
+        <dict>
+            <key>dst</key>
+            <string>/usr/local/bin/codex</string>
+            <key>link</key>
+            <string>/usr/libexec/codex-wrapper</string>
+        </dict>
+        <!-- the Proxy in Settings, chosen and its exit checked: sourced by
+             claude-wrapper and codex-wrapper -->
+        <dict>
+            <key>src</key>
+            <string>files/usr/libexec/ish-agent-proxy</string>
+            <key>dst</key>
+            <string>/usr/libexec/ish-agent-proxy</string>
         </dict>
         <!-- installs the development tools the root leaves out -->
         <dict>

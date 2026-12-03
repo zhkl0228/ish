@@ -1,0 +1,96 @@
+#!/bin/sh
+# Installed by the iSH app, which rewrites this file when it updates the root.
+# Codex, which ish-install puts in /opt/codex, with Claude's Proxy chosen in
+# iSH's Settings: none, or an HTTPS one, and then only with its exit in
+# California (ish-agent-proxy); and with Claude's global memory as its own.
+# --version and --help reach no server: they run as they are.
+
+root=/opt/codex/lib/node_modules/@openai/codex
+# npm's bin/codex is node's: codex.js, which finds the binary in the package of
+# the platform and execs it. Run here without node: on the phone (2026-12-03,
+# 0.173.0) codex --version took 0.50 s through codex.js and 0.11 s without.
+codex=$root/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex
+if [ ! -x "$codex" ]; then
+    echo 'codex: Codex is not installed; run ish-install codex first' >&2
+    exit 1
+fi
+
+case $1 in
+    -V|--version|-h|--help) exec "$codex" "$@" ;;
+esac
+
+# Claude's global memory (~/.claude/CLAUDE.md, imported in iSH's Settings or
+# written there) is Codex's too: its global AGENTS.md, written from CLAUDE.md
+# at each start, a line that imports a file the way Claude Code does
+# (@~/path, alone on its line) replaced by that file, as Codex reads no
+# imports. Its first line marks it as written here: an AGENTS.md without it is
+# the person's own and stays as it is; one with it goes when CLAUDE.md does.
+codex_home=${CODEX_HOME:-$HOME/.codex}
+memory=$HOME/.claude/CLAUDE.md
+agents=$codex_home/AGENTS.md
+mark='<!-- Written by codex-wrapper at each start from ~/.claude/CLAUDE.md: edit that one -->'
+if [ ! -e "$agents" ] || [ "$(head -n 1 "$agents")" = "$mark" ]; then
+    if [ -f "$memory" ]; then
+        mkdir -p "$codex_home" || exit 1
+        tmp=$(mktemp "$agents.XXXXXX") || exit 1
+        if ! awk -v home="$HOME" -v mark="$mark" '
+                BEGIN { print mark }
+                /^@~\// {
+                    path = home substr($0, 3)
+                    while ((status = (getline line < path)) > 0)
+                        print line
+                    if (status < 0) {
+                        print "codex: could not read memory import: " path > "/dev/stderr"
+                        exit 1
+                    }
+                    close(path)
+                    next
+                }
+                { print }' "$memory" > "$tmp"; then
+            rm -f "$tmp"
+            exit 1
+        fi
+        if cmp -s "$tmp" "$agents"; then
+            rm -f "$tmp"
+        else
+            mv "$tmp" "$agents" || exit 1
+        fi
+    else
+        rm -f "$agents"
+    fi
+fi
+
+# Claude's Proxy in iSH's Settings (ish-agent-proxy): None, or HTTPS with its
+# exit in California, its URL in proxy
+agent=codex agent_name=Codex
+. /usr/libexec/ish-agent-proxy
+if [ -n "$proxy" ]; then
+    # Tungstenite's default proxy parser rejects an https:// proxy. Codex's
+    # explicit TLS-to-proxy CONNECT path is selected by respect_system_proxy.
+    # Ahead of the command line, as below, so an explicit disable overrides it.
+    set -- -c features.respect_system_proxy=true "$@"
+fi
+
+# Codex updates itself (codex update, and the update it offers at start) with
+# `npm install -g`, into npm's global prefix (/usr/local): its updates go
+# where ish-install put it instead
+export NPM_CONFIG_PREFIX=/opt/codex
+# What codex.js gives the binary: the package it runs from and what installed
+# it, which its updates and codex doctor go by
+unset CODEX_MANAGED_BY_BUN CODEX_MANAGED_BY_PNPM CODEX_MANAGED_BY_VITE_PLUS
+export CODEX_MANAGED_BY_NPM=1 CODEX_MANAGED_PACKAGE_ROOT="$root"
+
+# Ahead of the command line's options, which override them:
+# - No app server of its own in the background (daemon_auto_start). Codex
+#   starts one there for its TUI, which stays when Codex exits and goes on
+#   with the proxy, or none, of the codex that started it; and it keeps a
+#   copy of Codex in ~/.codex/packages, updated by itself and run instead of
+#   this one (300 MB). Off: the TUI's app server runs within it, gone with it.
+# - The proxy is Codex's alone, for its API: the commands it runs go out
+#   without it (shell_environment_policy.exclude), as Claude's do
+#   (claude-bash-env), and npm installs into /usr/local for them. An exclude
+#   in config.toml gives way to this one.
+exec "$codex" \
+    -c features.daemon_auto_start=false \
+    -c 'shell_environment_policy.exclude=["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "NPM_CONFIG_PREFIX"]' \
+    "$@"

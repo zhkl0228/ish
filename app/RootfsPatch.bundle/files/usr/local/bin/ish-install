@@ -18,10 +18,11 @@
 #                            shell asks)
 #
 # A group already installed is skipped. Packages come from Alpine's
-# repositories (apk), and Claude Code and Kimi Code from npm, so this needs the
-# network. Claude Code and Kimi Code at the versions in VERSIONS: the app's AOT
-# images serve those builds, and a tool of another version is installed again
-# at its own. --cn makes apk, npm, pip and go use Alibaba Cloud's mirrors from
+# repositories (apk), and Claude Code, Kimi Code and Codex from npm, so this
+# needs the network. Claude Code and Kimi Code at the versions in VERSIONS: the
+# app's AOT images serve those builds, and a tool of another version is
+# installed again at its own. Codex, of which there is no image, at npm's
+# latest. --cn makes apk, npm, pip and go use Alibaba Cloud's mirrors from
 # then on: /etc/apk/repositories, and /etc/profile.d/ish-mirror-cn.sh for the
 # others.
 #
@@ -29,7 +30,7 @@
 # it updates the root.
 set -e
 
-ALL_GROUPS="python node claude kimi go java c clang db tools svn thrift"
+ALL_GROUPS="python node claude kimi codex go java c clang db tools svn thrift"
 # The login shells: root's, whom the app's launch command (login -f root) logs
 # in, is the one last installed. Not among ALL_GROUPS: only when named.
 SHELL_GROUPS="bash zsh fish"
@@ -62,6 +63,7 @@ describe() {
         node)   echo "Node.js and npm                          ~60 MB" ;;
         claude) echo "Claude Code (and node)                   ~410 MB" ;;
         kimi)   echo "Kimi Code (and node)                     ~120 MB" ;;
+        codex)  echo "Codex (and node)                         ~430 MB" ;;
         go)     echo "Go                                       ~175 MB" ;;
         java)   echo "OpenJDK 25, Maven, gcompat               ~360 MB" ;;
         c)      echo "gcc, cmake, meson, autotools, bison      ~370 MB" ;;
@@ -82,6 +84,9 @@ packages() {
         node)   echo "nodejs npm" ;;
         claude) echo "nodejs npm" ;;
         kimi)   echo "nodejs npm" ;;
+        # node for npm, which installs Codex and its updates: codex-wrapper
+        # runs its binary itself
+        codex)  echo "nodejs npm" ;;
         go)     echo "go" ;;
         # openjdk25-jdk first, so it is the java-jdk maven depends on. gcompat
         # runs the glibc binaries Maven plugins download for linux-aarch_64,
@@ -151,9 +156,10 @@ npm_tool() {
     case $1 in
         claude) echo "claude @anthropic-ai/claude-code /opt/claude-code" ;;
         kimi)   echo "kimi @moonshot-ai/kimi-code" ;;
+        codex)  echo "codex @openai/codex /opt/codex" ;;
     esac
 }
-NPM_GROUPS="claude kimi"
+NPM_GROUPS="claude kimi codex"
 
 # The package with the tool's own binary, of the version the tool's is: an
 # optional dependency, which npm leaves out without a word where the registry
@@ -186,11 +192,18 @@ has_tool() {
     read -r cmd package prefix <<EOF
 $1
 EOF
-    if [ -n "$prefix" ]; then
+    if [ "$cmd" = codex ]; then
+        codex_binary_installed
+    elif [ -n "$prefix" ]; then
         [ -x "$prefix/bin/$cmd" ]
     else
         command -v "$cmd" > /dev/null
     fi
+}
+
+codex_binary_installed() {
+    # Check the native binary codex-wrapper runs, not npm's JavaScript launcher.
+    [ -x /opt/codex/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex ]
 }
 
 # apk info -e names the packages given that are installed
@@ -287,6 +300,10 @@ EOF
         npm install -g --prefix "$prefix" --no-audit --no-fund "$@" "$package${version:+@$version}"
     else
         npm install -g --no-audit --no-fund "$@" "$package${version:+@$version}"
+    fi
+    if [ "$group" = codex ] && ! codex_binary_installed; then
+        echo 'ish-install: npm did not install the Codex ARM64 binary' >&2
+        return 1
     fi
 }
 
