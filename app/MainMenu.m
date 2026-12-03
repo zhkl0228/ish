@@ -20,7 +20,6 @@
 - (void)clearScrollback:(id)sender;
 - (void)closeCurrentTab:(id)sender;
 - (void)closeOtherTabs:(id)sender;
-- (void)closeWindow:(id)sender;
 - (void)copyCurrentDirectory:(id)sender;
 - (void)decreaseFontSize:(id)sender;
 - (void)duplicateTab:(id)sender;
@@ -30,14 +29,11 @@
 - (void)increaseFontSize:(id)sender;
 - (void)killForegroundJob:(id)sender;
 - (void)loseFocus:(id)sender;
-- (void)mergeAllWindows:(id)sender;
 - (void)mountFolder:(id)sender;
 - (void)moveTabLeft:(id)sender;
 - (void)moveTabRight:(id)sender;
-- (void)moveTabToNewWindow:(id)sender;
 - (void)newPinboard:(id)sender;
 - (void)newTab:(id)sender;
-- (void)newWindow:(id)sender;
 - (void)nextTab:(id)sender;
 - (void)previousTab:(id)sender;
 - (void)removeSavedCommand:(id)sender;
@@ -55,7 +51,6 @@
 - (void)showAbout:(id)sender;
 - (void)showClipboardSettings:(id)sender;
 - (void)showFind:(id)sender;
-- (void)switchTerminal:(id)sender;
 - (void)toggleClipboard:(id)sender;
 - (void)toggleClipboardCapture:(id)sender;
 - (void)toggleExtraKeys:(id)sender;
@@ -127,7 +122,6 @@ static UIMenu *ShellMenu(void) {
     return Submenu(@"Shell", @"terminal", @"shell", @[
         Group(@"shell.new", @[
             Key(@"New Tab", @"plus", @selector(newTab:), @"t", kCmd, nil),
-            Key(@"New Window", @"macwindow.badge.plus", @selector(newWindow:), @"n", kCmd, nil),
             Cmd(@"Duplicate Tab", @"plus.square.on.square", @selector(duplicateTab:), nil),
         ]),
         Group(@"shell.manage", @[
@@ -147,7 +141,6 @@ static UIMenu *ShellMenu(void) {
         Group(@"shell.close", @[
             Key(@"Close Tab", @"xmark", @selector(closeCurrentTab:), @"w", kCmd, nil),
             Key(@"Close Other Tabs", nil, @selector(closeOtherTabs:), @"w", kAltCmd, nil),
-            Key(@"Close Window", nil, @selector(closeWindow:), @"w", kShiftCmd, nil),
         ]),
     ]);
 }
@@ -182,12 +175,6 @@ static NSArray<UIMenuElement *> *ThemeItems(void) {
 }
 
 static UIMenu *ViewMenu(void) {
-    NSMutableArray<UIMenuElement *> *consoles = [NSMutableArray new];
-    for (int i = 1; i <= 6; i++) {
-        [consoles addObject:Key([NSString stringWithFormat:@"Console %d", i], nil, @selector(switchTerminal:),
-                                [NSString stringWithFormat:@"%d", i], kShiftCmd | UIKeyModifierAlternate, @(i))];
-    }
-    [consoles addObject:Key(@"Shell", nil, @selector(switchTerminal:), @"7", kShiftCmd | UIKeyModifierAlternate, @7)];
     return Submenu(@"View", @"textformat.size", @"view", @[
         Group(@"view.font", @[
             Key(@"Bigger", @"plus.magnifyingglass", @selector(increaseFontSize:), @"+", kCmd, nil),
@@ -206,9 +193,6 @@ static UIMenu *ViewMenu(void) {
             Cmd(@"Extra Keys with Hardware Keyboard", @"keyboard", @selector(toggleExtraKeys:), nil),
             Cmd(@"Hide Status Bar", nil, @selector(toggleStatusBar:), nil),
             Cmd(@"Show Meters", @"gauge.with.dots.needle.33percent", @selector(toggleMeters:), nil),
-        ]),
-        Group(@"view.console", @[
-            Submenu(@"Console", @"display", @"console", consoles),
         ]),
     ]);
 }
@@ -229,8 +213,6 @@ static UIMenu *TabsMenu(void) {
         Group(@"tabs.move", @[
             Key(@"Move Tab Left", nil, @selector(moveTabLeft:), UIKeyInputLeftArrow, kShiftCmd, nil),
             Key(@"Move Tab Right", nil, @selector(moveTabRight:), UIKeyInputRightArrow, kShiftCmd, nil),
-            Cmd(@"Move Tab to New Window", @"macwindow.on.rectangle", @selector(moveTabToNewWindow:), nil),
-            Cmd(@"Merge All Windows", @"rectangle.on.rectangle", @selector(mergeAllWindows:), nil),
         ]),
         Group(@"tabs.list", tabs),
     ]);

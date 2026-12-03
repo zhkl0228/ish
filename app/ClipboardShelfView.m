@@ -1231,6 +1231,7 @@ static UIKeyCommand *KeyCommand(NSString *input, UIKeyModifierFlags modifiers, S
 - (NSArray<UIKeyCommand *> *)keyCommands {
     NSMutableArray<UIKeyCommand *> *commands = [NSMutableArray new];
     [commands addObject:KeyCommand(UIKeyInputEscape, 0, @selector(escapePressed:), nil)];
+    [commands addObject:KeyCommand(@"n", UIKeyModifierCommand, @selector(newTextItemPressed:), @"New Text Item")];
     [commands addObject:KeyCommand(@"f", UIKeyModifierCommand, @selector(findPressed:), @"Search")];
     [commands addObject:KeyCommand(@"\t", 0, @selector(tabPressed:), nil)];
     if (self.searchField.isFirstResponder)
@@ -1256,7 +1257,7 @@ static UIKeyCommand *KeyCommand(NSString *input, UIKeyModifierFlags modifiers, S
         KeyCommand(@"z", UIKeyModifierCommand, @selector(undoPressed:), @"Undo"),
         KeyCommand(@"z", UIKeyModifierCommand | UIKeyModifierShift, @selector(redoPressed:), @"Redo"),
     ]];
-    // ⌘1–9 (and ⌘T, ⌘N, ⇧⌘N, ⌘A, ⌘C) are main menu shortcuts; the matching actions below
+    // ⌘1–9 (and ⌘T, ⇧⌘N, ⌘A, ⌘C) are main menu shortcuts; the matching actions below
     // take them over while the shelf is focused. Plain-text quick paste is ours.
     for (int i = 1; i <= 9; i++) {
         [commands addObject:KeyCommand([NSString stringWithFormat:@"%d", i], UIKeyModifierCommand | UIKeyModifierShift,
@@ -1355,6 +1356,10 @@ static UIKeyCommand *KeyCommand(NSString *input, UIKeyModifierFlags modifiers, S
     return (NSInteger) (index - first) + 1;
 }
 
+- (void)newTextItemPressed:(id)sender {
+    [self newTextItem];
+}
+
 // The main menu's shortcuts that mean something else here.
 - (void)selectTabByNumber:(UICommand *)sender {
     [self quickPasteNumber:[sender.propertyList integerValue] + 1 plainText:NO];
@@ -1367,7 +1372,6 @@ static UIKeyCommand *KeyCommand(NSString *input, UIKeyModifierFlags modifiers, S
         [store pauseFor:0];
     ClipShowToast(self.superview, store.paused ? @"Capture Paused" : @"Capture Resumed", store.paused ? @"pause.fill" : @"play.fill");
 }
-- (void)newWindow:(id)sender { [self newTextItem]; }
 - (void)closeCurrentTab:(id)sender { [self.delegate shelfDidRequestClose:self]; }
 - (void)copy:(id)sender { [self copyItems:self.selectedItems plainText:NO]; }
 - (void)paste:(id)sender { [self pasteSelection:NO]; }

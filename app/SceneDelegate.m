@@ -60,20 +60,12 @@ NSArray<NSUUID *> *SceneTerminalUUIDs(NSUserActivity *activity) {
     }
 
     TerminalViewController *vc = (TerminalViewController *) self.window.rootViewController;
-    vc.sceneSession = session;
     // The app started again, no session left from before: the tabs it had.
     // Not through the window's restoration state, which iOS drops with a
     // window closed from the app switcher.
     if (TerminalSessionStore.shared.sessions.count == 0 && [vc restoreSavedTabs])
         return;
     NSUserActivity *activity = session.stateRestorationActivity;
-    if (activity == nil) {
-        // A window opened by "Move Tab to New Window" brings its tab along.
-        for (NSUserActivity *requested in connectionOptions.userActivities) {
-            if ([requested.activityType isEqualToString:SceneActivityType])
-                activity = requested;
-        }
-    }
     if (activity == nil) {
         [vc startNewSession];
     } else {

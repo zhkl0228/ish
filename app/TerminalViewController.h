@@ -30,7 +30,6 @@
 // Shows the tab of the session with this uuid if it is one of this window's
 // (a notification of it tapped). Whether it is.
 - (BOOL)showSessionWithUUID:(NSUUID *)uuid;
-@property UISceneSession *sceneSession;
 
 // What a program asks of the window (/proc/ish/ui, UIActions.m), without
 // animation. completion is called once it is done: a presentation and a

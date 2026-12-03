@@ -32,7 +32,6 @@
 #include "kernel/task.h"
 #include "kernel/calls.h"
 #include "kernel/signal.h"
-#include "fs/devices.h"
 #include "debug.h"
 
 @class FindBar;
@@ -140,8 +139,6 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // Sessions shown in this window, in tab order. All of them are also in the TerminalSessionStore.
 @property NSMutableArray<TerminalSession *> *tabs;
 @property (nonatomic) TerminalSession *selectedSession;
-// The selected tab's terminal (self.terminal differs from this while a console is shown).
-@property (readonly) Terminal *sessionTerminal;
 
 // The clipboard manager, created the first time it is shown.
 @property (nullable) ClipboardShelfView *shelf;
@@ -230,6 +227,7 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 @property UIImpactFeedbackGenerator *columnKeyFeedback;
 // The on-screen keyboard up (keyboardMoved:)
 @property BOOL keyboardUp;
+@property BOOL didShowInitialTerminal;
 // The layout updateMonitorColumn last logged
 @property (nullable) NSString *monitorColumnLayout;
 
@@ -654,6 +652,12 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
 - (void)viewDidAppear:(BOOL)animated {
     [AppDelegate maybeOfferRootResetOnViewController:self];
     [super viewDidAppear:animated];
+    // Restored tabs are selected before the terminal can become first responder.
+    if (!self.didShowInitialTerminal && self.selectedSession != nil && self.presentedViewController == nil) {
+        self.didShowInitialTerminal = YES;
+        if (GCKeyboard.coalescedKeyboard != nil)
+            self.keyboardShown = YES;
+    }
     // the status bar's frame is the window's scene's, which it has now
     [self updateMonitorColumn];
 }
@@ -771,10 +775,6 @@ static NSURL *SavedTabsDirectory(void) {
         }
     }
     return NO;
-}
-
-- (Terminal *)sessionTerminal {
-    return self.selectedSession.terminal;
 }
 
 #pragma mark Tabs
@@ -1988,16 +1988,6 @@ static NSString *ShellQuoted(NSString *string) {
     return [NSString stringWithFormat:@"'%@'", [string stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
 }
 
-// Reached from the main menu, the tab strip's ⋯ menu and key equivalents (see MainMenu).
-
-- (void)switchTerminal:(UICommand *)sender {
-    int i = [sender.propertyList intValue];
-    if (i == 7)
-        self.terminal = self.sessionTerminal;
-    else
-        self.terminal = [Terminal terminalWithType:TTY_CONSOLE_MAJOR number:i];
-}
-
 - (void)increaseFontSize:(id)sender {
     [self.termView changeFontSize:UserPreferences.shared.fontSize.intValue + 1];
 }
@@ -2051,18 +2041,6 @@ static NSString *ShellQuoted(NSString *string) {
     } else if (action == @selector(closeOtherTabs:) || action == @selector(nextTab:) || action == @selector(previousTab:) ||
                action == @selector(moveTabLeft:) || action == @selector(moveTabRight:)) {
         command.attributes = count < 2 ? UIMenuElementAttributesDisabled : 0;
-    } else if (action == @selector(newWindow:) || action == @selector(closeWindow:) ||
-               action == @selector(moveTabToNewWindow:) || action == @selector(mergeAllWindows:)) {
-        if (!UIApplication.sharedApplication.supportsMultipleScenes) {
-            command.attributes = UIMenuElementAttributesHidden;
-        } else {
-            BOOL others = ConnectedTerminalViewControllers().count > 1;
-            BOOL enabled = action == @selector(newWindow:) ||
-                (action == @selector(moveTabToNewWindow:) && count > 1) ||
-                (action == @selector(mergeAllWindows:) && others) ||
-                (action == @selector(closeWindow:) && UIApplication.sharedApplication.openSessions.count > 1);
-            command.attributes = enabled ? 0 : UIMenuElementAttributesDisabled;
-        }
     } else if (action == @selector(duplicateTab:) || action == @selector(copyCurrentDirectory:) ||
                action == @selector(mountFolder:) || action == @selector(runSavedCommand:)) {
         command.attributes = running ? 0 : UIMenuElementAttributesDisabled;
@@ -2087,11 +2065,6 @@ static NSString *ShellQuoted(NSString *string) {
         BOOL paused = ClipboardStore.shared.paused;
         command.title = paused ? @"Resume Capture" : @"Pause Capture";
         command.image = [UIImage systemImageNamed:paused ? @"play" : @"pause"];
-    } else if (action == @selector(switchTerminal:)) {
-        int number = [command.propertyList intValue];
-        BOOL current = number == 7 ? self.terminal == self.sessionTerminal
-                                   : self.terminal == [Terminal terminalWithType:TTY_CONSOLE_MAJOR number:number];
-        command.state = current ? UIMenuElementStateOn : UIMenuElementStateOff;
     }
 }
 
@@ -2099,10 +2072,6 @@ static NSString *ShellQuoted(NSString *string) {
 
 - (void)newTab:(id)sender {
     [self startNewSession];
-}
-
-- (void)newWindow:(id)sender {
-    [UIApplication.sharedApplication requestSceneSessionActivation:nil userActivity:nil options:nil errorHandler:nil];
 }
 
 - (void)duplicateTab:(id)sender {
@@ -2202,11 +2171,6 @@ static NSString *ShellQuoted(NSString *string) {
     NSUInteger index = [self.tabs indexOfObject:self.selectedSession];
     if (index != NSNotFound)
         [self tabBar:self.tabBar didRequestCloseOtherTabsAtIndex:index];
-}
-
-- (void)closeWindow:(id)sender {
-    if (self.sceneSession != nil)
-        [UIApplication.sharedApplication requestSceneSessionDestruction:self.sceneSession options:nil errorHandler:nil];
 }
 
 #pragma mark Edit menu
@@ -2497,54 +2461,10 @@ static NSString *ShellQuoted(NSString *string) {
     [self moveSelectedTabBy:1];
 }
 
-// Takes every tab out of this window without closing the shells, for another window to adopt.
-- (NSArray<TerminalSession *> *)detachAllTabs {
-    NSArray<TerminalSession *> *detached = [self.tabs copy];
-    [self.tabs removeAllObjects];
-    self.selectedSession = nil;
-    return detached;
-}
-
-- (void)moveTabToNewWindow:(id)sender {
-    TerminalSession *session = self.selectedSession;
-    NSUInteger index = [self.tabs indexOfObject:session];
-    if (index == NSNotFound || self.tabs.count < 2)
-        return;
-    [self.tabs removeObjectAtIndex:index];
-    [self selectTabAtIndex:MIN(index, self.tabs.count - 1)];
-    NSUserActivity *activity = [[NSUserActivity alloc] initWithActivityType:SceneActivityType];
-    [activity addUserInfoEntriesFromDictionary:@{SceneTerminalUUIDKey: session.uuid.UUIDString,
-                                                 SceneTerminalUUIDsKey: @[session.uuid.UUIDString]}];
-    [UIApplication.sharedApplication requestSceneSessionActivation:nil userActivity:activity options:nil errorHandler:^(NSError *error) {
-        // No new window, so the tab comes back here rather than being lost.
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (session.state != TerminalSessionStateClosed && ![self.tabs containsObject:session]) {
-                [self.tabs addObject:session];
-                self.selectedSession = session;
-            }
-        });
-    }];
-}
-
-- (void)mergeAllWindows:(id)sender {
-    for (TerminalViewController *other in ConnectedTerminalViewControllers()) {
-        if (other == self)
-            continue;
-        [self.tabs addObjectsFromArray:[other detachAllTabs]];
-        [UIApplication.sharedApplication requestSceneSessionDestruction:other.sceneSession options:nil errorHandler:^(NSError *error) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (other.tabs.count == 0)
-                    [other startNewSession];
-            });
-        }];
-    }
-    [self tabsDidChange];
-}
-
 #pragma mark Tools menu
 
 // Types a command line into the selected shell, as if at the keyboard. If something
-// else owns the terminal (a job in the foreground, or a console being shown), offers
+// else owns the terminal (a job in the foreground), offers
 // to run it in a new tab instead of typing into whatever is running.
 - (void)runInShell:(NSString *)command {
     TerminalSession *session = self.selectedSession;
