@@ -25,6 +25,11 @@
 //     with a 6-bit immr or imms in a 32-bit form (libcrypto's data words,
 //     from the same run), with valid neighbours; and logical immediates
 //     whose bitmask is reserved, which native JIT must not hand the host.
+//   - OpenSSL's probes of extensions iSH does not have: SVE's EOR Z0.D and
+//     XAR Z0.D (SVE, SVE2), SM4E and SM3PARTW1. iSH decoded these words and
+//     nothing else of their extensions, so a libcrypto that probes (a static
+//     musl one, as Codex's) believed in all four: its SVE ChaCha20 died at
+//     CNTW, its SM4 at SM4EKEY, its SM3 at SM3PARTW2.
 // The H-lane decode broke the ML-KEM half of TLS's X25519MLKEM768 key exchange in
 // Bun 1.4.4: every connection to api.anthropic.com failed with
 // DECRYPTION_FAILED_OR_BAD_RECORD_MAC, and `claude -p` retried for minutes and

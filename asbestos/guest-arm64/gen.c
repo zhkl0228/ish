@@ -480,10 +480,6 @@ extern void gadget_sha512h2(void);         // SHA512H2 Qd, Qn, Vm.2D
 extern void gadget_eor3(void);             // EOR3 Vd.16B, Vn.16B, Vm.16B, Va.16B
 extern void gadget_bcax(void);             // BCAX Vd.16B, Vn.16B, Vm.16B, Va.16B
 extern void gadget_xar(void);              // XAR Vd.2D, Vn.2D, Vm.2D, #imm6
-extern void gadget_sm3partw1(void);        // SM3PARTW1 Vd.4S, Vn.4S, Vm.4S
-extern void gadget_sm4e(void);             // SM4E Vd.4S, Vn.4S
-extern void gadget_sve_eor_d(void);        // SVE EOR Zd.D, Zn.D, Zm.D (128-bit modeled)
-extern void gadget_sve_xar_d(void);        // SVE XAR Zd.D, Zd.D, Zm.D, #imm (128-bit modeled)
 extern void gadget_pmull(void);            // PMULL Vd, Vn, Vm (polynomial multiply long)
 extern void gadget_xtn_vec(void);          // XTN/XTN2 Vd, Vn (narrow)
 extern void gadget_uzp1_vec(void);         // UZP1 Vd, Vn, Vm (unzip even elements)
@@ -1122,30 +1118,13 @@ int gen_step(struct gen_state *state, struct tlb *tlb) {
     }
 #endif
 
-    // Handle a small subset of SVE/SVE2 instructions (modeled as 128-bit vectors)
-    // SVE EOR Zd.D, Zn.D, Zm.D
-    if ((insn & 0xffe0fc00) == 0x04a03000) {
-        uint32_t rd = insn & 0x1f;
-        uint32_t rn = (insn >> 5) & 0x1f;
-        uint32_t rm = (insn >> 16) & 0x1f;
-        gen(state, (unsigned long) gadget_sve_eor_d);
-        gen(state, rd | (rn << 8) | (rm << 16));
-        return 1;
-    }
-    // SVE XAR Zd.D, Zd.D, Zm.D, #imm
-    if ((insn & 0xffe0fc00) == 0x04e03400 || (insn & 0xffe0fc00) == 0x04a03400) {
-        uint32_t rd = insn & 0x1f;
-        uint32_t zm = (insn >> 5) & 0x1f;
-        uint32_t rm = (insn >> 16) & 0x1f;
-        uint32_t imm_low = (32 - rm) & 0x1f;
-        if (imm_low == 0) {
-            imm_low = 32;
-        }
-        uint32_t imm = imm_low + (((insn >> 22) & 1) ? 0 : 32);
-        gen(state, (unsigned long) gadget_sve_xar_d);
-        gen(state, rd | (zm << 8) | (imm << 16));
-        return 1;
-    }
+    // No SVE: iSH has no Z or P registers and reports none (HWCAP, ID_AA64PFR0_EL1,
+    // ID_AA64ZFR0_EL1), so every SVE word is undefined and raises SIGILL. OpenSSL
+    // built without getauxval (a static musl libcrypto, as Codex's) probes for
+    // SVE and SVE2 by running EOR Z0.D and XAR Z0.D under a SIGILL handler.
+    // Those two alone used to be decoded, on the V registers: the probes passed,
+    // and OpenSSL's SVE ChaCha20 died at its first word, CNTW (Codex, at its
+    // start, 2026-12-03).
 
     enum arm64_insn_type type = arm64_classify_insn(insn);
 
@@ -6506,26 +6485,11 @@ skip_three_different:
         return 1;
     }
 
-    // SM4E: SM4 round (two-register)
-    // Pattern: 1100 1110 1100 0000 1000 01 Rn Rd (0xcec08400)
-    if ((insn & 0xfffffc00) == 0xcec08400) {
-        uint32_t rd = insn & 0x1f;
-        uint32_t rn = (insn >> 5) & 0x1f;
-        gen(state, (unsigned long) gadget_sm4e);
-        gen(state, rd | (rn << 8));
-        return 1;
-    }
-
-    // SM3PARTW1: SM3 message schedule update (three-register)
-    // Pattern: 1100 1110 0110 0000 1100 00 Rm Rn Rd (0xce60c000)
-    if ((insn & 0xffe0fc00) == 0xce60c000) {
-        uint32_t rd = insn & 0x1f;
-        uint32_t rn = (insn >> 5) & 0x1f;
-        uint32_t rm = (insn >> 16) & 0x1f;
-        gen(state, (unsigned long) gadget_sm3partw1);
-        gen(state, rd | (rn << 8) | (rm << 16));
-        return 1;
-    }
+    // No SM3 or SM4: iSH reports neither (HWCAP, ID_AA64ISAR0_EL1), so their
+    // words raise SIGILL. SM4E and SM3PARTW1, OpenSSL's SM4 and SM3 probes, used
+    // to be decoded, and nothing else of the two: a libcrypto that probes (a
+    // static musl one, as Codex's) believed in both, and its SM4 died at its
+    // key schedule's SM4EKEY, its SM3 at SM3PARTW2. See the SVE note in gen_step.
 
     // EOR3: XOR of three vectors (four-register)
     // Pattern: 1100 1110 0000 0000 1000 00 Rm Ra Rn Rd (0xce000000)
