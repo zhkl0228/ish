@@ -118,7 +118,7 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 @property NSTimer *arrowRepeat;
 @property (strong, nonatomic) IBOutletCollection(id) NSArray *barButtons;
 
-@property (weak, nonatomic) IBOutlet UIInputView *barView;
+@property (strong, nonatomic) IBOutlet UIInputView *barView;
 @property (weak, nonatomic) IBOutlet UIStackView *bar;
 @property (weak, nonatomic) IBOutlet NSLayoutConstraint *barButtonWidth;
 @property (weak, nonatomic) IBOutlet NSLayoutConstraint *barHeight;
@@ -233,7 +233,6 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // The layout updateMonitorColumn last logged
 @property (nullable) NSString *monitorColumnLayout;
 
-@property BOOL ignoreKeyboardMotion;
 // How much of the view's bottom the keyboard and the keys over it cover (0
 // with them away): the terminal's bottom is above it, and above the home
 // indicator (applyBottomPad)
@@ -248,7 +247,6 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // switcher's snapshots, the screen locked), kept for sceneDidActivate: said
 // with it in the kernel log (keyboardMoved:)
 @property BOOL keyboardNoticeKept;
-@property (nonatomic) BOOL hasExternalKeyboard;
 
 @end
 
@@ -498,6 +496,14 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
                    name:UIKeyboardDidChangeFrameNotification
                  object:nil];
     [center addObserver:self
+               selector:@selector(keyboardConnectionChanged:)
+                   name:GCKeyboardDidConnectNotification
+                 object:nil];
+    [center addObserver:self
+               selector:@selector(keyboardConnectionChanged:)
+                   name:GCKeyboardDidDisconnectNotification
+                 object:nil];
+    [center addObserver:self
                selector:@selector(sceneDidActivate:)
                    name:UISceneDidActivateNotification
                  object:nil];
@@ -656,13 +662,6 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
     [self startNewSessionAtIndex:self.tabs.count];
 }
 
-// A new tab's keyboard: down, a tap on the terminal bringing it up; but up
-// with a hardware keyboard, whose typing (⌘T, then a command) has no
-// keyboard on the screen to put down
-static BOOL NewTabKeyboardUp(void) {
-    return GCKeyboard.coalescedKeyboard != nil;
-}
-
 // Opens a shell in a new tab at the given position and selects it. Returns nil (after
 // telling the user) if the shell could not be started.
 - (TerminalSession *)startNewSessionAtIndex:(NSUInteger)index {
@@ -673,7 +672,6 @@ static BOOL NewTabKeyboardUp(void) {
                  subtitle:[NSString stringWithFormat:@"error code %d", err]];
         return nil;
     }
-    session.keyboardUp = NewTabKeyboardUp();
     [self.tabs insertObject:session atIndex:MIN(index, self.tabs.count)];
     self.selectedSession = session;
     return session;
@@ -743,7 +741,6 @@ static NSURL *SavedTabsDirectory(void) {
             continue;
         }
         session.title = tab[@"title"];
-        session.keyboardUp = NewTabKeyboardUp();
         [self.tabs addObject:session];
         if (toSelect == nil && [tab[@"selected"] boolValue])
             toSelect = session;
@@ -787,13 +784,13 @@ static NSURL *SavedTabsDirectory(void) {
     // What the tab left showed is seen, and what the one shown shows: its tab
     // marks what it does from now on, while it is not looked at
     TerminalSession *left = _selectedSession;
-    // Each tab's keyboard of its own: the tab left keeps it as it was, the
-    // one shown gets its own back (a new tab's: NewTabKeyboardUp). Not from
-    // one shown first (the window's start), nor while a page or the
-    // clipboard shelf has the keyboard.
-    BOOL ownKeyboard = left != nil && session != nil && left != session &&
+    // Remember each tab's software keyboard state. With a hardware keyboard,
+    // focus the selected terminal while leaving that saved state alone.
+    BOOL hardwareKeyboard = GCKeyboard.coalescedKeyboard != nil;
+    BOOL ownKeyboard = (left != nil || (hardwareKeyboard && self.viewIfLoaded.window != nil)) &&
+        session != nil && left != session &&
         self.presentedViewController == nil && !self.shelfShown;
-    if (ownKeyboard)
+    if (ownKeyboard && !hardwareKeyboard)
         left.keyboardUp = self.typing;
     _selectedSession = session;
     [left markSeen];
@@ -806,9 +803,9 @@ static NSURL *SavedTabsDirectory(void) {
     // the first (865: "its page 101x16, ... the web view {867, 591}", a tab
     // half high). The keyboard's notice is acted on a turn of the run loop
     // after it moves (scheduleKeyboardNotice), which puts the page in; with
-    // none in 0.3 s (a hardware keyboard: nothing moves), it is put in then.
+    // none in 0.3 s, it is put in then.
     // The left tab's page taken out first, not to be laid out at this one's.
-    if (ownKeyboard && session.keyboardUp != self.termView.isFirstResponder) {
+    if (ownKeyboard && !hardwareKeyboard && session.keyboardUp != self.termView.isFirstResponder) {
         self.termView.terminal = nil;
         self.sessionAwaitingKeyboard = session;
         [self giveKeyboardOf:session];
@@ -838,14 +835,11 @@ static NSURL *SavedTabsDirectory(void) {
     [self giveKeyboardOf:session];
 }
 
-// The keyboard up or down as the tab had it (setSelectedSession:)
+// Focus the terminal for hardware input or restore the tab's software keyboard.
 - (void)giveKeyboardOf:(TerminalSession *)session {
-    if (session.keyboardUp == self.termView.isFirstResponder)
-        return;
-    if (session.keyboardUp)
-        [self.termView becomeFirstResponder];
-    else
-        [self.termView resignFirstResponder];
+    BOOL keyboardShown = GCKeyboard.coalescedKeyboard != nil || session.keyboardUp;
+    if (keyboardShown != self.termView.isFirstResponder)
+        self.keyboardShown = keyboardShown;
 }
 
 // The keyboard up for the terminal: it, or its find bar, typed in
@@ -916,9 +910,6 @@ static NSURL *SavedTabsDirectory(void) {
     [self updateColumnProfile];
 }
 
-// Another tab, its own keyboard: as it was when the tab was left, put down
-// or up (setSelectedSession:); a new tab's (New Tab, New Tab Here) down, a tap
-// on the terminal bringing it up. Restart keeps the tab's.
 - (void)tabBar:(TabBarView *)tabBar didSelectTabAtIndex:(NSUInteger)index {
     [self selectTabAtIndex:index];
 }
@@ -1083,19 +1074,23 @@ static NSURL *SavedTabsDirectory(void) {
         // the gaps between the keys and the rest of the row
         self.barView.backgroundColor = self.view.backgroundColor;
     }];
-    UIView *oldBarView = self.termView.inputAccessoryView;
-    if (UserPreferences.shared.hideExtraKeysWithExternalKeyboard && self.hasExternalKeyboard) {
-        self.termView.inputAccessoryView = nil;
-    } else {
-        self.termView.inputAccessoryView = self.barView;
-    }
-    if (self.termView.inputAccessoryView != oldBarView && self.termView.isFirstResponder) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            self.ignoreKeyboardMotion = YES; // avoid infinite recursion
-            [self.termView reloadInputViews];
-            self.ignoreKeyboardMotion = NO;
-        });
-    }
+    [self updateExtraKeys];
+}
+
+- (void)keyboardConnectionChanged:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self updateExtraKeys];
+    });
+}
+
+- (void)updateExtraKeys {
+    BOOL hide = UserPreferences.shared.hideExtraKeysWithExternalKeyboard && GCKeyboard.coalescedKeyboard != nil;
+    UIInputView *accessory = hide ? nil : self.barView;
+    if (self.termView.inputAccessoryView == accessory)
+        return;
+    self.termView.inputAccessoryView = accessory;
+    if (self.termView.isFirstResponder)
+        [self.termView reloadInputViews];
 }
 - (void)_updateStyleAnimated {
     [self _updateStyleFromPreferences:YES];
@@ -1125,8 +1120,6 @@ static NSURL *SavedTabsDirectory(void) {
 // turn of the run loop is acted on after it, once, and in the background not
 // at all: the last of them when the scene is active again.
 - (void)keyboardDidSomething:(NSNotification *)notification {
-    if (self.ignoreKeyboardMotion)
-        return;
     self.pendingKeyboardNotice = notification;
     if (!self.keyboardNoticeScheduled)
         [self scheduleKeyboardNotice];
@@ -1181,8 +1174,6 @@ static NSURL *SavedTabsDirectory(void) {
     // external keyboard. CGRectNull's origin is infinite, and the pad was.
     if (CGRectIsNull(intersection))
         intersection = CGRectMake(0, CGRectGetMaxY(self.view.bounds), self.view.bounds.size.width, 0);
-    else
-        self.hasExternalKeyboard = intersection.size.height < 100;
     keyboardFrame = intersection;
     CGFloat pad = CGRectGetMaxY(self.view.bounds) - CGRectGetMinY(keyboardFrame);
     // The keyboard appears to be undocked. This means it can either be split or
@@ -1216,8 +1207,8 @@ static NSURL *SavedTabsDirectory(void) {
     self.keyboardNoticeKept = NO;
     self.keyboardPad = pad;
     // The on-screen keyboard up (100 points of it or more over the terminal,
-    // as hasExternalKeyboard tells it from the bar of extra keys alone, or a
-    // floating keyboard's): the column keeps the CPU and the memory only, and
+    // excluding the extra keys alone and the floating keyboard): the column
+    // keeps the CPU and the memory only, and
     // of its keys esc and tab, under the memory where it leaves them the
     // room over the keyboard (columnKeysUp)
     self.keyboardUp = pad >= 100;
@@ -1283,15 +1274,6 @@ static const char *SceneActivationStateName(UISceneActivationState state) {
     [super viewSafeAreaInsetsDidChange];
     [self applyBottomPad];
     [self updateMonitorColumn];
-}
-
-- (void)setHasExternalKeyboard:(BOOL)hasExternalKeyboard {
-    // Each keyboard notice sets it: restyling the keys for none that changed
-    // it laid out the keyboard's window, which told of its frame again
-    if (hasExternalKeyboard == _hasExternalKeyboard)
-        return;
-    _hasExternalKeyboard = hasExternalKeyboard;
-    [self _updateStyleFromPreferences:YES];
 }
 
 - (void)prepareForSegue:(UIStoryboardSegue *)segue sender:(id)sender {
@@ -2161,8 +2143,8 @@ static NSString *ShellQuoted(NSString *string) {
         return;
     }
     session.title = old.title;
-    // the tab's keyboard, as it is now if it is the one shown
-    session.keyboardUp = old == self.selectedSession ? self.typing : old.keyboardUp;
+    session.keyboardUp = old == self.selectedSession && GCKeyboard.coalescedKeyboard == nil
+        ? self.typing : old.keyboardUp;
     [self.tabs replaceObjectAtIndex:index withObject:session];
     [TerminalSessionStore.shared closeSession:old];
     self.selectedSession = session;

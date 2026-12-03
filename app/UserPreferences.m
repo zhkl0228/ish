@@ -155,7 +155,7 @@ bool remove_user_default_impl(const char *name) {
             kPreferenceCapsLockMappingKey: @(CapsLockMapControl),
             kPreferenceOptionMappingKey: @(OptionMapNone),
             kPreferenceBacktickEscapeKey: @(NO),
-            kPreferenceHideExtraKeysWithExternalKeyboardKey: @(NO),
+            kPreferenceHideExtraKeysWithExternalKeyboardKey: @(YES),
             kPreferenceOverrideControlSpaceKey: @(NO),
             // A terminal is watched while something runs in it, as a game
             // is played: the screen stays on (Keep Screen Turned On)
