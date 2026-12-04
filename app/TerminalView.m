@@ -479,7 +479,7 @@ static const int kMaxFontSize = 72;
             [self stopWheelMomentum];
         [self updateBottomButton];
     } else if ([message.name isEqualToString:@"openLink"]) {
-        [UIApplication openURL:message.body];
+        [UIApplication askToOpenURL:message.body];
     } else if ([message.name isEqualToString:@"findResults"]) {
         NSArray<NSNumber *> *results = message.body;
         if (self.findResults != nil)

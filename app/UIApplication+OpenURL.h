@@ -12,6 +12,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface UIApplication (OpenURL)
 
 + (void)openURL:(NSString *)url;
++ (void)askToOpenURL:(NSString *)url;
 
 @end
 

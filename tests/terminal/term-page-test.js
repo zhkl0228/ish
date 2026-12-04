@@ -154,17 +154,20 @@ const utf8 = (s) => Buffer.from(s, 'utf8').toString('latin1');
         return [rect.left + rect.width / 2, rect.top + rect.height / 2];
     });
     const inputOf = (m) => m.filter(([n]) => n == 'sendInput').map(([, b]) => b).join('');
-    await page.evaluate(([x, y, h]) => { exports.wheel(2.5 * h, x, y); exports.wheel(0.6 * h, x, y); }, [mid[0], mid[1], cellH]);
+    await page.evaluate(([x, y, h]) => { exports.wheel(2.5 * h, x, y, 1, 0); exports.wheel(0.6 * h, x, y, 1, 0); }, [mid[0], mid[1], cellH]);
+    await page.waitForTimeout(60);
     let wheeled = inputOf(await take());
     check('a drag down, no mouse reports asked for: up arrows, a line each, parts added up',
           wheeled == '\x1b[A'.repeat(3), JSON.stringify(wheeled));
     await write('\x1b[?1000h\x1b[?1006h');
     await take();
-    await page.evaluate(([x, y, h]) => exports.wheel(-2 * h, x, y), [mid[0], mid[1], cellH]);
+    await page.evaluate(([x, y, h]) => exports.wheel(-2 * h, x, y, 1, 0), [mid[0], mid[1], cellH]);
+    await page.waitForTimeout(60);
     wheeled = inputOf(await take());
     check('a drag up, SGR mouse reports asked for (claude): the wheel turned down, at the finger',
           /^(\x1b\[<65;\d+;\d+M){2}$/.test(wheeled), JSON.stringify(wheeled));
-    await page.evaluate(([x, y, h]) => exports.wheel(1.5 * h, x, y), [mid[0], mid[1], cellH]);
+    await page.evaluate(([x, y, h]) => exports.wheel(1.5 * h, x, y, 1, 0), [mid[0], mid[1], cellH]);
+    await page.waitForTimeout(60);
     wheeled = inputOf(await take());
     check('a drag down: the wheel turned up', /^\x1b\[<64;\d+;\d+M$/.test(wheeled), JSON.stringify(wheeled));
     await write('\x1b[?1006l\x1b[?1000l\x1b[?1049l');
@@ -181,15 +184,15 @@ const utf8 = (s) => Buffer.from(s, 'utf8').toString('latin1');
     }, [col, row]);
     const vp = await page.evaluate(() => term.buffer.active.viewportY);
     const [sx, sy] = await pointOf(6, 0);
-    await page.evaluate(([x, y]) => exports.selectWordAt(x, y), [sx, sy]);
+    await page.evaluate(([x, y]) => exports.pressBegan(x, y), [sx, sy]);
     let sel = await page.evaluate(() => exports.getSelection());
     check('a long press selects the word', sel && sel.text == 'bar/baz-1', JSON.stringify(sel));
     const [ex, ey] = await pointOf(16, 0);
-    await page.evaluate(([x, y]) => exports.extendSelectionTo(x, y), [ex, ey]);
+    await page.evaluate(([x, y]) => exports.pressMoved(x, y), [ex, ey]);
     sel = await page.evaluate(() => exports.getSelection());
     check('dragged on, it grows', sel && sel.text == 'bar/baz-1 qux', JSON.stringify(sel));
     const [bx, by] = await pointOf(0, 0);
-    await page.evaluate(([x, y]) => exports.extendSelectionTo(x, y), [bx, by]);
+    await page.evaluate(([x, y]) => exports.pressMoved(x, y), [bx, by]);
     sel = await page.evaluate(() => exports.getSelection());
     check('dragged back before the word, it keeps the word', sel && sel.text == 'foo bar/baz-1', JSON.stringify(sel));
     check('its rect is its row', sel && Math.abs(sel.rect[1] - (sy - size[1][1] / 2)) < 1 && Math.abs(sel.rect[3] - size[1][1]) < 1, JSON.stringify(sel && sel.rect));
@@ -204,15 +207,15 @@ const utf8 = (s) => Buffer.from(s, 'utf8').toString('latin1');
     check('Cmd-click opens the link', msgs.some(([n, b]) => n == 'openLink' && b == 'https://example.com/a?b=1'), JSON.stringify(msgs));
 
     // a long press on a link: all of it, and what it opens, for the menu's Open Link
-    await page.evaluate(([x, y]) => exports.selectWordAt(x, y), [lx, ly]);
+    await page.evaluate(([x, y]) => exports.pressBegan(x, y), [lx, ly]);
     sel = await page.evaluate(() => exports.getSelection());
     check('a long press on a link selects it, ? and = too, the comma after not',
           sel && sel.text == 'https://example.com/a?b=1' && sel.link == 'https://example.com/a?b=1', JSON.stringify(sel));
     const [okx, oky] = await pointOf(32, 1);
-    await page.evaluate(([x, y]) => exports.extendSelectionTo(x, y), [okx, oky]);
+    await page.evaluate(([x, y]) => exports.pressMoved(x, y), [okx, oky]);
     sel = await page.evaluate(() => exports.getSelection());
     check('dragged on past it, it is no longer a link', sel && sel.text == 'https://example.com/a?b=1, ok' && sel.link === null, JSON.stringify(sel));
-    await page.evaluate(([x, y]) => exports.selectWordAt(x, y), [sx, sy]);
+    await page.evaluate(([x, y]) => exports.pressBegan(x, y), [sx, sy]);
     sel = await page.evaluate(() => exports.getSelection());
     check('a word is not a link', sel && sel.text == 'bar/baz-1' && sel.link === null, JSON.stringify(sel));
     await page.evaluate(() => term.select(0, term.buffer.active.viewportY + 1, 3));
@@ -225,7 +228,7 @@ const utf8 = (s) => Buffer.from(s, 'utf8').toString('latin1');
     const longUrl = 'https://example.com/' + 'p'.repeat(linkCols);
     await write(utf8('\x1b[H\x1b[2J链' + longUrl + ' x\r\n'));
     const [w1x, w1y] = await pointOf(linkCols - 1, 0);
-    await page.evaluate(([x, y]) => exports.selectWordAt(x, y), [w1x, w1y]);
+    await page.evaluate(([x, y]) => exports.pressBegan(x, y), [w1x, w1y]);
     sel = await page.evaluate(() => exports.getSelection());
     check('a link after a wide character, wrapped: all of it, nothing of the character',
           sel && sel.text.replace(/\n/g, '') == longUrl && sel.link == longUrl, JSON.stringify(sel));
@@ -242,7 +245,7 @@ const utf8 = (s) => Buffer.from(s, 'utf8').toString('latin1');
     text = await page.evaluate(() => exports.getText());
     check('a wrapped line is one line', text.includes('x'.repeat(cols - 3) + ' abcdef tail'), JSON.stringify(text.slice(-80)));
     const [wx, wy] = await pointOf(cols - 1, 0);
-    await page.evaluate(([x, y]) => exports.selectWordAt(x, y), [wx, wy]);
+    await page.evaluate(([x, y]) => exports.pressBegan(x, y), [wx, wy]);
     sel = await page.evaluate(() => exports.getSelection());
     check('a word across the wrap', sel && sel.text.replace(/\n/g, '') == 'abcdef', JSON.stringify(sel));
 
@@ -271,8 +274,9 @@ const utf8 = (s) => Buffer.from(s, 'utf8').toString('latin1');
           room >= 18 && room < 18 + shownEdge.cell, JSON.stringify({ room, shownEdge }));
     const fontOptions = { foregroundColor: '#fff', backgroundColor: '#000', fontFamily: 'monospace',
                           colorPaletteOverrides: null, blinkCursor: false, cursorShape: 'BEAM', minimumContrastRatio: 1 };
-    await page.evaluate((options) => exports.updateStyle({ ...options, fontSize: 21 }), fontOptions);
-    await page.waitForTimeout(100);
+    // At 600 px, 14 and 20 both put the edge at 580 here; 17 changes it
+    await page.evaluate((options) => exports.updateStyle({ ...options, fontSize: 17 }), fontOptions);
+    await page.waitForFunction(() => window.__messages.some(([n]) => n == 'screenEdge'));
     msgs = await take();
     shownEdge = await edgeShown();
     edges = edgesIn(msgs);
@@ -362,15 +366,18 @@ const utf8 = (s) => Buffer.from(s, 'utf8').toString('latin1');
 
     // an input method's composition, at the cursor; where the cursor is, told
     await write('$ ab');
-    await page.waitForTimeout(50);
-    msgs = await take();
-    const told = msgs.filter(([n]) => n == 'cursorRect').map(([, b]) => b).pop();
     const expected = await page.evaluate(() => {
         const rect = document.querySelector('.xterm-screen').getBoundingClientRect();
         const [w, h] = exports.getCharacterSize();
         const b = term.buffer.active;
         return [rect.left + b.cursorX * w, rect.top + (b.baseY + b.cursorY - b.viewportY) * h, w, h];
     });
+    await page.waitForFunction((rect) => {
+        const told = window.__messages.filter(([n]) => n == 'cursorRect').map(([, b]) => b).pop();
+        return told && told.every((v, i) => Math.abs(v - rect[i]) < 0.5);
+    }, expected);
+    msgs = await take();
+    const told = msgs.filter(([n]) => n == 'cursorRect').map(([, b]) => b).pop();
     check('where the cursor is, told to the app', told && told.every((v, i) => Math.abs(v - expected[i]) < 0.5),
           JSON.stringify({ told, expected }));
     const shownComposition = await page.evaluate(() => {

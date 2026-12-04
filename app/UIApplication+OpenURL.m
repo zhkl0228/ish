@@ -10,14 +10,6 @@
 #include "kernel/errno.h"
 #include "util/sync.h"
 
-@implementation UIApplication (OpenURL)
-
-+ (void)openURL:(NSString *)url {
-    [[self sharedApplication] openURL:[NSURL URLWithString:url] options:@{} completionHandler:nil];
-}
-
-@end
-
 // What became of a request: PENDING until it is answered, then 0 (opened or
 // copied) or the error the program's write gives
 #define PENDING 1
@@ -87,6 +79,21 @@ static void present_request(OpenURLRequest *request) {
             [alert dismissViewControllerAnimated:YES completion:nil];
     }];
 }
+
+@implementation UIApplication (OpenURL)
+
++ (void)openURL:(NSString *)url {
+    [[self sharedApplication] openURL:[NSURL URLWithString:url] options:@{} completionHandler:nil];
+}
+
++ (void)askToOpenURL:(NSString *)url {
+    OpenURLRequest *request = [OpenURLRequest new];
+    request.url = [NSURL URLWithString:url];
+    request.answer = PENDING;
+    present_request(request);
+}
+
+@end
 
 static void withdraw_request(OpenURLRequest *request) {
     request.withdrawn = YES;
