@@ -3,7 +3,8 @@
 # Codex, which ish-install puts in /opt/codex, with its own Proxy chosen in
 # iSH's Settings (ish-agent-proxy), and an independent or Claude's global memory.
 # ipinfo prints the proxy's exit without starting Codex.
-# --version and --help reach no server: they run as they are.
+# --version and --help reach no server: they run as they are. update runs
+# directly, without a proxy.
 
 root=/opt/codex/lib/node_modules/@openai/codex
 # npm's bin/codex is node's: codex.js, which finds the binary in the package of
@@ -15,8 +16,20 @@ if [ ! -x "$codex" ]; then
     exit 1
 fi
 
+# Codex updates itself (codex update) with `npm install -g`, into npm's global
+# prefix (/usr/local): its updates go where ish-install put it instead
+export NPM_CONFIG_PREFIX=/opt/codex
+# What codex.js gives the binary: the package it runs from and what installed
+# it, which its updates and codex doctor go by
+unset CODEX_MANAGED_BY_BUN CODEX_MANAGED_BY_PNPM CODEX_MANAGED_BY_VITE_PLUS
+export CODEX_MANAGED_BY_NPM=1 CODEX_MANAGED_PACKAGE_ROOT="$root"
+
 case $1 in
     -V|--version|-h|--help) exec "$codex" "$@" ;;
+    update)
+        unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy NO_PROXY no_proxy
+        exec "$codex" "$@"
+        ;;
 esac
 
 # An independent global AGENTS.md, or Claude's current global memory.
@@ -39,16 +52,9 @@ if [ -n "$proxy" ]; then
     export ISH_PRIVATE_PROXY=1
 fi
 
-# Codex updates itself (codex update, and the update it offers at start) with
-# `npm install -g`, into npm's global prefix (/usr/local): its updates go
-# where ish-install put it instead
-export NPM_CONFIG_PREFIX=/opt/codex
-# What codex.js gives the binary: the package it runs from and what installed
-# it, which its updates and codex doctor go by
-unset CODEX_MANAGED_BY_BUN CODEX_MANAGED_BY_PNPM CODEX_MANAGED_BY_VITE_PLUS
-export CODEX_MANAGED_BY_NPM=1 CODEX_MANAGED_PACKAGE_ROOT="$root"
-
 # Ahead of the command line's options, which override them:
+# - No update check at startup (check_for_update_on_startup); codex update
+#   still works.
 # - No app server of its own in the background (daemon_auto_start). Codex
 #   starts one there for its TUI, which stays when Codex exits and goes on
 #   with the proxy, or none, of the codex that started it; and it keeps a
@@ -58,6 +64,7 @@ export CODEX_MANAGED_BY_NPM=1 CODEX_MANAGED_PACKAGE_ROOT="$root"
 #   (shell_environment_policy.exclude). An exclude in config.toml gives way
 #   to this one.
 exec "$codex" \
+    -c check_for_update_on_startup=false \
     -c features.daemon_auto_start=false \
     -c 'shell_environment_policy.exclude=["NPM_CONFIG_PREFIX"]' \
     "$@"
