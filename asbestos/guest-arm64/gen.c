@@ -2294,6 +2294,7 @@ static void gen_sxtw_reg(struct gen_state *state, uint32_t r) {
  * Loads and Stores
  */
 static int gen_ldst(struct gen_state *state, uint32_t insn) {
+    insn = arm64_strengthen_acquire(insn);
     uint32_t op0 = (insn >> 28) & 0xf;
 
     // Atomic memory operations (LSE): LDADD/LDCLR/LDEOR/LDSET/LDUMAX/LDUMIN/LDSMAX/LDSMIN/SWP

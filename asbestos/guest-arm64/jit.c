@@ -39,6 +39,7 @@
 #include "asbestos/guest-arm64/fpcr.h"
 #include "asbestos/asbestos.h"
 #include "asbestos/frame.h"
+#include "emu/arch/arm64/decode.h"
 #include "emu/cpu.h"
 #include "emu/mmu.h"
 #include "emu/tlb.h"
@@ -2305,6 +2306,7 @@ static bool emit_insn1(struct em *e, uint32_t x, uint64_t pc, unsigned spos, boo
         out = remap(e, x, F_ZR, F_ZR, F_ZR, F_ZR, false, &wrote);
     } else if ((x & 0x0A000000u) == 0x08000000u) {         // loads and stores
         *has_mem = true;
+        x = arm64_strengthen_acquire(x);
         if ((x & 0x3F000000u) == 0x08000000u)                 // exclusives, acquire/release, compare and swap
             return emit_excl(e, x, spos);
         if ((x & 0x3B000000u) == 0x18000000u)                 // ldr (literal)

@@ -125,7 +125,12 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
 // The instructions under test: group, the instructions (1 or 2), and the
 // registers holding an address into the memory (0: none): p at its set's
 // offset, p2 at 8 bytes past it. q0..q7 are the only V registers compared.
+// Use raw LDAPR encodings so the test still assembles for the baseline target.
 #define INSNS(X)                                                                                  \
+    X("ldapr", 1, 2, 0, ".inst 0xf8bfc049")                                                       \
+    X("ldapr", 1, 2, 0, ".inst 0xb8bfc04a")                                                       \
+    X("ldapr", 1, 16, 0, ".inst 0x38bfc20b")                                                      \
+    X("ldapr", 1, 16, 0, ".inst 0x78bfc201")                                                      \
     X("ldar, stlr", 1, 2, 0, "ldar x9, [x2]")                                                     \
     X("ldar, stlr", 1, 2, 0, "ldar w10, [x2]")                                                    \
     X("ldar, stlr", 1, 16, 0, "ldarb w11, [x16]")                                                 \

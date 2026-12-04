@@ -33,6 +33,13 @@
 // Instruction size (sf bit, bit 31)
 #define ARM64_SF(insn)  (((insn) >> 31) & 0x1)   // 0=32-bit, 1=64-bit
 
+// LDAPR (RCpc) can use the stronger LDAR (RCsc) acquire, preserving size and registers.
+static inline uint32_t arm64_strengthen_acquire(uint32_t insn) {
+    if ((insn & 0x3ffffc00u) == 0x38bfc000u)
+        return (insn & 0xc00003ffu) | 0x08dffc00u;
+    return insn;
+}
+
 // Condition codes (used in conditional branches, select, etc.)
 enum arm64_cond {
     COND_EQ = 0,   // Equal (Z==1)
