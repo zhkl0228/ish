@@ -35,7 +35,13 @@ NSString *const kHostnameOverrideKey = @"hostnameOverride";
 static NSString *const kPreferenceClaudeProxyKey = @"Claude HTTPS Proxy";
 static NSString *const kPreferenceClaudeProxyRegionKey = @"Claude Proxy Region";
 static NSString *const kPreferenceClaudeNoProxyKey = @"Claude No Proxy";
+static NSString *const kPreferenceCodexProxyKey = @"Codex HTTPS Proxy";
+static NSString *const kPreferenceCodexProxyRegionKey = @"Codex Proxy Region";
+static NSString *const kPreferenceCodexNoProxyKey = @"Codex No Proxy";
 static NSString *const kPreferenceClaudeMemoryKey = @"Claude Global Memory";
+static NSString *const kPreferenceCodexMemoryKey = @"Codex Global Memory";
+static NSString *const kPreferenceClaudeUsesCodexMemoryKey = @"Claude Uses Codex Memory";
+static NSString *const kPreferenceCodexUsesClaudeMemoryKey = @"Codex Uses Claude Memory";
 
 NSDictionary<NSString *, NSString *> *friendlyPreferenceMapping;
 NSDictionary<NSString *, NSString *> *friendlyPreferenceReverseMapping;
@@ -205,7 +211,13 @@ bool remove_user_default_impl(const char *name) {
             @"claude_proxy": kPreferenceClaudeProxyKey,
             @"claude_proxy_region": kPreferenceClaudeProxyRegionKey,
             @"claude_no_proxy": kPreferenceClaudeNoProxyKey,
+            @"codex_proxy": kPreferenceCodexProxyKey,
+            @"codex_proxy_region": kPreferenceCodexProxyRegionKey,
+            @"codex_no_proxy": kPreferenceCodexNoProxyKey,
             @"claude_memory": kPreferenceClaudeMemoryKey,
+            @"codex_memory": kPreferenceCodexMemoryKey,
+            @"claude_use_codex_memory": kPreferenceClaudeUsesCodexMemoryKey,
+            @"codex_use_claude_memory": kPreferenceCodexUsesClaudeMemoryKey,
         };
         NSMutableDictionary <NSString *, NSString *> *reverseMapping = [NSMutableDictionary new];
         for (NSString *key in friendlyPreferenceMapping) {
@@ -234,7 +246,13 @@ bool remove_user_default_impl(const char *name) {
             kPreferenceClaudeProxyKey: property(claudeProxy),
             kPreferenceClaudeProxyRegionKey: property(claudeProxyRegion),
             kPreferenceClaudeNoProxyKey: property(claudeNoProxy),
+            kPreferenceCodexProxyKey: property(codexProxy),
+            kPreferenceCodexProxyRegionKey: property(codexProxyRegion),
+            kPreferenceCodexNoProxyKey: property(codexNoProxy),
             kPreferenceClaudeMemoryKey: property(claudeMemory),
+            kPreferenceCodexMemoryKey: property(codexMemory),
+            kPreferenceClaudeUsesCodexMemoryKey: property(claudeUsesCodexMemory),
+            kPreferenceCodexUsesClaudeMemoryKey: property(codexUsesClaudeMemory),
             // This one is a little bit special, so it needs extra handling.
             // The backing property for this is intentionally underscored.
             kPreferenceThemeKey: @"userTheme",
@@ -620,6 +638,50 @@ bool remove_user_default_impl(const char *name) {
     return *value == (id)kCFBooleanTrue || *value == (id)kCFBooleanFalse;
 }
 
+// MARK: codexProxy
+- (NSString *)codexProxy {
+    return [_defaults stringForKey:kPreferenceCodexProxyKey];
+}
+
+- (void)setCodexProxy:(NSString *)codexProxy {
+    if (codexProxy.length == 0) {
+        [_defaults removeObjectForKey:kPreferenceCodexProxyKey];
+    } else {
+        [_defaults setObject:codexProxy forKey:kPreferenceCodexProxyKey];
+    }
+}
+
+- (BOOL)validateCodexProxy:(id *)value error:(NSError **)error {
+    return [*value isKindOfClass:NSString.class];
+}
+
+// MARK: codexProxyRegion
+- (NSString *)codexProxyRegion {
+    return [_defaults stringForKey:kPreferenceCodexProxyRegionKey];
+}
+
+- (void)setCodexProxyRegion:(NSString *)codexProxyRegion {
+    [_defaults setValue:codexProxyRegion.length ? codexProxyRegion : nil forKey:kPreferenceCodexProxyRegionKey];
+}
+
+- (BOOL)validateCodexProxyRegion:(id *)value error:(NSError **)error {
+    return [*value isKindOfClass:NSString.class];
+}
+
+// MARK: codexNoProxy
+- (NSNumber *)codexNoProxy {
+    return [_defaults objectForKey:kPreferenceCodexNoProxyKey];
+}
+
+- (void)setCodexNoProxy:(NSNumber *)codexNoProxy {
+    [_defaults setValue:codexNoProxy forKey:kPreferenceCodexNoProxyKey];
+}
+
+// A JSON true or false, as codex-wrapper reads it
+- (BOOL)validateCodexNoProxy:(id *)value error:(NSError **)error {
+    return *value == (id)kCFBooleanTrue || *value == (id)kCFBooleanFalse;
+}
+
 // MARK: claudeMemory
 - (NSDictionary<NSString *, NSString *> *)claudeMemory {
     return [_defaults dictionaryForKey:kPreferenceClaudeMemoryKey];
@@ -631,6 +693,46 @@ bool remove_user_default_impl(const char *name) {
 
 - (BOOL)validateClaudeMemory:(id *)value error:(NSError **)error {
     return [*value isKindOfClass:NSDictionary.class];
+}
+
+// MARK: codexMemory
+- (NSDictionary<NSString *, NSString *> *)codexMemory {
+    return [_defaults dictionaryForKey:kPreferenceCodexMemoryKey];
+}
+
+- (void)setCodexMemory:(NSDictionary<NSString *, NSString *> *)codexMemory {
+    [_defaults setValue:codexMemory forKey:kPreferenceCodexMemoryKey];
+}
+
+- (BOOL)validateCodexMemory:(id *)value error:(NSError **)error {
+    return [*value isKindOfClass:NSDictionary.class];
+}
+
+// MARK: claudeUsesCodexMemory
+- (BOOL)claudeUsesCodexMemory {
+    return [_defaults boolForKey:kPreferenceClaudeUsesCodexMemoryKey];
+}
+
+- (void)setClaudeUsesCodexMemory:(BOOL)claudeUsesCodexMemory {
+    [_defaults setBool:claudeUsesCodexMemory forKey:kPreferenceClaudeUsesCodexMemoryKey];
+}
+
+- (BOOL)validateClaudeUsesCodexMemory:(id *)value error:(NSError **)error {
+    return *value == (id)kCFBooleanTrue || *value == (id)kCFBooleanFalse;
+}
+
+// MARK: codexUsesClaudeMemory
+- (BOOL)codexUsesClaudeMemory {
+    NSNumber *value = [_defaults objectForKey:kPreferenceCodexUsesClaudeMemoryKey];
+    return value == nil || value.boolValue;
+}
+
+- (void)setCodexUsesClaudeMemory:(BOOL)codexUsesClaudeMemory {
+    [_defaults setBool:codexUsesClaudeMemory forKey:kPreferenceCodexUsesClaudeMemoryKey];
+}
+
+- (BOOL)validateCodexUsesClaudeMemory:(id *)value error:(NSError **)error {
+    return *value == (id)kCFBooleanTrue || *value == (id)kCFBooleanFalse;
 }
 
 // MARK: hostnameOverride

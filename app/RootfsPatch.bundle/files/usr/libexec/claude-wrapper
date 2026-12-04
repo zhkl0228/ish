@@ -2,7 +2,8 @@
 # Installed by the iSH app, which rewrites this file when it updates the root.
 # Claude Code, which ish-install puts in /opt/claude-code, with the Proxy chosen
 # in iSH's Settings: None, or HTTPS with an optional exit region check
-# (ish-agent-proxy).
+# (ish-agent-proxy), and an independent or Codex's global memory.
+# ipinfo prints the proxy's exit without starting Claude.
 # --version and --help reach no server: they run as they are.
 
 claude=/opt/claude-code/bin/claude
@@ -34,10 +35,17 @@ if [ -e "$config" ]; then
     esac
 fi
 
-# Claude's Proxy in iSH's Settings, Codex's too (ish-agent-proxy): None, or
-# HTTPS with an optional exit region check, its URL in proxy
-agent=claude agent_name=Claude
+# An independent global CLAUDE.md, or Codex's current global memory.
+agent=claude
+. /usr/libexec/ish-agent-memory || exit 1
+
+# Claude's Proxy in iSH's Settings (ish-agent-proxy): None, or HTTPS with an
+# optional exit region check, its URL in proxy
+agent_name=Claude
 . /usr/libexec/ish-agent-proxy
+if [ "$1" = ipinfo ]; then
+    exit 0
+fi
 if [ -n "$proxy" ]; then
     # Claude's alone: the commands of its Bash tool go out without it
     # (claude-bash-env, which Claude Code runs ahead of each), and its MCP

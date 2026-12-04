@@ -1,0 +1,173 @@
+# Installed by the iSH app, which rewrites this file when it updates the root.
+# Sourced with agent=claude or agent=codex. Each agent has an imported memory of
+# its own and can use the other's live guest file instead. Switching back to an
+# independent memory restores the file put aside when sharing began.
+
+ish_sync_agent_memory() {
+    local agent directory filename target other setting share_setting share default_share name
+    local backup state mark first generated imported_state checksum_state imported previous configured temporary
+    agent=$1
+    case $agent in
+        claude)
+            name=Claude
+            directory=$HOME/.claude
+            filename=CLAUDE.md
+            other=${CODEX_HOME:-$HOME/.codex}/AGENTS.md
+            setting=/proc/ish/defaults/claude_memory
+            share_setting=/proc/ish/defaults/claude_use_codex_memory
+            default_share=false
+            mark='<!-- Written by claude-wrapper from Codex global memory: edit ~/.codex/AGENTS.md -->'
+            ;;
+        codex)
+            name=Codex
+            directory=${CODEX_HOME:-$HOME/.codex}
+            filename=AGENTS.md
+            other=$HOME/.claude/CLAUDE.md
+            setting=/proc/ish/defaults/codex_memory
+            share_setting=/proc/ish/defaults/codex_use_claude_memory
+            default_share=true
+            mark='<!-- Written by codex-wrapper at each start from ~/.claude/CLAUDE.md: edit that one -->'
+            ;;
+        *) return 1 ;;
+    esac
+    target=$directory/$filename
+    backup=$directory/.ish-independent-$filename
+    state=$directory/.ish-sharing-memory
+
+    share=$default_share
+    if [ -e "$share_setting" ]; then
+        share=$(jq -r . "$share_setting") || return 1
+    fi
+    case $share in
+        true|false) ;;
+        *) echo "$agent: $share_setting is $share, not true or false" >&2; return 1 ;;
+    esac
+    if [ "$agent" = codex ] && [ -e /proc/ish/defaults/claude_use_codex_memory ]; then
+        if [ "$(jq -r . /proc/ish/defaults/claude_use_codex_memory)" = true ]; then
+            share=false
+        fi
+    fi
+
+    if [ "$share" = true ]; then
+        # The other side is independent when this one shares. Restore it first,
+        # in case the choice was just reversed and its generated file is stale.
+        case $agent in
+            claude) ish_sync_agent_memory codex || return 1 ;;
+            codex) ish_sync_agent_memory claude || return 1 ;;
+        esac
+    fi
+
+    first=$(head -n 1 "$target" 2>/dev/null)
+    generated=false
+    if [ "$first" = "$mark" ]; then
+        generated=true
+    fi
+    if [ "$share" = true ]; then
+        mkdir -p "$directory" || return 1
+        if [ ! -f "$state" ]; then
+            if [ -e "$target" ] && [ "$generated" = false ]; then
+                if [ -e "$backup" ]; then
+                    echo "$agent: cannot preserve $target: $backup already exists" >&2
+                    return 1
+                fi
+                mv "$target" "$backup" || return 1
+            fi
+            : > "$state" || return 1
+        fi
+    elif [ -f "$state" ] || [ "$generated" = true ]; then
+        rm -f "$target"
+        if [ -f "$backup" ]; then
+            mv "$backup" "$target" || return 1
+        fi
+        rm -f "$state"
+    fi
+
+    if [ "$share" = true ]; then
+        if [ -f "$other" ]; then
+            temporary=$(mktemp "$target.XXXXXX") || return 1
+            if [ "$agent" = codex ]; then
+                # Codex reads no Claude-style @~/path imports: expand them.
+                if ! awk -v home="$HOME" -v mark="$mark" '
+                        BEGIN { print mark }
+                        /^@~\// {
+                            path = home substr($0, 3)
+                            while ((status = (getline line < path)) > 0)
+                                print line
+                            if (status < 0) {
+                                print "codex: could not read memory import: " path > "/dev/stderr"
+                                exit 1
+                            }
+                            close(path)
+                            next
+                        }
+                        { print }' "$other" > "$temporary"; then
+                    rm -f "$temporary"
+                    return 1
+                fi
+            else
+                {
+                    printf '%s\n' "$mark"
+                    cat "$other"
+                } > "$temporary" || { rm -f "$temporary"; return 1; }
+            fi
+            if cmp -s "$temporary" "$target"; then
+                rm -f "$temporary"
+            else
+                mv "$temporary" "$target" || return 1
+            fi
+        else
+            rm -f "$target"
+        fi
+        return 0
+    fi
+
+    # Settings' independent import: {"name": ..., "content": <base64>}. Once
+    # edited in the guest, a file is not overwritten by a later import.
+    imported_state=$directory/.ish-imported-memory
+    checksum_state=$directory/.ish-imported-memory.cksum
+    configured=0
+    imported=
+    if [ -e "$setting" ]; then
+        configured=1
+        imported=$(jq -r .content "$setting") || return 1
+    fi
+    previous=$(cat "$imported_state" 2>/dev/null)
+
+    if [ "$configured" -eq 0 ]; then
+        [ -f "$imported_state" ] || return 0
+        if [ -f "$target" ] && { [ ! -f "$checksum_state" ] || [ "$(cksum < "$target")" != "$(cat "$checksum_state")" ]; }; then
+            echo "iSH: $name memory was removed in Settings, but the modified guest copy was preserved" >&2
+        else
+            rm -f "$target"
+        fi
+        rm -f "$imported_state" "$checksum_state"
+        return 0
+    fi
+
+    if [ -f "$imported_state" ] && [ "$imported" = "$previous" ] && [ -e "$target" ]; then
+        return 0
+    fi
+
+    mkdir -p "$directory" || return 1
+    if [ -e "$target" ]; then
+        if [ ! -f "$checksum_state" ] || [ "$(cksum < "$target")" != "$(cat "$checksum_state")" ]; then
+            echo "iSH: imported $name memory was not applied because the guest copy was modified" >&2
+            printf '%s\n' "$imported" > "$imported_state"
+            return 0
+        fi
+    fi
+
+    temporary=$directory/.$filename.ish.$$
+    if printf '%s' "$imported" | base64 -d > "$temporary"; then
+        mv "$temporary" "$target" || return 1
+        cksum < "$target" > "$checksum_state"
+    else
+        rm -f "$temporary"
+        echo "iSH: imported $name memory could not be decoded" >&2
+        return 1
+    fi
+    printf '%s\n' "$imported" > "$imported_state"
+}
+
+ish_sync_agent_memory "$agent"
+unset -f ish_sync_agent_memory

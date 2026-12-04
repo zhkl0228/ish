@@ -86,10 +86,18 @@ extern const int kDefaultFontSize;
 // claudeProxy; nil not chosen yet, which claude-wrapper and Settings take as
 // HTTPS when a claudeProxy is set (as it was before there was a choice)
 @property (nullable) NSNumber *claudeNoProxy;
-// The imported CLAUDE.md, its name and its content in base64 in one value
-// ({"name": ..., "content": ...}), so that the guest (/proc/ish/defaults/
-// claude_memory) changes or removes both at once
+@property (nullable) NSString *codexProxy;
+@property (nullable) NSString *codexProxyRegion;
+// Codex's Proxy, independently of Claude's; nil not chosen yet
+@property (nullable) NSNumber *codexNoProxy;
+// The imported memories, each name and base64 content in one value
+// ({"name": ..., "content": ...}), so the guest changes or removes both at once
 @property (nullable) NSDictionary<NSString *, NSString *> *claudeMemory;
+@property (nullable) NSDictionary<NSString *, NSString *> *codexMemory;
+// Claude defaults to independent and Codex defaults to Claude's memory. The
+// Settings actions keep the two sharing choices from being enabled together.
+@property BOOL claudeUsesCodexMemory;
+@property BOOL codexUsesClaudeMemory;
 
 + (instancetype)shared;
 

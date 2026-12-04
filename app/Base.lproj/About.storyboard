@@ -318,7 +318,7 @@
                                     </tableViewCell>
                                 </cells>
                             </tableViewSection>
-                            <tableViewSection headerTitle="Claude" footerTitle="Claude starts once its Proxy is chosen: None, or an HTTPS CONNECT proxy. Leave Region blank to display the exit, or enter an IPinfo region to require a match. An imported Global Memory becomes ~/.claude/CLAUDE.md when a shell starts; a CLAUDE.md changed there (by Claude&apos;s # or /memory) is kept instead, until it is deleted." id="cLd-Se-ct1">
+                            <tableViewSection headerTitle="Claude" footerTitle="None uses the device network; HTTPS uses a CONNECT proxy. Region optionally requires an IPinfo match. claude ipinfo prints the exit and exits. Import an independent Global Memory, or use Codex&apos;s." id="cLd-Se-ct1">
                                 <cells>
                                     <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="cLd-Pm-de1" userLabel="Claude Proxy Mode">
                                         <rect key="frame" x="0.0" y="620.5" width="320" height="43.5"/>
@@ -416,6 +416,35 @@
                                             </constraints>
                                         </tableViewCellContentView>
                                     </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="cLd-Us-cm1" userLabel="Claude Use Codex Memory">
+                                        <rect key="frame" x="0.0" y="751" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="cLd-Us-cm1" id="cLd-Us-cm2">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" horizontalHuggingPriority="1000" insetsLayoutMarginsFromSafeArea="NO" text="Use Codex Memory" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="cLd-Us-cm3">
+                                                    <rect key="frame" x="16" y="11.5" width="151" height="21"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <switch opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" contentHorizontalAlignment="center" contentVerticalAlignment="center" on="NO" translatesAutoresizingMaskIntoConstraints="NO" id="cLd-Us-cm4">
+                                                    <rect key="frame" x="255" y="6.5" width="51" height="31"/>
+                                                    <connections>
+                                                        <action selector="claudeUsesCodexMemoryChanged:" destination="yJz-O7-jlW" eventType="valueChanged" id="cLd-Us-cm5"/>
+                                                    </connections>
+                                                </switch>
+                                            </subviews>
+                                            <constraints>
+                                                <constraint firstItem="cLd-Us-cm4" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="cLd-Us-cm3" secondAttribute="trailing" constant="8" symbolic="YES" id="cLd-Us-cm6"/>
+                                                <constraint firstItem="cLd-Us-cm3" firstAttribute="leading" secondItem="cLd-Us-cm2" secondAttribute="leadingMargin" id="cLd-Us-cm7"/>
+                                                <constraint firstItem="cLd-Us-cm4" firstAttribute="centerY" secondItem="cLd-Us-cm2" secondAttribute="centerY" id="cLd-Us-cm8"/>
+                                                <constraint firstAttribute="trailingMargin" secondItem="cLd-Us-cm4" secondAttribute="trailing" id="cLd-Us-cm9"/>
+                                                <constraint firstItem="cLd-Us-cm3" firstAttribute="centerY" secondItem="cLd-Us-cm2" secondAttribute="centerY" id="cLd-Us-c10"/>
+                                            </constraints>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
                                     <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="default" accessoryType="disclosureIndicator" indentationWidth="10" textLabel="cLd-Mt-x12" detailTextLabel="cLd-Md-x13" style="IBUITableViewCellStyleSubtitle" id="cLd-Mm-xy2" userLabel="Claude Global Memory">
                                         <rect key="frame" x="0.0" y="751" width="320" height="43.5"/>
                                         <autoresizingMask key="autoresizingMask"/>
@@ -448,6 +477,176 @@
                                             <autoresizingMask key="autoresizingMask"/>
                                             <subviews>
                                                 <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="Remove Imported Memory" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="cLd-Rt-x15">
+                                                    <rect key="frame" x="8" y="0.0" width="304" height="43.5"/>
+                                                    <autoresizingMask key="autoresizingMask"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <color key="textColor" systemColor="systemRedColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                            </subviews>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
+                                </cells>
+                            </tableViewSection>
+                            <tableViewSection headerTitle="Codex" footerTitle="None uses the device network; HTTPS uses a CONNECT proxy. Region optionally requires an IPinfo match. codex ipinfo prints the exit and exits. Import an independent Global Memory, or use Claude&apos;s (the default)." id="cDx-Se-ct1">
+                                <cells>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="cDx-Pm-de1" userLabel="Codex Proxy Mode">
+                                        <rect key="frame" x="0.0" y="838" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="cDx-Pm-de1" id="cDx-Pm-de2">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" horizontalHuggingPriority="1000" insetsLayoutMarginsFromSafeArea="NO" text="Proxy" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="cDx-Pm-de3">
+                                                    <rect key="frame" x="16" y="11.5" width="44" height="21"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <segmentedControl opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="left" contentVerticalAlignment="top" segmentControlStyle="plain" translatesAutoresizingMaskIntoConstraints="NO" id="cDx-Pm-de4">
+                                                    <rect key="frame" x="172" y="6" width="132" height="32"/>
+                                                    <segments>
+                                                        <segment title="None"/>
+                                                        <segment title="HTTPS"/>
+                                                    </segments>
+                                                    <connections>
+                                                        <action selector="codexProxyModeChanged:" destination="yJz-O7-jlW" eventType="valueChanged" id="cDx-Pm-de5"/>
+                                                    </connections>
+                                                </segmentedControl>
+                                            </subviews>
+                                            <constraints>
+                                                <constraint firstAttribute="trailingMargin" secondItem="cDx-Pm-de4" secondAttribute="trailing" id="cDx-Pm-de6"/>
+                                                <constraint firstItem="cDx-Pm-de4" firstAttribute="centerY" secondItem="cDx-Pm-de2" secondAttribute="centerY" id="cDx-Pm-de7"/>
+                                                <constraint firstItem="cDx-Pm-de3" firstAttribute="leading" secondItem="cDx-Pm-de2" secondAttribute="leadingMargin" id="cDx-Pm-de8"/>
+                                                <constraint firstItem="cDx-Pm-de3" firstAttribute="centerY" secondItem="cDx-Pm-de2" secondAttribute="centerY" id="cDx-Pm-de9"/>
+                                            </constraints>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="cDx-Pr-xy1" userLabel="Codex HTTPS Proxy">
+                                        <rect key="frame" x="0.0" y="881.5" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="cDx-Pr-xy1" id="cDx-Pc-xy2">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" horizontalHuggingPriority="1000" insetsLayoutMarginsFromSafeArea="NO" text="URL" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="cDx-Pl-xy3">
+                                                    <rect key="frame" x="16" y="11.5" width="34" height="21"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <textField opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="left" contentVerticalAlignment="center" placeholder="https://user:password@host:port" adjustsFontSizeToFit="NO" minimumFontSize="10" translatesAutoresizingMaskIntoConstraints="NO" id="cDx-Pf-xy4">
+                                                    <rect key="frame" x="62" y="13" width="242" height="18"/>
+                                                    <fontDescription key="fontDescription" name="Menlo-Regular" family="Menlo" pointSize="12"/>
+                                                    <textInputTraits key="textInputTraits" autocorrectionType="no" spellCheckingType="no" keyboardType="URL" returnKeyType="done" smartDashesType="no" smartInsertDeleteType="no" smartQuotesType="no"/>
+                                                    <connections>
+                                                        <action selector="codexProxyChanged:" destination="yJz-O7-jlW" eventType="editingDidEnd" id="cDx-Pa-xy5"/>
+                                                        <action selector="textBoxSubmit:" destination="yJz-O7-jlW" eventType="primaryActionTriggered" id="cDx-Pb-xy6"/>
+                                                    </connections>
+                                                </textField>
+                                            </subviews>
+                                            <constraints>
+                                                <constraint firstAttribute="trailingMargin" secondItem="cDx-Pf-xy4" secondAttribute="trailing" id="cDx-Pc-xy7"/>
+                                                <constraint firstItem="cDx-Pf-xy4" firstAttribute="centerY" secondItem="cDx-Pc-xy2" secondAttribute="centerY" id="cDx-Pc-xy8"/>
+                                                <constraint firstItem="cDx-Pl-xy3" firstAttribute="leading" secondItem="cDx-Pc-xy2" secondAttribute="leadingMargin" id="cDx-Pc-xy9"/>
+                                                <constraint firstItem="cDx-Pf-xy4" firstAttribute="leading" secondItem="cDx-Pl-xy3" secondAttribute="trailing" constant="12" id="cDx-Pc-x10"/>
+                                                <constraint firstItem="cDx-Pl-xy3" firstAttribute="centerY" secondItem="cDx-Pc-xy2" secondAttribute="centerY" id="cDx-Pc-x11"/>
+                                            </constraints>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="cDx-Pr-ry1" userLabel="Codex Proxy Region">
+                                        <rect key="frame" x="0.0" y="925" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="cDx-Pr-ry1" id="cDx-Pc-ry2">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" horizontalHuggingPriority="1000" insetsLayoutMarginsFromSafeArea="NO" text="Region" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="cDx-Pl-ry3">
+                                                    <rect key="frame" x="16" y="11.5" width="52" height="21"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <textField opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="left" contentVerticalAlignment="center" placeholder="Optional" adjustsFontSizeToFit="NO" minimumFontSize="10" translatesAutoresizingMaskIntoConstraints="NO" id="cDx-Pf-ry4">
+                                                    <rect key="frame" x="80" y="13" width="224" height="18"/>
+                                                    <fontDescription key="fontDescription" name="Menlo-Regular" family="Menlo" pointSize="12"/>
+                                                    <textInputTraits key="textInputTraits" autocorrectionType="no" spellCheckingType="no" returnKeyType="done" smartDashesType="no" smartInsertDeleteType="no" smartQuotesType="no"/>
+                                                    <connections>
+                                                        <action selector="codexProxyRegionChanged:" destination="yJz-O7-jlW" eventType="editingDidEnd" id="cDx-Pa-ry5"/>
+                                                        <action selector="textBoxSubmit:" destination="yJz-O7-jlW" eventType="primaryActionTriggered" id="cDx-Pb-ry6"/>
+                                                    </connections>
+                                                </textField>
+                                            </subviews>
+                                            <constraints>
+                                                <constraint firstAttribute="trailingMargin" secondItem="cDx-Pf-ry4" secondAttribute="trailing" id="cDx-Pc-ry7"/>
+                                                <constraint firstItem="cDx-Pf-ry4" firstAttribute="centerY" secondItem="cDx-Pc-ry2" secondAttribute="centerY" id="cDx-Pc-ry8"/>
+                                                <constraint firstItem="cDx-Pl-ry3" firstAttribute="leading" secondItem="cDx-Pc-ry2" secondAttribute="leadingMargin" id="cDx-Pc-ry9"/>
+                                                <constraint firstItem="cDx-Pf-ry4" firstAttribute="leading" secondItem="cDx-Pl-ry3" secondAttribute="trailing" constant="12" id="cDx-Pc-r10"/>
+                                                <constraint firstItem="cDx-Pl-ry3" firstAttribute="centerY" secondItem="cDx-Pc-ry2" secondAttribute="centerY" id="cDx-Pc-r11"/>
+                                            </constraints>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="cDx-Us-cm1" userLabel="Codex Use Claude Memory">
+                                        <rect key="frame" x="0.0" y="968.5" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="cDx-Us-cm1" id="cDx-Us-cm2">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" horizontalHuggingPriority="1000" insetsLayoutMarginsFromSafeArea="NO" text="Use Claude Memory" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="cDx-Us-cm3">
+                                                    <rect key="frame" x="16" y="11.5" width="151" height="21"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <switch opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" contentHorizontalAlignment="center" contentVerticalAlignment="center" on="YES" translatesAutoresizingMaskIntoConstraints="NO" id="cDx-Us-cm4">
+                                                    <rect key="frame" x="255" y="6.5" width="51" height="31"/>
+                                                    <connections>
+                                                        <action selector="codexUsesClaudeMemoryChanged:" destination="yJz-O7-jlW" eventType="valueChanged" id="cDx-Us-cm5"/>
+                                                    </connections>
+                                                </switch>
+                                            </subviews>
+                                            <constraints>
+                                                <constraint firstItem="cDx-Us-cm4" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="cDx-Us-cm3" secondAttribute="trailing" constant="8" symbolic="YES" id="cDx-Us-cm6"/>
+                                                <constraint firstItem="cDx-Us-cm3" firstAttribute="leading" secondItem="cDx-Us-cm2" secondAttribute="leadingMargin" id="cDx-Us-cm7"/>
+                                                <constraint firstItem="cDx-Us-cm4" firstAttribute="centerY" secondItem="cDx-Us-cm2" secondAttribute="centerY" id="cDx-Us-cm8"/>
+                                                <constraint firstAttribute="trailingMargin" secondItem="cDx-Us-cm4" secondAttribute="trailing" id="cDx-Us-cm9"/>
+                                                <constraint firstItem="cDx-Us-cm3" firstAttribute="centerY" secondItem="cDx-Us-cm2" secondAttribute="centerY" id="cDx-Us-c10"/>
+                                            </constraints>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="default" accessoryType="disclosureIndicator" indentationWidth="10" textLabel="cDx-Mt-x12" detailTextLabel="cDx-Md-x13" style="IBUITableViewCellStyleSubtitle" id="cDx-Mm-xy2" userLabel="Codex Global Memory">
+                                        <rect key="frame" x="0.0" y="1012" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="cDx-Mm-xy2" id="cDx-Mc-x14">
+                                            <rect key="frame" x="0.0" y="0.0" width="286" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="Global Memory" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="cDx-Mt-x12">
+                                                    <rect key="frame" x="16" y="5" width="69" height="14"/>
+                                                    <autoresizingMask key="autoresizingMask"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="Not imported" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="cDx-Md-x13">
+                                                    <rect key="frame" x="16" y="23" width="42" height="12"/>
+                                                    <autoresizingMask key="autoresizingMask"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="12"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                            </subviews>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="default" indentationWidth="10" textLabel="cDx-Rt-x15" style="IBUITableViewCellStyleDefault" id="cDx-Rm-xy3" userLabel="Remove Codex Global Memory">
+                                        <rect key="frame" x="0.0" y="1055.5" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="cDx-Rm-xy3" id="cDx-Rc-x16">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="Remove Imported Memory" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="cDx-Rt-x15">
                                                     <rect key="frame" x="8" y="0.0" width="304" height="43.5"/>
                                                     <autoresizingMask key="autoresizingMask"/>
                                                     <fontDescription key="fontDescription" type="system" pointSize="17"/>
@@ -578,12 +777,21 @@
                         <outlet property="bootCommandField" destination="bKw-tV-nX1" id="MVz-gk-QE7"/>
                         <outlet property="capsLockMappingCell" destination="31N-0g-RhF" id="UjF-21-3df"/>
                         <outlet property="claudeMemoryCell" destination="cLd-Mm-xy2" id="cLd-Mo-x17"/>
+                        <outlet property="claudeUsesCodexMemorySwitch" destination="cLd-Us-cm4" id="cLd-Us-out1"/>
+                        <outlet property="codexMemoryCell" destination="cDx-Mm-xy2" id="cDx-Mo-x17"/>
+                        <outlet property="removeCodexMemoryCell" destination="cDx-Rm-xy3" id="cDx-Ro-x19"/>
+                        <outlet property="codexUsesClaudeMemorySwitch" destination="cDx-Us-cm4" id="cDx-Us-out1"/>
                         <outlet property="jitCell" destination="jIt-Cl-xy1" id="jIt-Co-x04"/>
                         <outlet property="claudeProxyRegionCell" destination="cLd-Pr-ry1" id="cLd-Pr-out1"/>
                         <outlet property="claudeProxyRegionField" destination="cLd-Pf-ry4" id="cLd-Pr-out2"/>
                         <outlet property="claudeProxyField" destination="cLd-Pf-xy4" id="cLd-Po-x18"/>
                         <outlet property="claudeProxyCell" destination="cLd-Pr-xy1" id="cLd-Pm-d10"/>
                         <outlet property="claudeProxyModeControl" destination="cLd-Pm-de4" id="cLd-Pm-d11"/>
+                        <outlet property="codexProxyRegionCell" destination="cDx-Pr-ry1" id="cDx-Pr-out1"/>
+                        <outlet property="codexProxyRegionField" destination="cDx-Pf-ry4" id="cDx-Pr-out2"/>
+                        <outlet property="codexProxyField" destination="cDx-Pf-xy4" id="cDx-Po-x18"/>
+                        <outlet property="codexProxyCell" destination="cDx-Pr-xy1" id="cDx-Pm-d10"/>
+                        <outlet property="codexProxyModeControl" destination="cDx-Pm-de4" id="cDx-Pm-d11"/>
                         <outlet property="removeClaudeMemoryCell" destination="cLd-Rm-xy3" id="cLd-Ro-x19"/>
                         <outlet property="disableDimmingSwitch" destination="cPj-sQ-qsh" id="Kjp-xA-A0Y"/>
                         <outlet property="exportContainerCell" destination="OIE-9g-Btx" id="qxo-l5-0Mq"/>

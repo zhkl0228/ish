@@ -30,8 +30,17 @@
 @property (weak, nonatomic) IBOutlet UITextField *claudeProxyField;
 @property (weak, nonatomic) IBOutlet UITableViewCell *claudeProxyRegionCell;
 @property (weak, nonatomic) IBOutlet UITextField *claudeProxyRegionField;
+@property (weak, nonatomic) IBOutlet UISegmentedControl *codexProxyModeControl;
+@property (weak, nonatomic) IBOutlet UITableViewCell *codexProxyCell;
+@property (weak, nonatomic) IBOutlet UITextField *codexProxyField;
+@property (weak, nonatomic) IBOutlet UITableViewCell *codexProxyRegionCell;
+@property (weak, nonatomic) IBOutlet UITextField *codexProxyRegionField;
+@property (weak, nonatomic) IBOutlet UISwitch *claudeUsesCodexMemorySwitch;
+@property (weak, nonatomic) IBOutlet UISwitch *codexUsesClaudeMemorySwitch;
 @property (weak, nonatomic) IBOutlet UITableViewCell *claudeMemoryCell;
 @property (weak, nonatomic) IBOutlet UITableViewCell *removeClaudeMemoryCell;
+@property (weak, nonatomic) IBOutlet UITableViewCell *codexMemoryCell;
+@property (weak, nonatomic) IBOutlet UITableViewCell *removeCodexMemoryCell;
 @property (weak, nonatomic) IBOutlet UITableViewCell *jitCell;
 
 @property (weak, nonatomic) IBOutlet UITableViewCell *sendFeedback;
@@ -52,19 +61,31 @@
 
 // What keyboardMoved: added to the table's bottom inset
 @property CGFloat keyboardInset;
+@property BOOL importingCodexMemory;
 
 @end
 
-// The segments of Claude's Proxy, as About.storyboard orders them
-static const NSInteger kClaudeProxyNone = 0;
-static const NSInteger kClaudeProxyHTTPS = 1;
+// The segments of an agent's Proxy, as About.storyboard orders them
+static const NSInteger kAgentProxyNone = 0;
+static const NSInteger kAgentProxyHTTPS = 1;
 
-// Claude's Proxy as chosen (UserPreferences' claudeNoProxy), or no segment
-static NSInteger ClaudeProxyMode(void) {
-    NSNumber *noProxy = UserPreferences.shared.claudeNoProxy;
+// An agent's Proxy as chosen, or no segment; a URL without a choice is HTTPS
+static NSInteger AgentProxyMode(NSNumber *noProxy, NSString *proxy) {
     if (noProxy == nil)
-        return UserPreferences.shared.claudeProxy != nil ? kClaudeProxyHTTPS : UISegmentedControlNoSegment;
-    return noProxy.boolValue ? kClaudeProxyNone : kClaudeProxyHTTPS;
+        return proxy != nil ? kAgentProxyHTTPS : UISegmentedControlNoSegment;
+    return noProxy.boolValue ? kAgentProxyNone : kAgentProxyHTTPS;
+}
+
+static NSInteger ClaudeProxyMode(void) {
+    return AgentProxyMode(UserPreferences.shared.claudeNoProxy, UserPreferences.shared.claudeProxy);
+}
+
+static NSInteger CodexProxyMode(void) {
+    return AgentProxyMode(UserPreferences.shared.codexNoProxy, UserPreferences.shared.codexProxy);
+}
+
+static BOOL CodexUsesClaudeMemory(void) {
+    return !UserPreferences.shared.claudeUsesCodexMemory && UserPreferences.shared.codexUsesClaudeMemory;
 }
 
 @implementation AboutViewController
@@ -94,7 +115,7 @@ static NSInteger ClaudeProxyMode(void) {
                           [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
                           [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"], built];
 
-    [UserPreferences.shared observe:@[@"capsLockMapping", @"fontSize", @"launchCommand", @"bootCommand", @"claudeProxy", @"claudeProxyRegion", @"claudeNoProxy", @"claudeMemory"]
+    [UserPreferences.shared observe:@[@"capsLockMapping", @"fontSize", @"launchCommand", @"bootCommand", @"claudeProxy", @"claudeProxyRegion", @"claudeNoProxy", @"codexProxy", @"codexProxyRegion", @"codexNoProxy", @"claudeMemory", @"codexMemory", @"claudeUsesCodexMemory", @"codexUsesClaudeMemory"]
                             options:0 owner:self usingBlock:^(typeof(self) self) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self _updateUI];
@@ -132,15 +153,30 @@ static NSInteger ClaudeProxyMode(void) {
     self.disableDimmingSwitch.on = UserPreferences.shared.shouldDisableDimming;
     self.launchCommandField.text = [UserPreferences.shared.launchCommand componentsJoinedByString:@" "];
     self.bootCommandField.text = [UserPreferences.shared.bootCommand componentsJoinedByString:@" "];
-    NSInteger proxyMode = ClaudeProxyMode();
-    self.claudeProxyModeControl.selectedSegmentIndex = proxyMode;
-    self.claudeProxyCell.hidden = proxyMode != kClaudeProxyHTTPS;
+    NSInteger claudeProxyMode = ClaudeProxyMode();
+    self.claudeProxyModeControl.selectedSegmentIndex = claudeProxyMode;
+    self.claudeProxyCell.hidden = claudeProxyMode != kAgentProxyHTTPS;
     self.claudeProxyRegionCell.hidden = self.claudeProxyCell.hidden;
     if (!self.claudeProxyRegionField.isFirstResponder)
         self.claudeProxyRegionField.text = UserPreferences.shared.claudeProxyRegion;
     self.claudeProxyField.text = UserPreferences.shared.claudeProxy;
+    NSInteger codexProxyMode = CodexProxyMode();
+    self.codexProxyModeControl.selectedSegmentIndex = codexProxyMode;
+    self.codexProxyCell.hidden = codexProxyMode != kAgentProxyHTTPS;
+    self.codexProxyRegionCell.hidden = self.codexProxyCell.hidden;
+    if (!self.codexProxyRegionField.isFirstResponder)
+        self.codexProxyRegionField.text = UserPreferences.shared.codexProxyRegion;
+    self.codexProxyField.text = UserPreferences.shared.codexProxy;
+    BOOL claudeUsesCodexMemory = UserPreferences.shared.claudeUsesCodexMemory;
+    BOOL codexUsesClaudeMemory = CodexUsesClaudeMemory();
+    self.claudeUsesCodexMemorySwitch.on = claudeUsesCodexMemory;
+    self.codexUsesClaudeMemorySwitch.on = codexUsesClaudeMemory;
+    self.claudeMemoryCell.hidden = claudeUsesCodexMemory;
+    self.codexMemoryCell.hidden = codexUsesClaudeMemory;
     self.claudeMemoryCell.detailTextLabel.text = UserPreferences.shared.claudeMemory[@"name"] ?: @"Not imported";
-    self.removeClaudeMemoryCell.hidden = UserPreferences.shared.claudeMemory == nil;
+    self.codexMemoryCell.detailTextLabel.text = UserPreferences.shared.codexMemory[@"name"] ?: @"Not imported";
+    self.removeClaudeMemoryCell.hidden = claudeUsesCodexMemory || UserPreferences.shared.claudeMemory == nil;
+    self.removeCodexMemoryCell.hidden = codexUsesClaudeMemory || UserPreferences.shared.codexMemory == nil;
     self.jitCell.detailTextLabel.text = BuiltinJIT.shared.translating ? @"Translating" : BuiltinJIT.shared.status;
 
     self.upgradeApkCell.userInteractionEnabled = FsNeedsRepositoryUpdate();
@@ -164,6 +200,10 @@ static NSInteger ClaudeProxyMode(void) {
         [self importClaudeMemory];
     } else if (cell == self.removeClaudeMemoryCell) {
         [self confirmRemoveClaudeMemory];
+    } else if (cell == self.codexMemoryCell) {
+        [self importCodexMemory];
+    } else if (cell == self.removeCodexMemoryCell) {
+        [self confirmRemoveCodexMemory];
     } else if (cell == self.jitCell) {
         [self.navigationController pushViewController:[BuiltinJITViewController new] animated:YES];
     } else if (cell == self.exportContainerCell) {
@@ -189,9 +229,17 @@ static NSInteger ClaudeProxyMode(void) {
     UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
     if (cell == self.upgradeApkCell && !FsIsManaged())
         return 0;
-    if (cell == self.removeClaudeMemoryCell && UserPreferences.shared.claudeMemory == nil)
+    if (cell == self.claudeMemoryCell && UserPreferences.shared.claudeUsesCodexMemory)
         return 0;
-    if ((cell == self.claudeProxyCell || cell == self.claudeProxyRegionCell) && ClaudeProxyMode() != kClaudeProxyHTTPS)
+    if (cell == self.codexMemoryCell && CodexUsesClaudeMemory())
+        return 0;
+    if (cell == self.removeClaudeMemoryCell && (UserPreferences.shared.claudeUsesCodexMemory || UserPreferences.shared.claudeMemory == nil))
+        return 0;
+    if (cell == self.removeCodexMemoryCell && (CodexUsesClaudeMemory() || UserPreferences.shared.codexMemory == nil))
+        return 0;
+    if ((cell == self.claudeProxyCell || cell == self.claudeProxyRegionCell) && ClaudeProxyMode() != kAgentProxyHTTPS)
+        return 0;
+    if ((cell == self.codexProxyCell || cell == self.codexProxyRegionCell) && CodexProxyMode() != kAgentProxyHTTPS)
         return 0;
     return [super tableView:tableView heightForRowAtIndexPath:indexPath];
 }
@@ -228,7 +276,7 @@ static const NSInteger kFilesystemsSection = 2;
 
 // UITableViewController keeps the field being edited above the keyboard, but
 // not presented as a form sheet on a large screen (an unfolded foldable, an
-// iPad): the keyboard covered the rows at the bottom, the Claude proxy among
+// iPad): the keyboard covered the rows at the bottom, the agent proxies among
 // them. What of the table the keyboard still covers is added to its bottom
 // inset, and the field is scrolled into view.
 - (void)keyboardMoved:(NSNotification *)notification {
@@ -247,7 +295,7 @@ static const NSInteger kFilesystemsSection = 2;
     contentInset.bottom += inset - self.keyboardInset;
     self.tableView.contentInset = contentInset;
     self.keyboardInset = inset;
-    for (UITextField *field in @[self.claudeProxyField, self.claudeProxyRegionField, self.launchCommandField, self.bootCommandField]) {
+    for (UITextField *field in @[self.claudeProxyField, self.claudeProxyRegionField, self.codexProxyField, self.codexProxyRegionField, self.launchCommandField, self.bootCommandField]) {
         if (field.isFirstResponder)
             [self.tableView scrollRectToVisible:[self.tableView convertRect:field.bounds fromView:field] animated:YES];
     }
@@ -285,18 +333,57 @@ static const NSInteger kFilesystemsSection = 2;
 // given the keyboard to type one.
 - (IBAction)claudeProxyModeChanged:(id)sender {
     [self.view endEditing:YES];
-    BOOL none = self.claudeProxyModeControl.selectedSegmentIndex == kClaudeProxyNone;
+    BOOL none = self.claudeProxyModeControl.selectedSegmentIndex == kAgentProxyNone;
     UserPreferences.shared.claudeNoProxy = @(none);
     [self _updateUI];
     if (!none && UserPreferences.shared.claudeProxy == nil)
         [self.claudeProxyField becomeFirstResponder];
 }
 
-// A CLAUDE.md is text, of a few KB: the import is stored base64 in the
+- (IBAction)codexProxyChanged:(id)sender {
+    UserPreferences.shared.codexProxy = self.codexProxyField.text;
+}
+
+- (IBAction)codexProxyRegionChanged:(UITextField *)sender {
+    UserPreferences.shared.codexProxyRegion = [sender.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+- (IBAction)codexProxyModeChanged:(id)sender {
+    [self.view endEditing:YES];
+    BOOL none = self.codexProxyModeControl.selectedSegmentIndex == kAgentProxyNone;
+    UserPreferences.shared.codexNoProxy = @(none);
+    [self _updateUI];
+    if (!none && UserPreferences.shared.codexProxy == nil)
+        [self.codexProxyField becomeFirstResponder];
+}
+
+- (IBAction)claudeUsesCodexMemoryChanged:(id)sender {
+    if (self.claudeUsesCodexMemorySwitch.on)
+        UserPreferences.shared.codexUsesClaudeMemory = NO;
+    UserPreferences.shared.claudeUsesCodexMemory = self.claudeUsesCodexMemorySwitch.on;
+}
+
+- (IBAction)codexUsesClaudeMemoryChanged:(id)sender {
+    if (self.codexUsesClaudeMemorySwitch.on)
+        UserPreferences.shared.claudeUsesCodexMemory = NO;
+    UserPreferences.shared.codexUsesClaudeMemory = self.codexUsesClaudeMemorySwitch.on;
+}
+
+// A global memory is text, of a few KB: the import is stored base64 in the
 // defaults, which stop keeping a value past 4 MB
-static const long long kClaudeMemoryMaxBytes = 1024 * 1024;
+static const long long kAgentMemoryMaxBytes = 1024 * 1024;
 
 - (void)importClaudeMemory {
+    self.importingCodexMemory = NO;
+    [self pickGlobalMemory];
+}
+
+- (void)importCodexMemory {
+    self.importingCodexMemory = YES;
+    [self pickGlobalMemory];
+}
+
+- (void)pickGlobalMemory {
     // a copy, as an import; markdown, which has no constant, by its extension
     // (nil only for an extension that is no valid one)
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
@@ -317,11 +404,11 @@ static const long long kClaudeMemoryMaxBytes = 1024 * 1024;
     NSURL *url = urls.firstObject;
     NSNumber *size;
     [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
-    if (size.longLongValue > kClaudeMemoryMaxBytes) {
-        [self showImportFailure:[NSString stringWithFormat:@"%@ is %@; a CLAUDE.md of at most %@ can be imported.",
+    if (size.longLongValue > kAgentMemoryMaxBytes) {
+        [self showImportFailure:[NSString stringWithFormat:@"%@ is %@; a global memory of at most %@ can be imported.",
                                  url.lastPathComponent,
                                  [NSByteCountFormatter stringFromByteCount:size.longLongValue countStyle:NSByteCountFormatterCountStyleFile],
-                                 [NSByteCountFormatter stringFromByteCount:kClaudeMemoryMaxBytes countStyle:NSByteCountFormatterCountStyleFile]]];
+                                 [NSByteCountFormatter stringFromByteCount:kAgentMemoryMaxBytes countStyle:NSByteCountFormatterCountStyleFile]]];
         return;
     }
     NSData *data = [NSData dataWithContentsOfURL:url];
@@ -329,19 +416,35 @@ static const long long kClaudeMemoryMaxBytes = 1024 * 1024;
         [self showImportFailure:@"The selected file could not be read."];
         return;
     }
-    UserPreferences.shared.claudeMemory = @{
+    NSDictionary<NSString *, NSString *> *memory = @{
         @"name": url.lastPathComponent,
         @"content": [data base64EncodedStringWithOptions:0],
     };
+    if (self.importingCodexMemory) {
+        UserPreferences.shared.codexMemory = memory;
+    } else {
+        UserPreferences.shared.claudeMemory = memory;
+    }
 }
 
 - (void)confirmRemoveClaudeMemory {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Remove Claude Global Memory"
-                                                                   message:@"The imported file will be removed. An unmodified guest copy will be removed the next time a shell starts."
+                                                                   message:@"The imported file will be removed. An unmodified guest copy will be removed the next time Claude starts."
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Remove" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *_) {
         UserPreferences.shared.claudeMemory = nil;
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)confirmRemoveCodexMemory {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Remove Codex Global Memory"
+                                                                   message:@"The imported file will be removed. An unmodified guest copy will be removed the next time Codex starts."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Remove" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *_) {
+        UserPreferences.shared.codexMemory = nil;
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }

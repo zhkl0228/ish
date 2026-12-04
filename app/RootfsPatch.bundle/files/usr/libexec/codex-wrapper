@@ -1,7 +1,8 @@
 #!/bin/sh
 # Installed by the iSH app, which rewrites this file when it updates the root.
-# Codex, which ish-install puts in /opt/codex, with Claude's Proxy chosen in
-# iSH's Settings (ish-agent-proxy), and with Claude's global memory as its own.
+# Codex, which ish-install puts in /opt/codex, with its own Proxy chosen in
+# iSH's Settings (ish-agent-proxy), and an independent or Claude's global memory.
+# ipinfo prints the proxy's exit without starting Codex.
 # --version and --help reach no server: they run as they are.
 
 root=/opt/codex/lib/node_modules/@openai/codex
@@ -18,51 +19,17 @@ case $1 in
     -V|--version|-h|--help) exec "$codex" "$@" ;;
 esac
 
-# Claude's global memory (~/.claude/CLAUDE.md, imported in iSH's Settings or
-# written there) is Codex's too: its global AGENTS.md, written from CLAUDE.md
-# at each start, a line that imports a file the way Claude Code does
-# (@~/path, alone on its line) replaced by that file, as Codex reads no
-# imports. Its first line marks it as written here: an AGENTS.md without it is
-# the person's own and stays as it is; one with it goes when CLAUDE.md does.
-codex_home=${CODEX_HOME:-$HOME/.codex}
-memory=$HOME/.claude/CLAUDE.md
-agents=$codex_home/AGENTS.md
-mark='<!-- Written by codex-wrapper at each start from ~/.claude/CLAUDE.md: edit that one -->'
-if [ ! -e "$agents" ] || [ "$(head -n 1 "$agents")" = "$mark" ]; then
-    if [ -f "$memory" ]; then
-        mkdir -p "$codex_home" || exit 1
-        tmp=$(mktemp "$agents.XXXXXX") || exit 1
-        if ! awk -v home="$HOME" -v mark="$mark" '
-                BEGIN { print mark }
-                /^@~\// {
-                    path = home substr($0, 3)
-                    while ((status = (getline line < path)) > 0)
-                        print line
-                    if (status < 0) {
-                        print "codex: could not read memory import: " path > "/dev/stderr"
-                        exit 1
-                    }
-                    close(path)
-                    next
-                }
-                { print }' "$memory" > "$tmp"; then
-            rm -f "$tmp"
-            exit 1
-        fi
-        if cmp -s "$tmp" "$agents"; then
-            rm -f "$tmp"
-        else
-            mv "$tmp" "$agents" || exit 1
-        fi
-    else
-        rm -f "$agents"
-    fi
-fi
+# An independent global AGENTS.md, or Claude's current global memory.
+agent=codex
+. /usr/libexec/ish-agent-memory || exit 1
 
-# Claude's Proxy in iSH's Settings (ish-agent-proxy): None, or HTTPS with an
+# Codex's Proxy in iSH's Settings (ish-agent-proxy): None, or HTTPS with an
 # optional exit region check, its URL in proxy
-agent=codex agent_name=Codex
+agent_name=Codex
 . /usr/libexec/ish-agent-proxy
+if [ "$1" = ipinfo ]; then
+    exit 0
+fi
 if [ -n "$proxy" ]; then
     # Tungstenite's default proxy parser rejects an https:// proxy. Codex's
     # explicit TLS-to-proxy CONNECT path is selected by respect_system_proxy.

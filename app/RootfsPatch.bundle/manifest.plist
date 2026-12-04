@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>64</integer>
+    <integer>65</integer>
     <key>files</key>
     <array>
         <dict>
@@ -53,7 +53,7 @@
             <key>dst</key>
             <string>/etc/profile.d/ish-session.sh</string>
         </dict>
-        <!-- imported Claude global memory, synchronized without overwriting edits -->
+        <!-- both agents' imported global memories and selected sharing direction -->
         <dict>
             <key>src</key>
             <string>files/etc/profile.d/ish-claude-memory.sh</string>
@@ -111,6 +111,13 @@
             <key>dst</key>
             <string>/etc/timezone</string>
         </dict>
+        <!-- each agent's independent imported global memory, or the other's -->
+        <dict>
+            <key>src</key>
+            <string>files/usr/libexec/ish-agent-memory</string>
+            <key>dst</key>
+            <string>/usr/libexec/ish-agent-memory</string>
+        </dict>
         <!-- checks the configured proxy before starting the separately installed CLI -->
         <dict>
             <key>src</key>
@@ -135,8 +142,8 @@
             <key>link</key>
             <string>/usr/libexec/claude-wrapper</string>
         </dict>
-        <!-- Codex the same way, with Claude's proxy and Claude's global memory
-             as its AGENTS.md; npm's link of an install in /usr/local replaced -->
+        <!-- Codex the same way, with its own proxy and an independent or shared
+             global memory; npm's link of an install in /usr/local replaced -->
         <dict>
             <key>src</key>
             <string>files/usr/libexec/codex-wrapper</string>
