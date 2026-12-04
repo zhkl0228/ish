@@ -47,13 +47,10 @@ if [ "$1" = ipinfo ]; then
     exit 0
 fi
 if [ -n "$proxy" ]; then
-    # Claude's alone: the commands of its Bash tool go out without it
-    # (claude-bash-env, which Claude Code runs ahead of each), and its MCP
-    # servers start with Claude Code's list of variables, which has no
-    # proxy's: HOME, PATH, SHELL, TERM, USER and its own (2.1.332, a server's
-    # env counted: 13 of 42), what else a server needs in its "env". Its hooks
-    # keep the proxy.
-    export CLAUDE_ENV_FILE=/usr/libexec/claude-bash-env
+    # Claude's alone: iSH removes it from every command, including hooks;
+    # self-execs keep it. MCP servers also retain Claude Code's allowlist for
+    # unrelated variables; a server's own "env" supplies what else it needs.
+    export ISH_PRIVATE_PROXY=1
     export CLAUDE_CODE_MCP_ALLOWLIST_ENV=1
 fi
 

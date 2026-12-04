@@ -33,8 +33,8 @@ typedef NS_ENUM(NSInteger, TerminalSessionActivity) {
 // Terminal's programStatus): working, and idle or done (its turn over), or
 // blocked (to be allowed), while it waits. Kimi Code in its reports:
 // working, and idle or done (finished, not yet seen) while it waits. Antigravity
-// CLI in its OSC 7501 reports: idle, working and blocked (auth, question or
-// permission); in its OSC 2 titles: ◇ and ✋ while it waits, ✦ while it works.
+// CLI in its OSC 7501 reports: idle, working, done and blocked (auth, question
+// or permission); in its OSC 2 titles: ◇ and ✋ while it waits, ✦ while it works.
 typedef NS_ENUM(NSInteger, TerminalSessionAgent) {
     TerminalSessionAgentNone,    // no agent it can tell of owns the terminal
     TerminalSessionAgentWaiting, // ✳ ◇ ✋; idle, done, blocked

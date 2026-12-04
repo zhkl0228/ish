@@ -5,7 +5,7 @@
 # global memory. ipinfo prints the proxy's exit without starting Antigravity CLI.
 # --version and --help reach no server: they run as they are.
 
-agy=/opt/antigravity/agy
+agy=/opt/antigravity/bin/agy
 if [ ! -x "$agy" ]; then
     echo 'agy: Antigravity CLI is not installed; run ish-install agy first' >&2
     exit 1
@@ -15,17 +15,17 @@ case $1 in
     -v|--version|-h|--help) exec "$agy" "$@" ;;
 esac
 
-# An independent global GEMINI.md, or Claude's current global memory.
-agent=agy
-. /usr/libexec/ish-agent-memory || exit 1
-
 # Antigravity CLI's Proxy in iSH's Settings (ish-agent-proxy): None, or HTTPS
 # with an optional exit region check, its URL in proxy
+agent=agy
 agent_name='Antigravity CLI'
 . /usr/libexec/ish-agent-proxy
 if [ "$1" = ipinfo ]; then
     exit 0
 fi
+
+# Only starting the agent takes ownership of its global memory.
+. /usr/libexec/ish-agent-memory || exit 1
 
 # Antigravity CLI only updates the title for a configured title command. Install
 # iSH's when there is none; a person's own command, or /title off, stays as is.
@@ -49,8 +49,7 @@ else
         mv "$tmp" "$config"
 fi
 
-# The proxy is Antigravity CLI's alone. Its shell commands go through bash or sh;
-# Bash reads BASH_ENV, and an interactive sh reads ENV, before the command.
-export BASH_ENV=/usr/libexec/agy-shell-env
-export ENV="$BASH_ENV"
+# iSH consumes this flag at exec. The agent and its self-execs keep the
+# proxy; commands it launches, including non-interactive sh, start without it.
+[ -z "$proxy" ] || export ISH_PRIVATE_PROXY=1
 exec "$agy" "$@"

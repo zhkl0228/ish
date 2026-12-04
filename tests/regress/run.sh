@@ -955,13 +955,25 @@ EOF
     echo
     section "unknown socket options: ENOPROTOOPT, as the JDK and Antigravity probe for"
     if "$CC_GUEST" -static -O0 -Wall -o "$GUEST_ROOT/tmp/regress_sockopt_unknown" tests/regress/regress_sockopt_unknown.c; then
-        out=$(timeout 60 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_sockopt_unknown 2>&1)
+        # Read the same boot's log: printk need not write to host stderr.
+        out=$(timeout 60 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /bin/sh -c '/tmp/regress_sockopt_unknown && dmesg' 2>&1) || status=1
         echo "$out"
         echo "$out" | grep -Eq '^[0-9]+ passed, 0 failed$' || status=1
+        if echo "$out" | grep -Fq 'level 1 option 369147234 '; then
+            echo "FAIL: the Antigravity socket probe was logged" >&2
+            status=1
+        fi
         rm -f "$GUEST_ROOT/tmp/regress_sockopt_unknown"
     else
         echo "failed to build regress_sockopt_unknown" >&2
         status=1
+    fi
+    echo
+    section "an agent's private proxy across exec"
+    timeout 60 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /bin/sh -s < tests/regress/regress_private_proxy.sh || status=1
+    if [ "$(uname -s)" = Darwin ]; then
+        # /usr/bin/false must not replace either the agent or its self-exec.
+        timeout 60 "$ISH" -n busybox=/usr/bin/false "$MOUNT_FLAG" "$ROOTFS" /bin/sh -s < tests/regress/regress_private_proxy.sh || status=1
     fi
     echo
     section "TCP_USER_TIMEOUT, as ipa-install sets it (Darwin's TCP_RXT_CONNDROPTIME)"

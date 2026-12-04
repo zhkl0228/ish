@@ -383,6 +383,7 @@ struct mm *mm_new(void) {
     mem_init(&mm->mem);
     mm->start_brk = mm->brk = 0; // should get overwritten by exec
     mm->exefile = NULL;
+    mm->private_proxy = false;
     mm->refcount = 1;
     return mm;
 }

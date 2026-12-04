@@ -103,7 +103,7 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 // reports too, which it makes once the terminal answers its query (iSH's
 // does since 851), its title then without a glyph (2026-11-28: "Claude
 // Code", its session's summary), else by its title's glyph, which the title
-// returned leaves off. Antigravity CLI reports idle, working and blocked
+// returned leaves off. Antigravity CLI reports idle, working, done and blocked
 // (auth, question or permission) too; its OSC 2 title from agy-wrapper begins
 // with its status glyph
 // (AgyTitleGlyphs). A title of either not reporting begins with a glyph of

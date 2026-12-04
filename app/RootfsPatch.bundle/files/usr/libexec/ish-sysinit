@@ -80,6 +80,16 @@ start_utmps() {
 
 start_utmps
 
+# v69's installer added /opt/antigravity to some users' PATH.
+legacy=/opt/antigravity/agy
+native=/opt/antigravity/bin/agy
+if [ -f "$legacy" ] && [ ! -L "$legacy" ] && [ ! -e "$native" ]; then
+    mkdir -p "${native%/*}" && mv "$legacy" "$native"
+fi
+if [ -x "$native" ] && [ ! -L "$legacy" ]; then
+    ln -sf /usr/libexec/agy-wrapper "$legacy"
+fi
+
 # Done: the app runs the sessions' processes, their logins, once this file is
 # there (it removes the last boot's), as Linux starts the logins after its
 # boot.

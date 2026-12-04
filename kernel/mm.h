@@ -172,6 +172,8 @@ struct mm {
     addr_t auxv_end;
     addr_t stack_start;
     struct fd *exefile;
+    // ISH_PRIVATE_PROXY: keep this executable's proxy out of other programs.
+    bool private_proxy;
 
     // Main executable load bias + entry point (ARM64 only — used to
     // precisely identify V8's self-abort BRK site in node at signal time).

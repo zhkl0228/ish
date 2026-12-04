@@ -104,8 +104,6 @@ static BOOL HasCodexProxyConfiguration(void) {
 }
 
 static BOOL HasClaudeProxyConfiguration(void) {
-    if (UserPreferences.shared.claudeUsesCodexProxy)
-        return HasCodexProxyConfiguration();
     return AgentProxyConfigured(UserPreferences.shared.claudeNoProxy, UserPreferences.shared.claudeProxy);
 }
 
@@ -119,7 +117,7 @@ static BOOL CodexUsesClaudeProxy(void) {
 }
 
 static BOOL AgyUsesClaudeProxy(void) {
-    return UserPreferences.shared.agyUsesClaudeProxy && HasClaudeProxyConfiguration();
+    return UserPreferences.shared.agyUsesClaudeProxy && (ClaudeUsesCodexProxy() || HasClaudeProxyConfiguration());
 }
 
 static NSInteger ClaudeProxyMode(void) {
@@ -217,7 +215,7 @@ static BOOL CodexUsesClaudeMemory(void) {
     self.agyUsesClaudeProxySwitch.on = agyUsesClaudeProxy;
     self.claudeUsesCodexProxySwitch.enabled = HasCodexProxyConfiguration();
     self.codexUsesClaudeProxySwitch.enabled = HasClaudeProxyConfiguration();
-    self.agyUsesClaudeProxySwitch.enabled = HasClaudeProxyConfiguration();
+    self.agyUsesClaudeProxySwitch.enabled = claudeUsesCodexProxy || HasClaudeProxyConfiguration();
     self.claudeProxyModeControl.enabled = !claudeUsesCodexProxy;
     self.claudeProxyField.enabled = !claudeUsesCodexProxy;
     self.claudeProxyRegionField.enabled = !claudeUsesCodexProxy;

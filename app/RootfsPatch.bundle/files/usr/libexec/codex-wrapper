@@ -35,6 +35,8 @@ if [ -n "$proxy" ]; then
     # explicit TLS-to-proxy CONNECT path is selected by respect_system_proxy.
     # Ahead of the command line, as below, so an explicit disable overrides it.
     set -- -c features.respect_system_proxy=true "$@"
+    # iSH removes the proxy from every command; self-execs keep it.
+    export ISH_PRIVATE_PROXY=1
 fi
 
 # Codex updates itself (codex update, and the update it offers at start) with
@@ -52,11 +54,10 @@ export CODEX_MANAGED_BY_NPM=1 CODEX_MANAGED_PACKAGE_ROOT="$root"
 #   with the proxy, or none, of the codex that started it; and it keeps a
 #   copy of Codex in ~/.codex/packages, updated by itself and run instead of
 #   this one (300 MB). Off: the TUI's app server runs within it, gone with it.
-# - The proxy is Codex's alone, for its API: the commands it runs go out
-#   without it (shell_environment_policy.exclude), as Claude's do
-#   (claude-bash-env), and npm installs into /usr/local for them. An exclude
-#   in config.toml gives way to this one.
+# - npm installs into /usr/local for the commands Codex runs
+#   (shell_environment_policy.exclude). An exclude in config.toml gives way
+#   to this one.
 exec "$codex" \
     -c features.daemon_auto_start=false \
-    -c 'shell_environment_policy.exclude=["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "NPM_CONFIG_PREFIX"]' \
+    -c 'shell_environment_policy.exclude=["NPM_CONFIG_PREFIX"]' \
     "$@"

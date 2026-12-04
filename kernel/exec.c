@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 
 #include "misc.h"
@@ -696,7 +697,40 @@ static bool node_option_given(const char *argv, const char *envp, const char *in
     return false;
 }
 
-int __do_execve(const char *file, struct exec_args argv, struct exec_args envp) {
+bool exec_proxy_variable(const char *entry) {
+    return strncasecmp(entry, "http_proxy=", sizeof("http_proxy=") - 1) == 0 ||
+           strncasecmp(entry, "https_proxy=", sizeof("https_proxy=") - 1) == 0 ||
+           strncasecmp(entry, "no_proxy=", sizeof("no_proxy=") - 1) == 0;
+}
+
+// Consume the launcher's opt-in. The scope belongs to the running image,
+// so a child which constructs its own envp need not propagate the flag.
+static bool prepare_exec_env(char *envp, bool strip_proxy, size_t *count) {
+    bool requested = false;
+    *count = 0;
+    char *out = envp;
+    for (char *entry = envp; *entry;) {
+        size_t size = strlen(entry) + 1;
+        if (strcmp(entry, "ISH_PRIVATE_PROXY=1") == 0) {
+            requested = true;
+        } else if (!strip_proxy || !exec_proxy_variable(entry)) {
+            if (out != entry)
+                memmove(out, entry, size);
+            out += size;
+            (*count)++;
+        }
+        entry += size;
+    }
+    *out = '\0';
+    return requested;
+}
+
+static bool exec_is_self(struct fd *fd) {
+    return current->mm != NULL && current->mm->private_proxy &&
+        current->mm->exefile != NULL && fd->inode == current->mm->exefile->inode;
+}
+
+static int exec_with_env(const char *file, struct exec_args argv, char *guest_env) {
     ISH_SIGNPOST_SCOPE_BEGIN(exec, "execve", _exec_spid);
     ISH_SIGNPOST_EVENT(exec, "execve_path", "path=%{public}s", file);
     struct fd *fd = generic_open(file, O_RDONLY, 0);
@@ -718,12 +752,20 @@ int __do_execve(const char *file, struct exec_args argv, struct exec_args envp) 
         return _EACCES;
     }
 
+    // A fork shares or copies the mm. Compare the actual opened image so
+    // a self-exec through /proc/self/exe keeps the agent's proxy too.
+    bool scoped = current->mm != NULL && current->mm->private_proxy;
+    bool self_exec = exec_is_self(fd);
+    struct exec_args envp = {.args = guest_env};
+    bool private_proxy = prepare_exec_env(guest_env, scoped && !self_exec, &envp.count) || self_exec;
     err = format_exec(fd, file, argv, envp);
     if (err == _ENOEXEC)
         err = shebang_exec(fd, file, argv, envp);
     fd_close(fd);
     if (err < 0)
         return err;
+
+    current->mm->private_proxy = private_proxy;
 
     // setuid/setgid
     if (stat.mode & S_ISUID) {
@@ -789,13 +831,19 @@ int __do_execve(const char *file, struct exec_args argv, struct exec_args envp) 
 }
 
 int do_execve(const char *file, size_t argc, const char *argv_p, const char *envp_p) {
-    struct exec_args argv = {.count = argc, .args = argv_p};
-    struct exec_args envp = {.args = envp_p};
-    while (*envp_p != '\0') {
-        envp_p += strlen(envp_p) + 1;
-        envp.count++;
-    }
-    return __do_execve(file, argv, envp);
+    // Host launchers can pass literals. Guest execve already owns a writable
+    // copy of envp and calls exec_with_env directly.
+    const char *end = envp_p;
+    while (*end)
+        end += strlen(end) + 1;
+    size_t size = end - envp_p + 1;
+    char *env = malloc(size);
+    if (env == NULL)
+        return _ENOMEM;
+    memcpy(env, envp_p, size);
+    int err = exec_with_env(file, (struct exec_args){argc, argv_p}, env);
+    free(env);
+    return err;
 }
 
 static ssize_t user_read_string_array(addr_t addr, char *buf, size_t max) {
@@ -841,6 +889,24 @@ static bool guest_file_is_shebang_script(const char *path) {
     ssize_t n = fd->ops->read ? fd->ops->read(fd, magic, sizeof(magic)) : -1;
     fd_close(fd);
     return n == 2 && magic[0] == '#' && magic[1] == '!';
+}
+
+// A native process's children do not cross guest exec, where proxy stripping
+// and self-exec preservation live. Keep first-time agents and self-execs on
+// the guest path; ordinary children may still offload and have proxies stripped.
+static bool private_proxy_requires_guest_exec(const char *filename, const char *envp) {
+    for (const char *entry = envp; *entry != '\0'; entry += strlen(entry) + 1) {
+        if (strcmp(entry, "ISH_PRIVATE_PROXY=1") == 0)
+            return true;
+    }
+    if (current->mm == NULL || !current->mm->private_proxy)
+        return false;
+    struct fd *fd = generic_open(filename, O_RDONLY_, 0);
+    if (IS_ERR(fd))
+        return false;
+    bool self_exec = exec_is_self(fd);
+    fd_close(fd);
+    return self_exec;
 }
 
 static dword_t execve_file(const char *filename, addr_t argv_addr, addr_t envp_addr);
@@ -1144,6 +1210,8 @@ static dword_t execve_file(const char *filename, addr_t argv_addr, addr_t envp_a
         printk("native_offload: %s is a #! script, running it as one\n", filename);
         native_path = NULL;
     }
+    if (native_path && private_proxy_requires_guest_exec(filename, envp))
+        native_path = NULL;
     if (native_path) {
         // native_offload_exec calls do_exit() on success, which unwinds via
         // pthread_exit() and skips the err_free_{argv,envp} labels below.
@@ -1165,7 +1233,7 @@ static dword_t execve_file(const char *filename, addr_t argv_addr, addr_t envp_a
         printk("native_offload: fallback to emulated exec for %s\n", filename);
     }
 
-    err = do_execve(filename, argc, argv, envp);
+    err = exec_with_env(filename, (struct exec_args){argc, argv}, envp);
 
 err_free_envp:
     free(envp);

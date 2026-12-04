@@ -37,6 +37,7 @@ dword_t sys_execve(addr_t file, addr_t argv, addr_t envp);
 dword_t sys_execveat(fd_t dirfd, addr_t path, addr_t argv, addr_t envp, dword_t flags);
 int_t sys_memfd_create(addr_t name, uint_t flags);
 int do_execve(const char *file, size_t argc, const char *argv, const char *envp);
+bool exec_proxy_variable(const char *entry);
 dword_t sys_exit(dword_t status);
 noreturn void do_exit(int status);
 // For a task whose thread did not start (task_start failed), current on the

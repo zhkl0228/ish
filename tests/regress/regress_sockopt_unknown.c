@@ -7,9 +7,8 @@
 // TCP_QUICKACK failed with "Invalid argument". Antigravity CLI also probes the
 // out-of-range SOL_SOCKET option 0x1600bd62 on TCP and UDP sockets.
 //
-// Each case passes when the call succeeds (Linux knows these) or fails with
-// ENOPROTOOPT. Prints one line per case and "N passed, M failed". Natively
-// passes.
+// The JDK's options may be supported. The Antigravity probes must fail
+// with ENOPROTOOPT; run.sh also checks the guest kernel log for them.
 //
 // Build: aarch64-linux-musl-gcc -static -O0 -o regress_sockopt_unknown regress_sockopt_unknown.c
 
@@ -65,12 +64,14 @@ int main(void) {
     int agy_value = 19;
     socklen_t agy_len = sizeof(agy_value);
     rc = getsockopt(s, SOL_SOCKET, 0x1600bd62, &agy_value, &agy_len);
-    result("getsockopt Antigravity TCP option", rc, errno);
+    check("getsockopt Antigravity TCP option", rc == -1 && errno == ENOPROTOOPT,
+          rc == 0 ? "unexpected success" : strerror(errno));
     close(s);
 
     s = socket(AF_INET, SOCK_DGRAM, 0);
     rc = setsockopt(s, SOL_SOCKET, 0x1600bd62, &agy_value, sizeof(agy_value));
-    result("setsockopt Antigravity UDP option", rc, errno);
+    check("setsockopt Antigravity UDP option", rc == -1 && errno == ENOPROTOOPT,
+          rc == 0 ? "unexpected success" : strerror(errno));
     close(s);
 
     printf("%d passed, %d failed\n", passed, failed);

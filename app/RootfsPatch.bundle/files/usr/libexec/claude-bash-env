@@ -1,6 +1,0 @@
-# Installed by the iSH app, which rewrites this file when it updates the root.
-# Run by Claude Code ahead of each command of its Bash tool (CLAUDE_ENV_FILE,
-# which claude-wrapper sets with Claude's HTTPS proxy): the proxy is Claude's
-# own, for its API, and not the commands' (curl, git, npm, pip, apk), which
-# went through it too, as they inherit Claude's environment.
-unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy NO_PROXY no_proxy

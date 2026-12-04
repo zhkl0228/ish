@@ -311,7 +311,8 @@ static char **build_native_envp(const char *packed_envp) {
     size_t j = 0;
     p = packed_envp;
     while (*p) {
-        bool skip = false;
+        bool skip = strcmp(p, "ISH_PRIVATE_PROXY=1") == 0 ||
+                (current->mm->private_proxy && exec_proxy_variable(p));
         for (const char **sp = skip_prefixes; *sp; sp++) {
             if (strncmp(p, *sp, strlen(*sp)) == 0) { skip = true; break; }
         }

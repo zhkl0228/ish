@@ -19,7 +19,7 @@
 #
 # A group already installed is skipped. Packages come from Alpine's
 # repositories (apk), Claude Code, Kimi Code and Codex from npm, and Antigravity
-# CLI from its official installer, so this needs the network. Claude Code and
+# CLI from its official release manifest, so this needs the network. Claude Code and
 # Kimi Code at the versions in VERSIONS: the app's AOT images serve those builds,
 # and a tool of another version is installed again at its own. Codex, of which
 # there is no image, at npm's latest. Antigravity CLI's native build self-updates.
@@ -166,26 +166,27 @@ NPM_GROUPS="claude kimi codex"
 # Native tools installed outside npm: the command's executable.
 native_tool() {
     case $1 in
-        agy) echo /opt/antigravity/agy ;;
+        agy) echo /opt/antigravity/bin/agy ;;
     esac
 }
 
-# Antigravity CLI's installer selects the Linux ARM64 musl build and verifies
-# its SHA512 before installing it. --dir keeps agy where agy-wrapper expects it.
-native_install() {
-    installer=$(mktemp)
-    if ! curl -fsSL https://antigravity.google/cli/install.sh -o "$installer"; then
-        rm -f "$installer"
-        return 1
-    fi
-    if bash "$installer" --dir /opt/antigravity; then
-        result=0
-    else
-        result=$?
-    fi
-    rm -f "$installer"
-    return "$result"
-}
+# Install the same verified archive as Google's installer. Its final "agy
+# install" edits shell profiles, putting the native binary ahead of our wrapper.
+native_install() (
+    target=$(native_tool "$1")
+    mkdir -p "${target%/*}"
+    staging=$(mktemp -d "${target%/*}/.install.XXXXXX")
+    trap 'rm -rf "$staging"' EXIT
+    cd "$staging"
+    curl -fsSL https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64_musl.json -o manifest.json
+    url=$(jq -er '.url' manifest.json)
+    checksum=$(jq -er '.sha512' manifest.json)
+    curl -fsSL "$url" -o agy.tar.gz
+    printf '%s  agy.tar.gz\n' "$checksum" | sha512sum -c -
+    tar -xzf agy.tar.gz antigravity
+    chmod 755 antigravity
+    mv antigravity "$target"
+)
 
 # The package with the tool's own binary, of the version the tool's is: an
 # optional dependency, which npm leaves out without a word where the registry

@@ -4,14 +4,14 @@
 # app's AOT images serve at another version (ish-install --outdated), which
 # ish-install -u upgrades.
 ish_install_hint=1
-for ish_install_cmd in python3 node kimi agy go java gcc clang redis-server mariadb gh shellcheck 7z svn thrift; do
+for ish_install_cmd in python3 node kimi go java gcc clang redis-server mariadb gh shellcheck 7z svn thrift; do
     if command -v "$ish_install_cmd" > /dev/null; then
         ish_install_hint=
         break
     fi
 done
-# The app installs the claude wrapper even before Claude Code is installed.
-if [ -x /opt/claude-code/bin/claude ]; then
+# The app installs these wrappers before it installs their binaries.
+if [ -x /opt/claude-code/bin/claude ] || [ -x /opt/antigravity/bin/agy ]; then
     ish_install_hint=
 fi
 if [ -n "$ish_install_hint" ]; then

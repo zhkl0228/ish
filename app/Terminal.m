@@ -355,9 +355,10 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 // to be allowed> (2026-11-28, 854: "trust this folder") while it waits for
 // the person to allow it. Codex's state=idle, state=working and state=done,
 // each with app=codex, were recorded in the kernel log (2026-12-03). Antigravity
-// CLI 1.5.24's state=idle and state=working, and its blocked kinds auth
-// ("Sign in required"), question ("Finish setup") and permission ("Trust this
-// folder?"), were recorded after answering its OSC 7501 query (2026-12-04).
+// CLI 1.5.24's state=idle, state=working and state=done (with a message as a
+// print-mode turn ends), and its blocked kinds auth ("Sign in required"),
+// question ("Finish setup") and permission ("Trust this folder?"), were
+// recorded after answering its OSC 7501 query (2026-12-04).
 // Pairs of
 // key=value by ':'. Those of the program as a whole have no id=; those of one
 // of its tasks do, Claude Code's background shells' (2026-11-28):
@@ -391,7 +392,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
             @"kimi-code": [NSSet setWithArray:@[@"idle", @"working", @"done"]],
             @"claude-code": [NSSet setWithArray:@[@"idle", @"working", @"done", @"blocked"]],
             @"codex": [NSSet setWithArray:@[@"idle", @"working", @"done"]],
-            @"antigravity": [NSSet setWithArray:@[@"idle", @"working", @"blocked"]],
+            @"antigravity": [NSSet setWithArray:@[@"idle", @"working", @"done", @"blocked"]],
         };
     });
     NSString *state = pairs[@"state"];

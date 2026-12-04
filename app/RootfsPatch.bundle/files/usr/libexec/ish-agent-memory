@@ -75,25 +75,7 @@ ish_sync_agent_memory() {
     fi
     if [ "$share" = true ]; then
         mkdir -p "$directory" || return 1
-        if [ ! -f "$state" ]; then
-            if [ -e "$target" ] && [ "$generated" = false ]; then
-                if [ -e "$backup" ]; then
-                    echo "$agent: cannot preserve $target: $backup already exists" >&2
-                    return 1
-                fi
-                mv "$target" "$backup" || return 1
-            fi
-            : > "$state" || return 1
-        fi
-    elif [ -f "$state" ] || [ "$generated" = true ]; then
-        rm -f "$target"
-        if [ -f "$backup" ]; then
-            mv "$backup" "$target" || return 1
-        fi
-        rm -f "$state"
-    fi
-
-    if [ "$share" = true ]; then
+        temporary=
         if [ -f "$other" ]; then
             temporary=$(mktemp "$target.XXXXXX") || return 1
             if [ "$agent" != claude ]; then
@@ -121,15 +103,35 @@ ish_sync_agent_memory() {
                     cat "$other"
                 } > "$temporary" || { rm -f "$temporary"; return 1; }
             fi
-            if cmp -s "$temporary" "$target"; then
-                rm -f "$temporary"
-            else
-                mv "$temporary" "$target" || return 1
-            fi
-        else
-            rm -f "$target"
         fi
-        return 0
+        if [ ! -f "$state" ]; then
+            if [ -e "$target" ] && [ "$generated" = false ]; then
+                if [ -e "$backup" ]; then
+                    echo "$agent: cannot preserve $target: $backup already exists" >&2
+                    [ -z "$temporary" ] || rm -f "$temporary"
+                    return 1
+                fi
+                mv "$target" "$backup" || return 1
+            fi
+            : > "$state" || return 1
+        fi
+        if [ -z "$temporary" ]; then
+            rm -f "$target"
+        elif cmp -s "$temporary" "$target"; then
+            rm -f "$temporary"
+        else
+            mv "$temporary" "$target"
+        fi
+        return
+    fi
+
+    if [ -f "$state" ] || [ "$generated" = true ]; then
+        if [ -f "$backup" ]; then
+            mv "$backup" "$target" || return 1
+        else
+            rm -f "$target" || return 1
+        fi
+        rm -f "$state" || return 1
     fi
 
     # Settings' independent import: {"name": ..., "content": <base64>}. Once
@@ -180,5 +182,5 @@ ish_sync_agent_memory() {
     printf '%s\n' "$imported" > "$imported_state"
 }
 
-ish_sync_agent_memory "$agent"
+ish_sync_agent_memory "$agent" || { unset -f ish_sync_agent_memory; return 1; }
 unset -f ish_sync_agent_memory

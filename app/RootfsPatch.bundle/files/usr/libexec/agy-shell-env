@@ -1,5 +1,0 @@
-# Installed by the iSH app, which rewrites this file when it updates the root.
-# Read by Antigravity CLI's shell commands (BASH_ENV or ENV, which agy-wrapper
-# sets): the proxy is Antigravity CLI's own, not the commands' (curl, git, npm).
-unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy NO_PROXY no_proxy
-unset BASH_ENV ENV
