@@ -727,7 +727,7 @@ EOF
     section "/proc/stat: cpu line and btime"
     if "$CC_GUEST" -static -O0 -Wall -o "$GUEST_ROOT/tmp/regress_proc_stat" \
             tests/regress/regress_proc_stat.c; then
-        out=$(timeout 30 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_proc_stat 2>&1)
+        out=$(timeout 30 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_proc_stat --fresh-boot 2>&1)
         echo "$out"
         echo "$out" | grep -Eq '^[0-9]+ passed, 0 failed$' || status=1
         rm -f "$GUEST_ROOT/tmp/regress_proc_stat"

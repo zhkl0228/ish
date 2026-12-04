@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <sys/sysinfo.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -39,7 +40,7 @@ static void check(const char *name, int ok, const char *detail) {
     }
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     char detail[600];
     long long processes_before = processes_now();
     pid_t child = fork();
@@ -97,12 +98,26 @@ int main(void) {
     snprintf(detail, sizeof(detail), "processes %lld before a fork, %lld after", processes_before, processes);
     check("processes counts forks", processes > processes_before, detail);
 
-    struct timespec now, up;
-    clock_gettime(CLOCK_REALTIME, &now);
-    clock_gettime(CLOCK_BOOTTIME, &up);
-    long long boot = now.tv_sec - up.tv_sec;
-    snprintf(detail, sizeof(detail), "btime %lld, realtime - boottime %lld", btime, boot);
-    check("btime: realtime less time since boot", btime >= boot - 2 && btime <= boot + 2, detail);
+    FILE *uptime_file = fopen("/proc/uptime", "r");
+    double uptime = -1;
+    if (uptime_file != NULL) {
+        fscanf(uptime_file, "%lf", &uptime);
+        fclose(uptime_file);
+    }
+    long long now = time(NULL);
+    snprintf(detail, sizeof(detail), "btime %lld, uptime %.2f, now %lld", btime, uptime, now);
+    check("btime plus /proc/uptime reaches the current time",
+          btime > 0 && uptime >= 0 && btime + uptime >= now - 2 && btime + uptime <= now + 2, detail);
+
+    struct sysinfo info = {0};
+    int rc = sysinfo(&info);
+    snprintf(detail, sizeof(detail), "sysinfo uptime %ld, /proc/uptime %.2f", info.uptime, uptime);
+    check("sysinfo and /proc/uptime agree",
+          rc == 0 && uptime >= 0 && info.uptime >= uptime - 1 && info.uptime <= uptime + 2, detail);
+    if (argc > 1 && strcmp(argv[1], "--fresh-boot") == 0) {
+        snprintf(detail, sizeof(detail), "/proc/uptime %.2f", uptime);
+        check("a new iSH instance has a recent boot time", uptime >= 0 && uptime < 30, detail);
+    }
 
     printf("%d passed, %d failed\n", passed, failed);
     return failed != 0;

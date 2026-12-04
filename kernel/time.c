@@ -11,7 +11,40 @@
 #include "kernel/resource.h"
 #include "kernel/time.h"
 #include "fs/poll.h"
-#include "platform/platform.h"
+#include "util/timer.h"
+
+#ifdef __linux__
+#define GUEST_UPTIME_CLOCK CLOCK_BOOTTIME
+#else
+// Darwin's monotonic clock includes time spent asleep.
+#define GUEST_UPTIME_CLOCK CLOCK_MONOTONIC
+#endif
+
+static struct timespec guest_boot_clock;
+
+static struct timespec guest_uptime_clock_now(void) {
+    struct timespec now;
+    clock_gettime(GUEST_UPTIME_CLOCK, &now);
+    return now;
+}
+
+void guest_clock_init(void) {
+    guest_boot_clock = guest_uptime_clock_now();
+}
+
+static struct timespec guest_uptime(void) {
+    return timespec_subtract(guest_uptime_clock_now(), guest_boot_clock);
+}
+
+uint64_t guest_uptime_ticks(void) {
+    struct timespec uptime = guest_uptime();
+    return (uint64_t) uptime.tv_sec * 100 + uptime.tv_nsec / 10000000;
+}
+
+int64_t guest_boot_time(void) {
+    struct timespec uptime = guest_uptime();
+    return timespec_subtract(timespec_now(CLOCK_REALTIME), uptime).tv_sec;
+}
 
 #define TIMER_ABSTIME_ (1 << 0)
 
@@ -685,7 +718,7 @@ sqword_t sys_times(addr_t tbuf) {
         if (user_put(tbuf, tmp))
             return _EFAULT;
     }
-    return get_uptime().uptime_ticks;
+    return guest_uptime_ticks();
 }
 
 dword_t sys_gettimeofday(addr_t tv, addr_t tz) {

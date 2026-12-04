@@ -268,10 +268,10 @@ static struct ticks_between TicksBetween(struct cpu_usage last, struct cpu_usage
     reading.coreBusy = coreBusy;
 
     // 16-bit fixed point, as sysinfo's (/proc/loadavg)
-    struct uptime_info uptime = get_uptime();
-    reading.load1 = uptime.load_1m / 65536.0;
-    reading.load5 = uptime.load_5m / 65536.0;
-    reading.load15 = uptime.load_15m / 65536.0;
+    struct load_average load = get_load_average();
+    reading.load1 = load.load_1m / 65536.0;
+    reading.load5 = load.load_5m / 65536.0;
+    reading.load15 = load.load_15m / 65536.0;
 
     struct mem_usage memory = get_mem_usage();
     reading.memoryUsed = memory.total - memory.free;

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "kernel/calls.h"
+#include "kernel/time.h"
 #include "fs/proc.h"
 #include "platform/platform.h"
 
@@ -52,11 +53,7 @@ static int proc_show_stat(struct proc_entry *UNUSED(entry), struct proc_data *bu
     // (whose getrusage keeps times only) it was 0.
     proc_printf(buf, "ctxt %"PRIu64"\n", get_context_switches());
 
-    // calculate btime (boot time in seconds since epoch) by subtracting uptime from current time
-    struct uptime_info uptime = get_uptime();
-    struct timespec uptime_ts = {.tv_sec = uptime.uptime_ticks / 100, .tv_nsec = uptime.uptime_ticks % 100 * 10000000};
-    struct timespec boot_time = timespec_subtract(timespec_now(CLOCK_REALTIME), uptime_ts);
-    proc_printf(buf, "btime %ld\n", boot_time.tv_sec);
+    proc_printf(buf, "btime %"PRId64"\n", guest_boot_time());
 
     // forks since boot, threads included, as Linux's total_forks
     proc_printf(buf, "processes %"PRIu64"\n", (uint64_t) atomic_load(&ish_guest_forks));
@@ -140,8 +137,8 @@ static int proc_show_meminfo(struct proc_entry *UNUSED(entry), struct proc_data 
 // The host's load averages (uptime, top and w show them), as Linux prints
 // them: two decimals, then running/all tasks and the last pid given out.
 static int proc_show_loadavg(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    struct uptime_info uptime = get_uptime();
-    uint64_t loads[] = {uptime.load_1m, uptime.load_5m, uptime.load_15m};
+    struct load_average load = get_load_average();
+    uint64_t loads[] = {load.load_1m, load.load_5m, load.load_15m};
     for (int i = 0; i < 3; i++) {
         // in 16-bit fixed point, as sysinfo's
         uint64_t hundredths = (loads[i] * 100 + (1 << 15)) >> 16;
@@ -165,8 +162,7 @@ static int proc_show_vmstat(struct proc_entry *UNUSED(entry), struct proc_data *
 }
 
 static int proc_show_uptime(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    struct uptime_info uptime_info = get_uptime();
-    unsigned long uptime = uptime_info.uptime_ticks;
+    unsigned long uptime = guest_uptime_ticks();
     proc_printf(buf, "%lu.%02lu %lu.%02lu\n", uptime / 100, uptime % 100, uptime / 100, uptime % 100);
     return 0;
 }

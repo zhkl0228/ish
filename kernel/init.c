@@ -13,6 +13,7 @@
 #include "kernel/fs.h"
 #include "kernel/init.h"
 #include "kernel/netcap.h"
+#include "kernel/time.h"
 #include "fs/dyndev.h"
 #include "kernel/personality.h"
 
@@ -104,7 +105,7 @@ static struct task *construct_task(struct task *parent) {
 }
 
 int become_first_process(void) {
-    // now seems like a nice time
+    guest_clock_init();
     establish_signal_handlers();
 
     struct task *task = construct_task(NULL);

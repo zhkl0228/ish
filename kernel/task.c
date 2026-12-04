@@ -9,7 +9,7 @@
 #include "kernel/memory.h"
 #include "emu/tlb.h"
 #include "asbestos/asbestos.h"
-#include "platform/platform.h"
+#include "kernel/time.h"
 
 __thread struct task *current;
 
@@ -100,7 +100,7 @@ struct task *task_create_(struct task *parent) {
     // the parent's own
     task->before_run = NULL;
     task->restart_sleep_pending = false;
-    task->start_ticks = get_uptime().uptime_ticks;
+    task->start_ticks = guest_uptime_ticks();
     pid->task = task;
     // Copied from the parent above; a new task has not begun exiting.
     atomic_store(&task->exit_started, false);

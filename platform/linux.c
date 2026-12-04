@@ -215,20 +215,14 @@ void get_host_ranges(struct host_ranges *ranges) {
     ranges->highest = end;
 }
 
-struct uptime_info get_uptime() {
+struct load_average get_load_average(void) {
     struct sysinfo info;
     sysinfo(&info);
-    // sysinfo's uptime is whole seconds; /proc/uptime shows hundredths, from
-    // the clock Linux reads it from.
-    struct timespec boot;
-    clock_gettime(CLOCK_BOOTTIME, &boot);
-    struct uptime_info uptime = {
-        .uptime_ticks = (uint64_t) boot.tv_sec * 100 + boot.tv_nsec / 10000000, // hundredths of a second
+    return (struct load_average) {
         .load_1m = info.loads[0],
         .load_5m = info.loads[1],
         .load_15m = info.loads[2],
     };
-    return uptime;
 }
 
 enum entitlement_state host_entitlement(const char *UNUSED(name), char *why, size_t why_size) {

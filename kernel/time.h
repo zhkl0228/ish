@@ -2,6 +2,10 @@
 #define TIME_H
 #include "misc.h"
 
+void guest_clock_init(void);
+uint64_t guest_uptime_ticks(void);
+int64_t guest_boot_time(void);
+
 dword_t sys_time(addr_t time_out);
 dword_t sys_stime(addr_t time);
 #define CLOCK_REALTIME_ 0

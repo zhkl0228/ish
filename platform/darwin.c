@@ -258,18 +258,12 @@ struct mem_usage get_mem_usage(void) {
     return usage;
 }
 
-struct uptime_info get_uptime(void) {
-    struct timeval boottime;
-    size_t size = sizeof(boottime);
-    sysctlbyname("kern.boottime", &boottime, &size, NULL, 0);
-    struct timeval now;
-    gettimeofday(&now, NULL);
-
+struct load_average get_load_average(void) {
     struct {
         uint32_t ldavg[3];
         long scale;
     } vm_loadavg;
-    size = sizeof(vm_loadavg);
+    size_t size = sizeof(vm_loadavg);
     sysctlbyname("vm.loadavg", &vm_loadavg, &size, NULL, 0);
 
     // linux wants the scale to be 16 bits
@@ -280,14 +274,11 @@ struct uptime_info get_uptime(void) {
             vm_loadavg.ldavg[i] >>= FSHIFT - 16;
     }
 
-    struct uptime_info uptime = {
-        // in hundredths of a second, as /proc/uptime expects
-        .uptime_ticks = (now.tv_sec - boottime.tv_sec) * 100 + (now.tv_usec - boottime.tv_usec) / 10000,
+    return (struct load_average) {
         .load_1m = vm_loadavg.ldavg[0],
         .load_5m = vm_loadavg.ldavg[1],
         .load_15m = vm_loadavg.ldavg[2],
     };
-    return uptime;
 }
 
 // Security's SecTask, as <Security/SecTask.h> declares it (macOS's SDK; not

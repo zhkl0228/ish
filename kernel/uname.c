@@ -1,6 +1,7 @@
 #include <sys/utsname.h>
 #include <string.h>
 #include "kernel/calls.h"
+#include "kernel/time.h"
 #include "fs/proc/ish.h"
 #include "platform/platform.h"
 #include "ish-commit.h"
@@ -114,11 +115,11 @@ static void sysinfo_specific(struct sys_info *info) {
 
 dword_t sys_sysinfo(addr_t info_addr) {
     struct sys_info info = {0};
-    struct uptime_info uptime = get_uptime();
-    info.uptime = uptime.uptime_ticks / 100; // sysinfo wants seconds
-    info.loads[0] = uptime.load_1m;
-    info.loads[1] = uptime.load_5m;
-    info.loads[2] = uptime.load_15m;
+    struct load_average load = get_load_average();
+    info.uptime = guest_uptime_ticks() / 100; // sysinfo wants seconds
+    info.loads[0] = load.load_1m;
+    info.loads[1] = load.load_5m;
+    info.loads[2] = load.load_15m;
     sysinfo_specific(&info);
 
     // glibc static binaries sometimes call sysinfo with the __stack_chk_guard address

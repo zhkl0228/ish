@@ -105,10 +105,9 @@ static inline void host_ranges_free(struct host_ranges *ranges, uint64_t start, 
     host_ranges_keep(ranges->free, (struct host_range) {.start = start, .size = size});
 }
 
-struct uptime_info {
-    uint64_t uptime_ticks;
+struct load_average {
     uint64_t load_1m, load_5m, load_15m;
 };
-struct uptime_info get_uptime(void);
+struct load_average get_load_average(void);
 
 #endif
