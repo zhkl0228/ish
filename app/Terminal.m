@@ -353,9 +353,11 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 // runs, its turn over), state=done:app=claude-code as its turn ends, and
 // state=blocked:app=claude-code:kind=permission:msg=<base64 of what it asks
 // to be allowed> (2026-11-28, 854: "trust this folder") while it waits for
-// the person to allow it. Pairs of key=value by ':'. Those of the program as a
-// whole have no id=; those of one of its tasks do, Claude Code's background
-// shells' (2026-11-28): state=working:app=claude-code:id=<the task's
+// the person to allow it. Codex's state=idle, state=working and state=done,
+// each with app=codex, were recorded in the kernel log (2026-12-03). Pairs of
+// key=value by ':'. Those of the program as a whole have no id=; those of one
+// of its tasks do, Claude Code's background shells' (2026-11-28):
+// state=working:app=claude-code:id=<the task's
 // id>:title=<base64 of its description> as one starts, state=clear:id=<the
 // task's id> as it ends, taken for nothing, the program's own telling of
 // what it does. One with a key, a state or an app not recorded is said in
@@ -384,6 +386,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         states = @{
             @"kimi-code": [NSSet setWithArray:@[@"idle", @"working", @"done"]],
             @"claude-code": [NSSet setWithArray:@[@"idle", @"working", @"done", @"blocked"]],
+            @"codex": [NSSet setWithArray:@[@"idle", @"working", @"done"]],
         };
     });
     NSString *state = pairs[@"state"];
