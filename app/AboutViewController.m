@@ -28,6 +28,8 @@
 @property (weak, nonatomic) IBOutlet UISegmentedControl *claudeProxyModeControl;
 @property (weak, nonatomic) IBOutlet UITableViewCell *claudeProxyCell;
 @property (weak, nonatomic) IBOutlet UITextField *claudeProxyField;
+@property (weak, nonatomic) IBOutlet UITableViewCell *claudeProxyRegionCell;
+@property (weak, nonatomic) IBOutlet UITextField *claudeProxyRegionField;
 @property (weak, nonatomic) IBOutlet UITableViewCell *claudeMemoryCell;
 @property (weak, nonatomic) IBOutlet UITableViewCell *removeClaudeMemoryCell;
 @property (weak, nonatomic) IBOutlet UITableViewCell *jitCell;
@@ -92,7 +94,7 @@ static NSInteger ClaudeProxyMode(void) {
                           [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
                           [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"], built];
 
-    [UserPreferences.shared observe:@[@"capsLockMapping", @"fontSize", @"launchCommand", @"bootCommand", @"claudeProxy", @"claudeNoProxy", @"claudeMemory"]
+    [UserPreferences.shared observe:@[@"capsLockMapping", @"fontSize", @"launchCommand", @"bootCommand", @"claudeProxy", @"claudeProxyRegion", @"claudeNoProxy", @"claudeMemory"]
                             options:0 owner:self usingBlock:^(typeof(self) self) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self _updateUI];
@@ -130,8 +132,12 @@ static NSInteger ClaudeProxyMode(void) {
     self.disableDimmingSwitch.on = UserPreferences.shared.shouldDisableDimming;
     self.launchCommandField.text = [UserPreferences.shared.launchCommand componentsJoinedByString:@" "];
     self.bootCommandField.text = [UserPreferences.shared.bootCommand componentsJoinedByString:@" "];
-    self.claudeProxyModeControl.selectedSegmentIndex = ClaudeProxyMode();
-    self.claudeProxyCell.hidden = ClaudeProxyMode() != kClaudeProxyHTTPS;
+    NSInteger proxyMode = ClaudeProxyMode();
+    self.claudeProxyModeControl.selectedSegmentIndex = proxyMode;
+    self.claudeProxyCell.hidden = proxyMode != kClaudeProxyHTTPS;
+    self.claudeProxyRegionCell.hidden = self.claudeProxyCell.hidden;
+    if (!self.claudeProxyRegionField.isFirstResponder)
+        self.claudeProxyRegionField.text = UserPreferences.shared.claudeProxyRegion;
     self.claudeProxyField.text = UserPreferences.shared.claudeProxy;
     self.claudeMemoryCell.detailTextLabel.text = UserPreferences.shared.claudeMemory[@"name"] ?: @"Not imported";
     self.removeClaudeMemoryCell.hidden = UserPreferences.shared.claudeMemory == nil;
@@ -185,7 +191,7 @@ static NSInteger ClaudeProxyMode(void) {
         return 0;
     if (cell == self.removeClaudeMemoryCell && UserPreferences.shared.claudeMemory == nil)
         return 0;
-    if (cell == self.claudeProxyCell && ClaudeProxyMode() != kClaudeProxyHTTPS)
+    if ((cell == self.claudeProxyCell || cell == self.claudeProxyRegionCell) && ClaudeProxyMode() != kClaudeProxyHTTPS)
         return 0;
     return [super tableView:tableView heightForRowAtIndexPath:indexPath];
 }
@@ -241,7 +247,7 @@ static const NSInteger kFilesystemsSection = 2;
     contentInset.bottom += inset - self.keyboardInset;
     self.tableView.contentInset = contentInset;
     self.keyboardInset = inset;
-    for (UITextField *field in @[self.claudeProxyField, self.launchCommandField, self.bootCommandField]) {
+    for (UITextField *field in @[self.claudeProxyField, self.claudeProxyRegionField, self.launchCommandField, self.bootCommandField]) {
         if (field.isFirstResponder)
             [self.tableView scrollRectToVisible:[self.tableView convertRect:field.bounds fromView:field] animated:YES];
     }
@@ -268,6 +274,10 @@ static const NSInteger kFilesystemsSection = 2;
 
 - (IBAction)claudeProxyChanged:(id)sender {
     UserPreferences.shared.claudeProxy = self.claudeProxyField.text;
+}
+
+- (IBAction)claudeProxyRegionChanged:(UITextField *)sender {
+    UserPreferences.shared.claudeProxyRegion = [sender.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
 // None, or HTTPS through the URL of the row it shows, which is kept when None

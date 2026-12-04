@@ -1,8 +1,8 @@
 #!/bin/sh
 # Installed by the iSH app, which rewrites this file when it updates the root.
 # Claude Code, which ish-install puts in /opt/claude-code, with the Proxy chosen
-# in iSH's Settings: none, or an HTTPS one, and then only with its exit in
-# California (ish-agent-proxy).
+# in iSH's Settings: None, or HTTPS with an optional exit region check
+# (ish-agent-proxy).
 # --version and --help reach no server: they run as they are.
 
 claude=/opt/claude-code/bin/claude
@@ -35,7 +35,7 @@ if [ -e "$config" ]; then
 fi
 
 # Claude's Proxy in iSH's Settings, Codex's too (ish-agent-proxy): None, or
-# HTTPS with its exit in California, its URL in proxy
+# HTTPS with an optional exit region check, its URL in proxy
 agent=claude agent_name=Claude
 . /usr/libexec/ish-agent-proxy
 if [ -n "$proxy" ]; then

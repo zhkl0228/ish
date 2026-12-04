@@ -33,6 +33,7 @@ static NSString *const kPreferenceColorSchemeKey = @"Color Scheme";
 // CLI argument.
 NSString *const kHostnameOverrideKey = @"hostnameOverride";
 static NSString *const kPreferenceClaudeProxyKey = @"Claude HTTPS Proxy";
+static NSString *const kPreferenceClaudeProxyRegionKey = @"Claude Proxy Region";
 static NSString *const kPreferenceClaudeNoProxyKey = @"Claude No Proxy";
 static NSString *const kPreferenceClaudeMemoryKey = @"Claude Global Memory";
 
@@ -202,6 +203,7 @@ bool remove_user_default_impl(const char *name) {
             @"theme": kPreferenceThemeKey,
             @"hostname_override": kHostnameOverrideKey,
             @"claude_proxy": kPreferenceClaudeProxyKey,
+            @"claude_proxy_region": kPreferenceClaudeProxyRegionKey,
             @"claude_no_proxy": kPreferenceClaudeNoProxyKey,
             @"claude_memory": kPreferenceClaudeMemoryKey,
         };
@@ -230,6 +232,7 @@ bool remove_user_default_impl(const char *name) {
             kPreferenceColumnKeysFollowProgramKey: property(columnKeysFollowProgram),
             kPreferenceColorSchemeKey: property(colorScheme),
             kPreferenceClaudeProxyKey: property(claudeProxy),
+            kPreferenceClaudeProxyRegionKey: property(claudeProxyRegion),
             kPreferenceClaudeNoProxyKey: property(claudeNoProxy),
             kPreferenceClaudeMemoryKey: property(claudeMemory),
             // This one is a little bit special, so it needs extra handling.
@@ -587,6 +590,19 @@ bool remove_user_default_impl(const char *name) {
 }
 
 - (BOOL)validateClaudeProxy:(id *)value error:(NSError **)error {
+    return [*value isKindOfClass:NSString.class];
+}
+
+// MARK: claudeProxyRegion
+- (NSString *)claudeProxyRegion {
+    return [_defaults stringForKey:kPreferenceClaudeProxyRegionKey];
+}
+
+- (void)setClaudeProxyRegion:(NSString *)claudeProxyRegion {
+    [_defaults setValue:claudeProxyRegion.length ? claudeProxyRegion : nil forKey:kPreferenceClaudeProxyRegionKey];
+}
+
+- (BOOL)validateClaudeProxyRegion:(id *)value error:(NSError **)error {
     return [*value isKindOfClass:NSString.class];
 }
 

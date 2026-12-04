@@ -2,15 +2,15 @@
 # Sourced by claude-wrapper and codex-wrapper, with agent and agent_name set to
 # the command and the program it starts (claude, Claude): the Proxy chosen under
 # Claude in iSH's Settings, which Claude Code and Codex both go out through.
-# None: the device's own network. HTTPS: that proxy, and only with its exit in
-# California. Sets proxy to the HTTPS proxy's URL, empty for None, and exits
-# when none is chosen or the exit is not California's.
+# None uses the device's own network. HTTPS displays the exit and checks its
+# region when configured.
 
 # Claude's Proxy in iSH's Settings: None is claude_no_proxy true; HTTPS is
 # false, or no claude_no_proxy with a claude_proxy (set before there was a
 # choice), its URL a JSON string
 no_proxy_setting=/proc/ish/defaults/claude_no_proxy
 proxy_setting=/proc/ish/defaults/claude_proxy
+region_setting=/proc/ish/defaults/claude_proxy_region
 choose="$agent: choose Proxy under Claude in iSH Settings first: None, or HTTPS and its URL — aborting"
 if [ -e "$no_proxy_setting" ]; then
     none=$(jq . "$no_proxy_setting") || exit 1
@@ -42,6 +42,11 @@ case $none in
                 ;;
         esac
 
+        expected_region=
+        if [ -e "$region_setting" ]; then
+            expected_region=$(jq -r . "$region_setting") || exit 1
+        fi
+
         # The exit as ipinfo.io sees it: {"ip", "city", "region", "country", "org", ...}
         if ! info=$(curl -sS --fail --connect-timeout 5 --max-time 15 --noproxy '' -x "$proxy" https://ipinfo.io); then
             echo "$agent: ipinfo.io through $proxy failed — aborting" >&2
@@ -53,14 +58,14 @@ case $none in
         fi
         echo "$agent_name exit: $exit_line" >&2
         region=$(printf '%s' "$info" | jq -r .region)
-        if [ "$region" != California ]; then
-            echo "$agent: the exit is in $region, not California — aborting" >&2
+        if [ -n "$expected_region" ] && [ "$region" != "$expected_region" ]; then
+            echo "$agent: expected exit region $expected_region, got $region — aborting" >&2
             exit 1
         fi
 
         export HTTPS_PROXY="$proxy" HTTP_PROXY="$proxy" https_proxy="$proxy" http_proxy="$proxy"
         # Not through the proxy: this device, and the mirrors ish-install --cn
-        # sets (an update from npmmirror by way of California is slow)
+        # sets (an update from npmmirror through the proxy can be slow)
         export NO_PROXY="localhost,127.0.0.1,mirrors.aliyun.com,npmmirror.com"
         export no_proxy="$NO_PROXY"
         ;;

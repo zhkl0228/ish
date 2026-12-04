@@ -81,6 +81,7 @@ extern const int kDefaultFontSize;
 // Same as above but returns nil if the user has never set the hostname
 @property (readonly) NSString *_hostnameOverride;
 @property (nullable) NSString *claudeProxy;
+@property (nullable) NSString *claudeProxyRegion;
 // Claude's Proxy as chosen in Settings: @YES None, @NO HTTPS through
 // claudeProxy; nil not chosen yet, which claude-wrapper and Settings take as
 // HTTPS when a claudeProxy is set (as it was before there was a choice)

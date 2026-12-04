@@ -1,8 +1,7 @@
 #!/bin/sh
 # Installed by the iSH app, which rewrites this file when it updates the root.
 # Codex, which ish-install puts in /opt/codex, with Claude's Proxy chosen in
-# iSH's Settings: none, or an HTTPS one, and then only with its exit in
-# California (ish-agent-proxy); and with Claude's global memory as its own.
+# iSH's Settings (ish-agent-proxy), and with Claude's global memory as its own.
 # --version and --help reach no server: they run as they are.
 
 root=/opt/codex/lib/node_modules/@openai/codex
@@ -60,8 +59,8 @@ if [ ! -e "$agents" ] || [ "$(head -n 1 "$agents")" = "$mark" ]; then
     fi
 fi
 
-# Claude's Proxy in iSH's Settings (ish-agent-proxy): None, or HTTPS with its
-# exit in California, its URL in proxy
+# Claude's Proxy in iSH's Settings (ish-agent-proxy): None, or HTTPS with an
+# optional exit region check, its URL in proxy
 agent=codex agent_name=Codex
 . /usr/libexec/ish-agent-proxy
 if [ -n "$proxy" ]; then
