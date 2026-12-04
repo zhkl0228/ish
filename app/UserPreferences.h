@@ -90,6 +90,10 @@ extern const int kDefaultFontSize;
 @property (nullable) NSString *codexProxyRegion;
 // Codex's Proxy, independently of Claude's; nil not chosen yet
 @property (nullable) NSNumber *codexNoProxy;
+// Either agent can use the other's complete Proxy, URL and region instead.
+// Both default to independent; Settings prevents a cycle.
+@property BOOL claudeUsesCodexProxy;
+@property BOOL codexUsesClaudeProxy;
 // The imported memories, each name and base64 content in one value
 // ({"name": ..., "content": ...}), so the guest changes or removes both at once
 @property (nullable) NSDictionary<NSString *, NSString *> *claudeMemory;

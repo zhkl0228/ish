@@ -38,6 +38,8 @@ static NSString *const kPreferenceClaudeNoProxyKey = @"Claude No Proxy";
 static NSString *const kPreferenceCodexProxyKey = @"Codex HTTPS Proxy";
 static NSString *const kPreferenceCodexProxyRegionKey = @"Codex Proxy Region";
 static NSString *const kPreferenceCodexNoProxyKey = @"Codex No Proxy";
+static NSString *const kPreferenceClaudeUsesCodexProxyKey = @"Claude Uses Codex Proxy";
+static NSString *const kPreferenceCodexUsesClaudeProxyKey = @"Codex Uses Claude Proxy";
 static NSString *const kPreferenceClaudeMemoryKey = @"Claude Global Memory";
 static NSString *const kPreferenceCodexMemoryKey = @"Codex Global Memory";
 static NSString *const kPreferenceClaudeUsesCodexMemoryKey = @"Claude Uses Codex Memory";
@@ -214,6 +216,8 @@ bool remove_user_default_impl(const char *name) {
             @"codex_proxy": kPreferenceCodexProxyKey,
             @"codex_proxy_region": kPreferenceCodexProxyRegionKey,
             @"codex_no_proxy": kPreferenceCodexNoProxyKey,
+            @"claude_use_codex_proxy": kPreferenceClaudeUsesCodexProxyKey,
+            @"codex_use_claude_proxy": kPreferenceCodexUsesClaudeProxyKey,
             @"claude_memory": kPreferenceClaudeMemoryKey,
             @"codex_memory": kPreferenceCodexMemoryKey,
             @"claude_use_codex_memory": kPreferenceClaudeUsesCodexMemoryKey,
@@ -249,6 +253,8 @@ bool remove_user_default_impl(const char *name) {
             kPreferenceCodexProxyKey: property(codexProxy),
             kPreferenceCodexProxyRegionKey: property(codexProxyRegion),
             kPreferenceCodexNoProxyKey: property(codexNoProxy),
+            kPreferenceClaudeUsesCodexProxyKey: property(claudeUsesCodexProxy),
+            kPreferenceCodexUsesClaudeProxyKey: property(codexUsesClaudeProxy),
             kPreferenceClaudeMemoryKey: property(claudeMemory),
             kPreferenceCodexMemoryKey: property(codexMemory),
             kPreferenceClaudeUsesCodexMemoryKey: property(claudeUsesCodexMemory),
@@ -679,6 +685,32 @@ bool remove_user_default_impl(const char *name) {
 
 // A JSON true or false, as codex-wrapper reads it
 - (BOOL)validateCodexNoProxy:(id *)value error:(NSError **)error {
+    return *value == (id)kCFBooleanTrue || *value == (id)kCFBooleanFalse;
+}
+
+// MARK: claudeUsesCodexProxy
+- (BOOL)claudeUsesCodexProxy {
+    return [_defaults boolForKey:kPreferenceClaudeUsesCodexProxyKey];
+}
+
+- (void)setClaudeUsesCodexProxy:(BOOL)claudeUsesCodexProxy {
+    [_defaults setBool:claudeUsesCodexProxy forKey:kPreferenceClaudeUsesCodexProxyKey];
+}
+
+- (BOOL)validateClaudeUsesCodexProxy:(id *)value error:(NSError **)error {
+    return *value == (id)kCFBooleanTrue || *value == (id)kCFBooleanFalse;
+}
+
+// MARK: codexUsesClaudeProxy
+- (BOOL)codexUsesClaudeProxy {
+    return [_defaults boolForKey:kPreferenceCodexUsesClaudeProxyKey];
+}
+
+- (void)setCodexUsesClaudeProxy:(BOOL)codexUsesClaudeProxy {
+    [_defaults setBool:codexUsesClaudeProxy forKey:kPreferenceCodexUsesClaudeProxyKey];
+}
+
+- (BOOL)validateCodexUsesClaudeProxy:(id *)value error:(NSError **)error {
     return *value == (id)kCFBooleanTrue || *value == (id)kCFBooleanFalse;
 }
 

@@ -318,8 +318,37 @@
                                     </tableViewCell>
                                 </cells>
                             </tableViewSection>
-                            <tableViewSection headerTitle="Claude" footerTitle="None uses the device network; HTTPS uses a CONNECT proxy. Region optionally requires an IPinfo match. claude ipinfo prints the exit and exits. Import an independent Global Memory, or use Codex&apos;s." id="cLd-Se-ct1">
+                            <tableViewSection headerTitle="Claude" footerTitle="None uses the device network; HTTPS uses a CONNECT proxy. Region optionally requires an IPinfo match. claude ipinfo prints the exit and exits. Use Codex Proxy applies its complete settings. Global Memory can be independent or Codex&apos;s." id="cLd-Se-ct1">
                                 <cells>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="cLd-Up-cp1" userLabel="Claude Use Codex Proxy">
+                                        <rect key="frame" x="0.0" y="620.5" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="cLd-Up-cp1" id="cLd-Up-cp2">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" horizontalHuggingPriority="1000" insetsLayoutMarginsFromSafeArea="NO" text="Use Codex Proxy" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="cLd-Up-cp3">
+                                                    <rect key="frame" x="16" y="11.5" width="137" height="21"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <switch opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" contentHorizontalAlignment="center" contentVerticalAlignment="center" on="NO" translatesAutoresizingMaskIntoConstraints="NO" id="cLd-Up-cp4">
+                                                    <rect key="frame" x="255" y="6.5" width="51" height="31"/>
+                                                    <connections>
+                                                        <action selector="claudeUsesCodexProxyChanged:" destination="yJz-O7-jlW" eventType="valueChanged" id="cLd-Up-cp5"/>
+                                                    </connections>
+                                                </switch>
+                                            </subviews>
+                                            <constraints>
+                                                <constraint firstItem="cLd-Up-cp4" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="cLd-Up-cp3" secondAttribute="trailing" constant="8" symbolic="YES" id="cLd-Up-cp6"/>
+                                                <constraint firstItem="cLd-Up-cp3" firstAttribute="leading" secondItem="cLd-Up-cp2" secondAttribute="leadingMargin" id="cLd-Up-cp7"/>
+                                                <constraint firstItem="cLd-Up-cp4" firstAttribute="centerY" secondItem="cLd-Up-cp2" secondAttribute="centerY" id="cLd-Up-cp8"/>
+                                                <constraint firstAttribute="trailingMargin" secondItem="cLd-Up-cp4" secondAttribute="trailing" id="cLd-Up-cp9"/>
+                                                <constraint firstItem="cLd-Up-cp3" firstAttribute="centerY" secondItem="cLd-Up-cp2" secondAttribute="centerY" id="cLd-Up-c10"/>
+                                            </constraints>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
                                     <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="cLd-Pm-de1" userLabel="Claude Proxy Mode">
                                         <rect key="frame" x="0.0" y="620.5" width="320" height="43.5"/>
                                         <autoresizingMask key="autoresizingMask"/>
@@ -488,8 +517,37 @@
                                     </tableViewCell>
                                 </cells>
                             </tableViewSection>
-                            <tableViewSection headerTitle="Codex" footerTitle="None uses the device network; HTTPS uses a CONNECT proxy. Region optionally requires an IPinfo match. codex ipinfo prints the exit and exits. Import an independent Global Memory, or use Claude&apos;s (the default)." id="cDx-Se-ct1">
+                            <tableViewSection headerTitle="Codex" footerTitle="None uses the device network; HTTPS uses a CONNECT proxy. Region optionally requires an IPinfo match. codex ipinfo prints the exit and exits. Use Claude Proxy applies its complete settings. Global Memory can be independent or Claude&apos;s (the default)." id="cDx-Se-ct1">
                                 <cells>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="cDx-Up-cp1" userLabel="Codex Use Claude Proxy">
+                                        <rect key="frame" x="0.0" y="838" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="cDx-Up-cp1" id="cDx-Up-cp2">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" horizontalHuggingPriority="1000" insetsLayoutMarginsFromSafeArea="NO" text="Use Claude Proxy" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="cDx-Up-cp3">
+                                                    <rect key="frame" x="16" y="11.5" width="137" height="21"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <switch opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" contentHorizontalAlignment="center" contentVerticalAlignment="center" on="NO" translatesAutoresizingMaskIntoConstraints="NO" id="cDx-Up-cp4">
+                                                    <rect key="frame" x="255" y="6.5" width="51" height="31"/>
+                                                    <connections>
+                                                        <action selector="codexUsesClaudeProxyChanged:" destination="yJz-O7-jlW" eventType="valueChanged" id="cDx-Up-cp5"/>
+                                                    </connections>
+                                                </switch>
+                                            </subviews>
+                                            <constraints>
+                                                <constraint firstItem="cDx-Up-cp4" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="cDx-Up-cp3" secondAttribute="trailing" constant="8" symbolic="YES" id="cDx-Up-cp6"/>
+                                                <constraint firstItem="cDx-Up-cp3" firstAttribute="leading" secondItem="cDx-Up-cp2" secondAttribute="leadingMargin" id="cDx-Up-cp7"/>
+                                                <constraint firstItem="cDx-Up-cp4" firstAttribute="centerY" secondItem="cDx-Up-cp2" secondAttribute="centerY" id="cDx-Up-cp8"/>
+                                                <constraint firstAttribute="trailingMargin" secondItem="cDx-Up-cp4" secondAttribute="trailing" id="cDx-Up-cp9"/>
+                                                <constraint firstItem="cDx-Up-cp3" firstAttribute="centerY" secondItem="cDx-Up-cp2" secondAttribute="centerY" id="cDx-Up-c10"/>
+                                            </constraints>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
                                     <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="cDx-Pm-de1" userLabel="Codex Proxy Mode">
                                         <rect key="frame" x="0.0" y="838" width="320" height="43.5"/>
                                         <autoresizingMask key="autoresizingMask"/>
@@ -778,6 +836,8 @@
                         <outlet property="capsLockMappingCell" destination="31N-0g-RhF" id="UjF-21-3df"/>
                         <outlet property="claudeMemoryCell" destination="cLd-Mm-xy2" id="cLd-Mo-x17"/>
                         <outlet property="claudeUsesCodexMemorySwitch" destination="cLd-Us-cm4" id="cLd-Us-out1"/>
+                        <outlet property="claudeUsesCodexProxySwitch" destination="cLd-Up-cp4" id="cLd-Up-out1"/>
+                        <outlet property="codexUsesClaudeProxySwitch" destination="cDx-Up-cp4" id="cDx-Up-out1"/>
                         <outlet property="codexMemoryCell" destination="cDx-Mm-xy2" id="cDx-Mo-x17"/>
                         <outlet property="removeCodexMemoryCell" destination="cDx-Rm-xy3" id="cDx-Ro-x19"/>
                         <outlet property="codexUsesClaudeMemorySwitch" destination="cDx-Us-cm4" id="cDx-Us-out1"/>

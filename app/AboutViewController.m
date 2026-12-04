@@ -35,6 +35,8 @@
 @property (weak, nonatomic) IBOutlet UITextField *codexProxyField;
 @property (weak, nonatomic) IBOutlet UITableViewCell *codexProxyRegionCell;
 @property (weak, nonatomic) IBOutlet UITextField *codexProxyRegionField;
+@property (weak, nonatomic) IBOutlet UISwitch *claudeUsesCodexProxySwitch;
+@property (weak, nonatomic) IBOutlet UISwitch *codexUsesClaudeProxySwitch;
 @property (weak, nonatomic) IBOutlet UISwitch *claudeUsesCodexMemorySwitch;
 @property (weak, nonatomic) IBOutlet UISwitch *codexUsesClaudeMemorySwitch;
 @property (weak, nonatomic) IBOutlet UITableViewCell *claudeMemoryCell;
@@ -76,11 +78,38 @@ static NSInteger AgentProxyMode(NSNumber *noProxy, NSString *proxy) {
     return noProxy.boolValue ? kAgentProxyNone : kAgentProxyHTTPS;
 }
 
+static BOOL AgentProxyConfigured(NSNumber *noProxy, NSString *proxy) {
+    if (noProxy != nil)
+        return noProxy.boolValue || proxy != nil;
+    return proxy != nil;
+}
+
+static BOOL HasClaudeProxyConfiguration(void) {
+    return AgentProxyConfigured(UserPreferences.shared.claudeNoProxy, UserPreferences.shared.claudeProxy);
+}
+
+static BOOL HasCodexProxyConfiguration(void) {
+    return AgentProxyConfigured(UserPreferences.shared.codexNoProxy, UserPreferences.shared.codexProxy);
+}
+
+static BOOL ClaudeUsesCodexProxy(void) {
+    return UserPreferences.shared.claudeUsesCodexProxy && HasCodexProxyConfiguration();
+}
+
+static BOOL CodexUsesClaudeProxy(void) {
+    return !UserPreferences.shared.claudeUsesCodexProxy &&
+        UserPreferences.shared.codexUsesClaudeProxy && HasClaudeProxyConfiguration();
+}
+
 static NSInteger ClaudeProxyMode(void) {
+    if (ClaudeUsesCodexProxy())
+        return AgentProxyMode(UserPreferences.shared.codexNoProxy, UserPreferences.shared.codexProxy);
     return AgentProxyMode(UserPreferences.shared.claudeNoProxy, UserPreferences.shared.claudeProxy);
 }
 
 static NSInteger CodexProxyMode(void) {
+    if (CodexUsesClaudeProxy())
+        return AgentProxyMode(UserPreferences.shared.claudeNoProxy, UserPreferences.shared.claudeProxy);
     return AgentProxyMode(UserPreferences.shared.codexNoProxy, UserPreferences.shared.codexProxy);
 }
 
@@ -115,7 +144,7 @@ static BOOL CodexUsesClaudeMemory(void) {
                           [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
                           [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"], built];
 
-    [UserPreferences.shared observe:@[@"capsLockMapping", @"fontSize", @"launchCommand", @"bootCommand", @"claudeProxy", @"claudeProxyRegion", @"claudeNoProxy", @"codexProxy", @"codexProxyRegion", @"codexNoProxy", @"claudeMemory", @"codexMemory", @"claudeUsesCodexMemory", @"codexUsesClaudeMemory"]
+    [UserPreferences.shared observe:@[@"capsLockMapping", @"fontSize", @"launchCommand", @"bootCommand", @"claudeProxy", @"claudeProxyRegion", @"claudeNoProxy", @"codexProxy", @"codexProxyRegion", @"codexNoProxy", @"claudeUsesCodexProxy", @"codexUsesClaudeProxy", @"claudeMemory", @"codexMemory", @"claudeUsesCodexMemory", @"codexUsesClaudeMemory"]
                             options:0 owner:self usingBlock:^(typeof(self) self) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self _updateUI];
@@ -153,20 +182,32 @@ static BOOL CodexUsesClaudeMemory(void) {
     self.disableDimmingSwitch.on = UserPreferences.shared.shouldDisableDimming;
     self.launchCommandField.text = [UserPreferences.shared.launchCommand componentsJoinedByString:@" "];
     self.bootCommandField.text = [UserPreferences.shared.bootCommand componentsJoinedByString:@" "];
+    BOOL claudeUsesCodexProxy = ClaudeUsesCodexProxy();
+    BOOL codexUsesClaudeProxy = CodexUsesClaudeProxy();
+    self.claudeUsesCodexProxySwitch.on = claudeUsesCodexProxy;
+    self.codexUsesClaudeProxySwitch.on = codexUsesClaudeProxy;
+    self.claudeUsesCodexProxySwitch.enabled = HasCodexProxyConfiguration();
+    self.codexUsesClaudeProxySwitch.enabled = HasClaudeProxyConfiguration();
+    self.claudeProxyModeControl.enabled = !claudeUsesCodexProxy;
+    self.claudeProxyField.enabled = !claudeUsesCodexProxy;
+    self.claudeProxyRegionField.enabled = !claudeUsesCodexProxy;
+    self.codexProxyModeControl.enabled = !codexUsesClaudeProxy;
+    self.codexProxyField.enabled = !codexUsesClaudeProxy;
+    self.codexProxyRegionField.enabled = !codexUsesClaudeProxy;
     NSInteger claudeProxyMode = ClaudeProxyMode();
     self.claudeProxyModeControl.selectedSegmentIndex = claudeProxyMode;
     self.claudeProxyCell.hidden = claudeProxyMode != kAgentProxyHTTPS;
     self.claudeProxyRegionCell.hidden = self.claudeProxyCell.hidden;
     if (!self.claudeProxyRegionField.isFirstResponder)
-        self.claudeProxyRegionField.text = UserPreferences.shared.claudeProxyRegion;
-    self.claudeProxyField.text = UserPreferences.shared.claudeProxy;
+        self.claudeProxyRegionField.text = claudeUsesCodexProxy ? UserPreferences.shared.codexProxyRegion : UserPreferences.shared.claudeProxyRegion;
+    self.claudeProxyField.text = claudeUsesCodexProxy ? UserPreferences.shared.codexProxy : UserPreferences.shared.claudeProxy;
     NSInteger codexProxyMode = CodexProxyMode();
     self.codexProxyModeControl.selectedSegmentIndex = codexProxyMode;
     self.codexProxyCell.hidden = codexProxyMode != kAgentProxyHTTPS;
     self.codexProxyRegionCell.hidden = self.codexProxyCell.hidden;
     if (!self.codexProxyRegionField.isFirstResponder)
-        self.codexProxyRegionField.text = UserPreferences.shared.codexProxyRegion;
-    self.codexProxyField.text = UserPreferences.shared.codexProxy;
+        self.codexProxyRegionField.text = codexUsesClaudeProxy ? UserPreferences.shared.claudeProxyRegion : UserPreferences.shared.codexProxyRegion;
+    self.codexProxyField.text = codexUsesClaudeProxy ? UserPreferences.shared.claudeProxy : UserPreferences.shared.codexProxy;
     BOOL claudeUsesCodexMemory = UserPreferences.shared.claudeUsesCodexMemory;
     BOOL codexUsesClaudeMemory = CodexUsesClaudeMemory();
     self.claudeUsesCodexMemorySwitch.on = claudeUsesCodexMemory;
@@ -355,6 +396,20 @@ static const NSInteger kFilesystemsSection = 2;
     [self _updateUI];
     if (!none && UserPreferences.shared.codexProxy == nil)
         [self.codexProxyField becomeFirstResponder];
+}
+
+- (IBAction)claudeUsesCodexProxyChanged:(id)sender {
+    [self.view endEditing:YES];
+    if (self.claudeUsesCodexProxySwitch.on)
+        UserPreferences.shared.codexUsesClaudeProxy = NO;
+    UserPreferences.shared.claudeUsesCodexProxy = self.claudeUsesCodexProxySwitch.on;
+}
+
+- (IBAction)codexUsesClaudeProxyChanged:(id)sender {
+    [self.view endEditing:YES];
+    if (self.codexUsesClaudeProxySwitch.on)
+        UserPreferences.shared.claudeUsesCodexProxy = NO;
+    UserPreferences.shared.codexUsesClaudeProxy = self.codexUsesClaudeProxySwitch.on;
 }
 
 - (IBAction)claudeUsesCodexMemoryChanged:(id)sender {
