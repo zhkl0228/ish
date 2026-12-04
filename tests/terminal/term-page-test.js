@@ -6,8 +6,8 @@
 // its drags as a full-screen program's wheel, long-press selection and its
 // rect, a long press on a link, Cmd-click links, wrapped lines and wide
 // characters, resizing, where the cells end (for the app's meters right of
-// them), the bell and notifications, find, an input method's composition and
-// the cursor's place, and no errors. WebKit is not Chromium,
+// them), taps that ask for input focus, the bell and notifications, find, an
+// input method's composition and the cursor's place, and no errors. WebKit is not Chromium,
 // so this checks term.js, not the app.
 //
 // Run, after `npm install playwright && npx playwright install chromium`:
@@ -51,6 +51,17 @@ const utf8 = (s) => Buffer.from(s, 'utf8').toString('latin1');
         fontSize: 14, colorPaletteOverrides: null, blinkCursor: false, cursorShape: 'BEAM', minimumContrastRatio: 1 }));
     const style = await page.evaluate(() => [term.options.cursorStyle, term.options.theme.selectionBackground, term.options.fontSize]);
     check('updateStyle', style[0] == 'bar' && style[1] == 'rgba(255, 255, 255, 0.35)' && style[2] == 14, JSON.stringify(style));
+    const tapBottom = async () => {
+        const point = await page.evaluate(() => {
+            const rect = document.querySelector('.xterm-screen').getBoundingClientRect();
+            const [w, h] = exports.getCharacterSize();
+            return [rect.left + w / 2, rect.top + (term.rows - 0.5) * h];
+        });
+        await page.mouse.click(...point);
+        return (await take()).filter(([n]) => n == 'focus').map(([, b]) => b).pop();
+    };
+    let focus = await tapBottom();
+    check('a new screen takes a tap anywhere for input focus', focus && focus.fresh === true, JSON.stringify(focus));
     // a bigger font, fewer columns: the size it returns is the terminal's
     const zoomed = await page.evaluate(() => {
         const options = { foregroundColor: '#fff', backgroundColor: '#000', fontFamily: 'monospace',
@@ -309,6 +320,11 @@ const utf8 = (s) => Buffer.from(s, 'utf8').toString('latin1');
     check('clearScreen keeps the prompt line at the top, the cursor on it',
           shown.rows[0] == '$ abc' && shown.rows.slice(1).every((r) => r == '') && shown.x == 3 && shown.y == 0,
           JSON.stringify(shown));
+    focus = await tapBottom();
+    check('a cleared screen takes a tap anywhere for input focus', focus && focus.fresh === true, JSON.stringify(focus));
+    await write('\r\ncommand ran\r\n$ ');
+    focus = await tapBottom();
+    check('output after clearing restores input-only taps', focus && focus.fresh === false, JSON.stringify(focus));
     const width = await page.evaluate(() => term.cols);   // since the resize above
     await write('\r\n\r\nx\r\n$ ' + 'a'.repeat(width + 5));
     await page.evaluate(() => exports.clearScreen());

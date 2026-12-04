@@ -446,15 +446,17 @@ static const int kMaxFontSize = 72;
     if ([message.name isEqualToString:@"syncFocus"]) {
         self.terminalFocused = self.terminalFocused;
     } else if ([message.name isEqualToString:@"focus"]) {
-        // {line, input, inputEnd, alternate} (term.js): the line tapped, the
-        // input's first and last, in the buffer's lines. Where the input is
+        // {line, input, inputEnd, alternate, fresh} (term.js): the line tapped,
+        // the input's first and last, in the buffer's lines. Where the input is
         // known, only a tap on it, or a line next to it, brings the keyboard
-        // up: one in a shell's empty rows below its prompt did, the screen
-        // cleared and the prompt at the top (2026-12-01).
+        // up. A new or cleared screen's input alone at its top is the exception:
+        // a tap anywhere gives input focus, which a hardware keyboard takes
+        // without the software keyboard.
         NSDictionary *tap = message.body;
+        BOOL fresh = [tap[@"fresh"] boolValue];
         BOOL inputOnly = self.agentInput || ![tap[@"alternate"] boolValue];
         NSInteger line = [tap[@"line"] integerValue];
-        if (inputOnly && (line < [tap[@"input"] integerValue] - 1 || line > [tap[@"inputEnd"] integerValue] + 1))
+        if (inputOnly && !fresh && (line < [tap[@"input"] integerValue] - 1 || line > [tap[@"inputEnd"] integerValue] + 1))
             return;
         if (self.keyboardWithheld)
             return;

@@ -43,11 +43,13 @@ enum OverrideAppearance {
 // A tap brings the keyboard up in the input only, not on what was written
 // above it (2026-11-28: asked for; a tap on Claude Code's conversation, or on
 // a shell's output, brought it up): the cursor's logical line, the one above
-// it (Claude Code's box's top edge) and those under it. So on the normal
-// screen, whatever runs (a shell, a REPL), and on the alternate screen where
-// an AI agent owns the terminal (agentInput: Claude Code draws its input
-// there, and puts the cursor in it); a full-screen program's taps (vi, less)
-// are its input anywhere.
+// it (Claude Code's box's top edge) and those under it. A new or cleared
+// screen, its input alone at the top, takes a tap anywhere. A hardware
+// keyboard gets input focus without the software keyboard, as elsewhere. So
+// on the normal screen, whatever runs (a shell, a REPL), and on the alternate
+// screen where an AI agent owns the terminal
+// (agentInput: Claude Code draws its input there, and puts the cursor in it);
+// a full-screen program's taps (vi, less) are its input anywhere.
 @property BOOL agentInput;
 // A tap brings the keyboard up nowhere: the column's letter pad is shown
 // (TerminalViewController's padShown), what is typed is typed on it

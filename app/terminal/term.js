@@ -327,7 +327,8 @@ function modesToRestore() {
 // the first and the last of the input's (the cursor's logical line, a command
 // that wraps from the lines above it and into those below), all in the
 // buffer's lines, and whether the alternate screen shows (a full-screen
-// program's, whose input is anywhere).
+// program's, whose input is anywhere). fresh is a new or cleared screen at its
+// bottom, its input alone at the top: there a tap anywhere asks for it.
 // A long press that is the program's mouse (pressReported) asks for nothing.
 let pressedOnSelection = false;
 term.element.addEventListener('mousedown', () => {
@@ -344,7 +345,10 @@ term.element.addEventListener('mousedown', (e) => {
         input--;
     while (inputEnd + 1 < buffer.length && buffer.getLine(inputEnd + 1).isWrapped)
         inputEnd++;
-    native.focus({line: tapped === null ? input : tapped.y, input, inputEnd, alternate: buffer.type === 'alternate'});
+    let fresh = buffer.type === 'normal' && buffer.viewportY === buffer.baseY && input === buffer.baseY;
+    for (let y = inputEnd + 1; fresh && y < buffer.length; y++)
+        fresh = buffer.getLine(y).translateToString(true) === '';
+    native.focus({line: tapped === null ? input : tapped.y, input, inputEnd, alternate: buffer.type === 'alternate', fresh});
 });
 // Focused or not, as xterm.js takes it from its text field's events, which
 // the field itself never has
