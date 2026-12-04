@@ -73,6 +73,21 @@ static NSDictionary<NSString *, NSNumber *> *ClaudeTitleGlyphs(void) {
     return glyphs;
 }
 
+// Antigravity CLI's OSC 2 titles from agy-wrapper's official title command,
+// each icon with its two spaces after it
+static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
+    static NSDictionary<NSString *, NSNumber *> *glyphs;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        glyphs = @{
+            @"◇  ": @(TerminalSessionAgentWaiting),
+            @"✋  ": @(TerminalSessionAgentWaiting),
+            @"✦  ": @(TerminalSessionAgentWorking),
+        };
+    });
+    return glyphs;
+}
+
 // An agent's state, as it reports it (Terminal's programStatus: recorded
 // working, idle, and done, its turn over, and Claude Code's blocked, waiting
 // to be allowed), while the job that reported it owns the terminal
@@ -88,40 +103,52 @@ static NSDictionary<NSString *, NSNumber *> *ClaudeTitleGlyphs(void) {
 // reports too, which it makes once the terminal answers its query (iSH's
 // does since 851), its title then without a glyph (2026-11-28: "Claude
 // Code", its session's summary), else by its title's glyph, which the title
-// returned leaves off. A title of Claude Code's not reporting begins with a
-// glyph of those recorded; one it begins otherwise is said in the kernel log
-// (the first of each), and is shown as it is, telling no state.
+// returned leaves off. Antigravity CLI reports idle, working and blocked
+// (auth, question or permission) too; its OSC 2 title from agy-wrapper begins
+// with its status glyph
+// (AgyTitleGlyphs). A title of either not reporting begins with a glyph of
+// those recorded; one it begins otherwise is said in the kernel log (the first
+// of each), and is shown as it is, telling no state.
 - (nullable NSString *)jobTitleWithAgent:(TerminalSessionAgent *)agent {
     *agent = TerminalSessionAgentNone;
     if (self.state != TerminalSessionStateRunning)
         return nil;
     NSString *program = self.foregroundProgram;
-    if ([program isEqualToString:@"kimi-code"] || [program isEqualToString:@"claude"])
+    if ([program isEqualToString:@"kimi-code"] || [program isEqualToString:@"claude"] || [program isEqualToString:@"agy"])
         *agent = [self reportedAgent];
     int fg_group = self.terminal.foregroundProcessGroup;
     NSString *title = self.terminal.windowTitle;
     if (title.length == 0 || self.terminal.windowTitleGroup != fg_group)
         return nil;
-    if (![program isEqualToString:@"claude"] || *agent != TerminalSessionAgentNone)
+    NSDictionary<NSString *, NSNumber *> *glyphs;
+    if ([program isEqualToString:@"claude"]) {
+        glyphs = ClaudeTitleGlyphs();
+    } else if ([program isEqualToString:@"agy"]) {
+        glyphs = AgyTitleGlyphs();
+    } else {
         return title;
-    for (NSString *glyph in ClaudeTitleGlyphs()) {
+    }
+    if (*agent != TerminalSessionAgentNone)
+        return title;
+    for (NSString *glyph in glyphs) {
         if ([title hasPrefix:glyph]) {
-            *agent = ClaudeTitleGlyphs()[glyph].integerValue;
+            *agent = glyphs[glyph].integerValue;
             return [title substringFromIndex:glyph.length];
         }
     }
     static NSMutableSet<NSString *> *unknown;
     NSString *first = [title substringWithRange:[title rangeOfComposedCharacterSequenceAtIndex:0]];
+    NSString *unknownKey = [program stringByAppendingString:first];
     if (unknown == nil)
         unknown = [NSMutableSet new];
-    if (![unknown containsObject:first]) {
-        [unknown addObject:first];
+    if (![unknown containsObject:unknownKey]) {
+        [unknown addObject:unknownKey];
         NSData *bytes = [title dataUsingEncoding:NSUTF8StringEncoding];
         NSMutableString *hex = [NSMutableString new];
         for (NSUInteger i = 0; i < MIN(bytes.length, 16); i++)
             [hex appendFormat:@"%02x", ((const uint8_t *) bytes.bytes)[i]];
-        printk("claude's title begins with none of its glyphs known (✳ ◐ ◑), shown as it is: %s (%s)\n",
-               title.UTF8String, hex.UTF8String);
+        printk("%s's title begins with none of its glyphs known, shown as it is: %s (%s)\n",
+               program.UTF8String, title.UTF8String, hex.UTF8String);
     }
     return title;
 }
@@ -135,7 +162,12 @@ static NSDictionary<NSString *, NSNumber *> *ClaudeTitleGlyphs(void) {
 - (nullable NSString *)agentName {
     if (self.agent == TerminalSessionAgentNone)
         return nil;
-    return [self.foregroundProgram isEqualToString:@"kimi-code"] ? @"Kimi" : @"Claude";
+    NSString *program = self.foregroundProgram;
+    if ([program isEqualToString:@"kimi-code"])
+        return @"Kimi";
+    if ([program isEqualToString:@"agy"])
+        return @"Antigravity";
+    return @"Claude";
 }
 
 // What runs in the terminal, and where: the title the job owning it set,

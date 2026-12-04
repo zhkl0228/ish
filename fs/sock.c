@@ -1515,6 +1515,10 @@ int_t sys_shutdown(fd_t sock_fd, dword_t how) {
 // failed with nothing but its own message on its screen).
 static void sock_opt_unknown(const char *call, struct fd *sock, dword_t level, dword_t option,
                              const char *value, dword_t value_len) {
+    // Upstream Linux socket options are small. Antigravity CLI probes
+    // 0x1600bd62 and ignores ENOPROTOOPT; do not log out-of-range probes.
+    if (option >= 0x1000000)
+        return;
     static lock_t seen_lock = LOCK_INITIALIZER;
     static uint64_t seen[64];
     static unsigned seen_count;

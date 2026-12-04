@@ -26,8 +26,8 @@
 > **And:**
 > - **48-bit virtual address space**: a 4-level page table, for the V8, Go and Rust runtimes
 > - **`ish-install`** on an **Alpine 3.24** root: Python 3.14, Node.js 24, Claude Code, Kimi Code,
->   Codex, Go, OpenJDK 25, gcc, clang, Redis and MariaDB, by group or all at once (`--cn` for
->   mirrors in China), and bash, zsh or fish as root's shell
+>   Codex, Antigravity CLI, Go, OpenJDK 25, gcc, clang, Redis and MariaDB, by group or all at once
+>   (`--cn` for mirrors in China), and bash, zsh or fish as root's shell
 > - **Full NEON + Crypto**: AES, SHA and CRC32 instructions for TLS and hashing
 > - **The foldable iPhone's column**: the right edge iOS gives the status bar carries the device's
 >   CPU, memory and JIT meters, and keys that follow what runs (esc, tab, return and /; the arrows'

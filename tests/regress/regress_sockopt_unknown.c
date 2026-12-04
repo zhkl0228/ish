@@ -4,7 +4,8 @@
 // The JDK probes TCP_QUICKACK and SO_INCOMING_NAPI_ID with getsockopt on an
 // IPv6 TCP socket at its start, and takes any error but ENOPROTOOPT for
 // "supported". iSH said EINVAL, so Java offered both, and setting
-// TCP_QUICKACK failed with "Invalid argument".
+// TCP_QUICKACK failed with "Invalid argument". Antigravity CLI also probes the
+// out-of-range SOL_SOCKET option 0x1600bd62 on TCP and UDP sockets.
 //
 // Each case passes when the call succeeds (Linux knows these) or fails with
 // ENOPROTOOPT. Prints one line per case and "N passed, M failed". Natively
@@ -58,6 +59,18 @@ int main(void) {
     int on = 1;
     int rc = setsockopt(s, IPPROTO_TCP, TCP_QUICKACK, &on, sizeof(on));
     result("setsockopt TCP_QUICKACK 1", rc, errno);
+    close(s);
+
+    s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    int agy_value = 19;
+    socklen_t agy_len = sizeof(agy_value);
+    rc = getsockopt(s, SOL_SOCKET, 0x1600bd62, &agy_value, &agy_len);
+    result("getsockopt Antigravity TCP option", rc, errno);
+    close(s);
+
+    s = socket(AF_INET, SOCK_DGRAM, 0);
+    rc = setsockopt(s, SOL_SOCKET, 0x1600bd62, &agy_value, sizeof(agy_value));
+    result("setsockopt Antigravity UDP option", rc, errno);
     close(s);
 
     printf("%d passed, %d failed\n", passed, failed);

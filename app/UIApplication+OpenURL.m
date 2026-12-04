@@ -18,8 +18,8 @@
 
 @end
 
-// What became of a request: PENDING until it is answered, then 0 (opened) or
-// the error the program's write gives
+// What became of a request: PENDING until it is answered, then 0 (opened or
+// copied) or the error the program's write gives
 #define PENDING 1
 
 @interface OpenURLRequest : NSObject
@@ -63,6 +63,10 @@ static void present_request(OpenURLRequest *request) {
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *_) {
         answer_request(request, _ECANCELED);
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Copy" style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
+        UIPasteboard.generalPasteboard.string = request.url.absoluteString;
+        answer_request(request, 0);
     }]];
     UIAlertAction *open = [UIAlertAction actionWithTitle:@"Open" style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
         [UIApplication.sharedApplication openURL:request.url options:@{} completionHandler:^(BOOL success) {

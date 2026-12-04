@@ -50,7 +50,7 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
         };
         kind(@"pencil", @[@"vi", @"vim", @"nvim", @"nano", @"emacs", @"micro", @"hx", @"ed"]);
         // kimi-code: Kimi Code's process title as it runs
-        kind(@"sparkles", @[@"claude", @"kimi", @"kimi-code", @"codex", @"aider", @"gemini", @"opencode"]);
+        kind(@"sparkles", @[@"claude", @"kimi", @"kimi-code", @"codex", @"aider", @"agy", @"opencode"]);
         kind(@"chevron.left.forwardslash.chevron.right",
              @[@"python", @"node", @"bun", @"deno", @"ruby", @"perl", @"php", @"lua", @"irb", @"java"]);
         kind(@"network", @[@"ssh", @"mosh", @"telnet", @"nc", @"curl", @"wget", @"ping", @"tcpdump", @"dig"]);

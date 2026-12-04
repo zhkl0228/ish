@@ -61,9 +61,9 @@ struct tty;
 // Each change posts TerminalTitleDidChangeNotification.
 @property (readonly) NSString *windowTitle; // nil until a program sets one
 @property (readonly) int windowTitleGroup;
-// What the program owning the terminal says it does (Kimi Code, Claude Code
-// and Codex program status, OSC 7501: term.js): working, idle, done (its turn
-// over; Kimi's: and not yet seen, idle again once it thinks it was),
+// What the program owning the terminal says it does (Kimi Code, Claude Code,
+// Codex and Antigravity CLI program status, OSC 7501: term.js): working, idle,
+// done (its turn over; Kimi's: and not yet seen, idle again once it thinks it was),
 // nil before any report and after clear; and the process group that owned
 // the terminal then, as with the title. Each change posts
 // TerminalProgramStatusDidChangeNotification.

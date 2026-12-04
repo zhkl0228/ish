@@ -953,7 +953,7 @@ EOF
         status=1
     fi
     echo
-    section "a socket option iSH does not know: ENOPROTOOPT, as the JDK probes for"
+    section "unknown socket options: ENOPROTOOPT, as the JDK and Antigravity probe for"
     if "$CC_GUEST" -static -O0 -Wall -o "$GUEST_ROOT/tmp/regress_sockopt_unknown" tests/regress/regress_sockopt_unknown.c; then
         out=$(timeout 60 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_sockopt_unknown 2>&1)
         echo "$out"

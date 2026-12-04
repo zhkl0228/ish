@@ -354,7 +354,11 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 // state=blocked:app=claude-code:kind=permission:msg=<base64 of what it asks
 // to be allowed> (2026-11-28, 854: "trust this folder") while it waits for
 // the person to allow it. Codex's state=idle, state=working and state=done,
-// each with app=codex, were recorded in the kernel log (2026-12-03). Pairs of
+// each with app=codex, were recorded in the kernel log (2026-12-03). Antigravity
+// CLI 1.5.24's state=idle and state=working, and its blocked kinds auth
+// ("Sign in required"), question ("Finish setup") and permission ("Trust this
+// folder?"), were recorded after answering its OSC 7501 query (2026-12-04).
+// Pairs of
 // key=value by ':'. Those of the program as a whole have no id=; those of one
 // of its tasks do, Claude Code's background shells' (2026-11-28):
 // state=working:app=claude-code:id=<the task's
@@ -387,6 +391,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
             @"kimi-code": [NSSet setWithArray:@[@"idle", @"working", @"done"]],
             @"claude-code": [NSSet setWithArray:@[@"idle", @"working", @"done", @"blocked"]],
             @"codex": [NSSet setWithArray:@[@"idle", @"working", @"done"]],
+            @"antigravity": [NSSet setWithArray:@[@"idle", @"working", @"blocked"]],
         };
     });
     NSString *state = pairs[@"state"];
@@ -401,12 +406,16 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
                    report.UTF8String);
         return;
     }
-    // kind=, blocked's alone: what it waits for, permission the only one
-    // recorded
+    // kind=, blocked's alone: Claude's permission and Antigravity's auth,
+    // question and permission, the ones recorded
     BOOL blocked = [state isEqualToString:@"blocked"];
+    BOOL agyBlocked = [pairs[@"app"] isEqualToString:@"antigravity"] &&
+        ([pairs[@"kind"] isEqualToString:@"auth"] || [pairs[@"kind"] isEqualToString:@"question"] ||
+         [pairs[@"kind"] isEqualToString:@"permission"]);
+    BOOL knownBlockedKind = ([pairs[@"app"] isEqualToString:@"claude-code"] && [pairs[@"kind"] isEqualToString:@"permission"]) || agyBlocked;
     if (![reportKeys isSubsetOfSet:keys] ||
             (clear ? pairs.count != 1 : ![states[pairs[@"app"]] containsObject:state]) ||
-            (blocked ? ![pairs[@"kind"] isEqualToString:@"permission"] : pairs[@"kind"] != nil)) {
+            (blocked ? !knownBlockedKind : pairs[@"kind"] != nil)) {
         printk("program status (OSC 7501) of a key, a state or an app not recorded, taken for nothing: %s\n",
                report.UTF8String);
         return;

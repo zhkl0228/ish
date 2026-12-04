@@ -18,19 +18,19 @@
 #                            shell asks)
 #
 # A group already installed is skipped. Packages come from Alpine's
-# repositories (apk), and Claude Code, Kimi Code and Codex from npm, so this
-# needs the network. Claude Code and Kimi Code at the versions in VERSIONS: the
-# app's AOT images serve those builds, and a tool of another version is
-# installed again at its own. Codex, of which there is no image, at npm's
-# latest. --cn makes apk, npm, pip and go use Alibaba Cloud's mirrors from
-# then on: /etc/apk/repositories, and /etc/profile.d/ish-mirror-cn.sh for the
-# others.
+# repositories (apk), Claude Code, Kimi Code and Codex from npm, and Antigravity
+# CLI from its official installer, so this needs the network. Claude Code and
+# Kimi Code at the versions in VERSIONS: the app's AOT images serve those builds,
+# and a tool of another version is installed again at its own. Codex, of which
+# there is no image, at npm's latest. Antigravity CLI's native build self-updates.
+# --cn makes apk, npm, pip and go use Alibaba Cloud's mirrors from then on:
+# /etc/apk/repositories, and /etc/profile.d/ish-mirror-cn.sh for the others.
 #
 # Installed by the iSH app (RootfsPatch.bundle), which rewrites this file when
 # it updates the root.
 set -e
 
-ALL_GROUPS="python node claude kimi codex go java c clang db tools svn thrift"
+ALL_GROUPS="python node claude kimi codex agy go java c clang db tools svn thrift"
 # The login shells: root's, whom the app's launch command (login -f root) logs
 # in, is the one last installed. Not among ALL_GROUPS: only when named.
 SHELL_GROUPS="bash zsh fish"
@@ -64,6 +64,7 @@ describe() {
         claude) echo "Claude Code (and node)                   ~410 MB" ;;
         kimi)   echo "Kimi Code (and node)                     ~120 MB" ;;
         codex)  echo "Codex (and node)                         ~430 MB" ;;
+        agy)    echo "Antigravity CLI                         ~235 MB" ;;
         go)     echo "Go                                       ~175 MB" ;;
         java)   echo "OpenJDK 25, Maven, gcompat               ~360 MB" ;;
         c)      echo "gcc, cmake, meson, autotools, bison      ~370 MB" ;;
@@ -87,6 +88,7 @@ packages() {
         # node for npm, which installs Codex and its updates: codex-wrapper
         # runs its binary itself
         codex)  echo "nodejs npm" ;;
+        agy)    echo "curl bash jq" ;;
         go)     echo "go" ;;
         # openjdk25-jdk first, so it is the java-jdk maven depends on. gcompat
         # runs the glibc binaries Maven plugins download for linux-aarch_64,
@@ -161,6 +163,30 @@ npm_tool() {
 }
 NPM_GROUPS="claude kimi codex"
 
+# Native tools installed outside npm: the command's executable.
+native_tool() {
+    case $1 in
+        agy) echo /opt/antigravity/agy ;;
+    esac
+}
+
+# Antigravity CLI's installer selects the Linux ARM64 musl build and verifies
+# its SHA512 before installing it. --dir keeps agy where agy-wrapper expects it.
+native_install() {
+    installer=$(mktemp)
+    if ! curl -fsSL https://antigravity.google/cli/install.sh -o "$installer"; then
+        rm -f "$installer"
+        return 1
+    fi
+    if bash "$installer" --dir /opt/antigravity; then
+        result=0
+    else
+        result=$?
+    fi
+    rm -f "$installer"
+    return "$result"
+}
+
 # The package with the tool's own binary, of the version the tool's is: an
 # optional dependency, which npm leaves out without a word where the registry
 # has not that version (Claude Code then has no claude.exe). Nothing for a tool
@@ -212,6 +238,11 @@ installed() {
     [ "$(apk info -e $(packages "$1") | wc -l)" -eq "$(packages "$1" | wc -w)" ] || return 1
     shell=$(login_shell "$1")
     [ -z "$shell" ] || [ "$(root_shell)" = "$shell" ] || return 1
+    native=$(native_tool "$1")
+    if [ -n "$native" ]; then
+        [ -x "$native" ]
+        return
+    fi
     tool=$(npm_tool "$1")
     [ -z "$tool" ] || { has_tool "$tool" && tool_current; }
 }
@@ -413,6 +444,10 @@ echo "installing:$todo"
 apk add --no-cache $pkgs
 npm_installed=''
 for group in $todo; do
+    if [ -n "$(native_tool "$group")" ]; then
+        native_install "$group"
+        continue
+    fi
     tool=$(npm_tool "$group")
     [ -n "$tool" ] || continue
     if has_tool "$tool"; then

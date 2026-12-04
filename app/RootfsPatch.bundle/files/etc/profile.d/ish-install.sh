@@ -4,7 +4,7 @@
 # app's AOT images serve at another version (ish-install --outdated), which
 # ish-install -u upgrades.
 ish_install_hint=1
-for ish_install_cmd in python3 node kimi go java gcc clang redis-server mariadb gh shellcheck 7z svn thrift; do
+for ish_install_cmd in python3 node kimi agy go java gcc clang redis-server mariadb gh shellcheck 7z svn thrift; do
     if command -v "$ish_install_cmd" > /dev/null; then
         ish_install_hint=
         break
@@ -15,7 +15,7 @@ if [ -x /opt/claude-code/bin/claude ]; then
     ish_install_hint=
 fi
 if [ -n "$ish_install_hint" ]; then
-    echo "Python, Node.js, Claude Code, Kimi Code, Codex, Go, Java, C/C++ and more are not installed yet:"
+    echo "Python, Node.js, Claude Code, Kimi Code, Codex, Antigravity CLI, Go, Java, C/C++ and more are not installed yet:"
     echo "  ish-install              installs them all"
     echo "  ish-install go python    installs only those (ish-install -l lists them)"
     echo "  ish-install --cn ...     the same, from Alibaba Cloud's mirrors (in China)"

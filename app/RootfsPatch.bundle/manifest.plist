@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>66</integer>
+    <integer>69</integer>
     <key>files</key>
     <array>
         <dict>
@@ -53,7 +53,7 @@
             <key>dst</key>
             <string>/etc/profile.d/ish-session.sh</string>
         </dict>
-        <!-- both agents' imported global memories and selected sharing direction -->
+        <!-- the agents' imported global memories and selected sharing directions -->
         <dict>
             <key>src</key>
             <string>files/etc/profile.d/ish-claude-memory.sh</string>
@@ -159,8 +159,41 @@
             <key>link</key>
             <string>/usr/libexec/codex-wrapper</string>
         </dict>
+        <!-- Antigravity CLI the same way, installed in /opt/antigravity -->
+        <dict>
+            <key>src</key>
+            <string>files/usr/libexec/agy-wrapper</string>
+            <key>dst</key>
+            <string>/usr/libexec/agy-wrapper</string>
+            <!-- 0755 -->
+            <key>mode</key>
+            <integer>493</integer>
+        </dict>
+        <dict>
+            <key>dst</key>
+            <string>/usr/local/bin/agy</string>
+            <key>link</key>
+            <string>/usr/libexec/agy-wrapper</string>
+        </dict>
+        <!-- the official title command's input is Antigravity CLI's state JSON -->
+        <dict>
+            <key>src</key>
+            <string>files/usr/libexec/antigravity-title</string>
+            <key>dst</key>
+            <string>/usr/libexec/antigravity-title</string>
+            <!-- 0755 -->
+            <key>mode</key>
+            <integer>493</integer>
+        </dict>
+        <!-- BASH_ENV and ENV for Antigravity CLI's commands, without its proxy -->
+        <dict>
+            <key>src</key>
+            <string>files/usr/libexec/agy-shell-env</string>
+            <key>dst</key>
+            <string>/usr/libexec/agy-shell-env</string>
+        </dict>
         <!-- the Proxy in Settings, chosen and its exit checked: sourced by
-             claude-wrapper and codex-wrapper -->
+             claude-wrapper, codex-wrapper and agy-wrapper -->
         <dict>
             <key>src</key>
             <string>files/usr/libexec/ish-agent-proxy</string>

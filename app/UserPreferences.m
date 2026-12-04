@@ -38,12 +38,18 @@ static NSString *const kPreferenceClaudeNoProxyKey = @"Claude No Proxy";
 static NSString *const kPreferenceCodexProxyKey = @"Codex HTTPS Proxy";
 static NSString *const kPreferenceCodexProxyRegionKey = @"Codex Proxy Region";
 static NSString *const kPreferenceCodexNoProxyKey = @"Codex No Proxy";
+static NSString *const kPreferenceAgyProxyKey = @"Agy HTTPS Proxy";
+static NSString *const kPreferenceAgyProxyRegionKey = @"Agy Proxy Region";
+static NSString *const kPreferenceAgyNoProxyKey = @"Agy No Proxy";
 static NSString *const kPreferenceClaudeUsesCodexProxyKey = @"Claude Uses Codex Proxy";
 static NSString *const kPreferenceCodexUsesClaudeProxyKey = @"Codex Uses Claude Proxy";
+static NSString *const kPreferenceAgyUsesClaudeProxyKey = @"Agy Uses Claude Proxy";
 static NSString *const kPreferenceClaudeMemoryKey = @"Claude Global Memory";
 static NSString *const kPreferenceCodexMemoryKey = @"Codex Global Memory";
+static NSString *const kPreferenceAgyMemoryKey = @"Agy Global Memory";
 static NSString *const kPreferenceClaudeUsesCodexMemoryKey = @"Claude Uses Codex Memory";
 static NSString *const kPreferenceCodexUsesClaudeMemoryKey = @"Codex Uses Claude Memory";
+static NSString *const kPreferenceAgyUsesClaudeMemoryKey = @"Agy Uses Claude Memory";
 
 NSDictionary<NSString *, NSString *> *friendlyPreferenceMapping;
 NSDictionary<NSString *, NSString *> *friendlyPreferenceReverseMapping;
@@ -216,12 +222,18 @@ bool remove_user_default_impl(const char *name) {
             @"codex_proxy": kPreferenceCodexProxyKey,
             @"codex_proxy_region": kPreferenceCodexProxyRegionKey,
             @"codex_no_proxy": kPreferenceCodexNoProxyKey,
+            @"agy_proxy": kPreferenceAgyProxyKey,
+            @"agy_proxy_region": kPreferenceAgyProxyRegionKey,
+            @"agy_no_proxy": kPreferenceAgyNoProxyKey,
             @"claude_use_codex_proxy": kPreferenceClaudeUsesCodexProxyKey,
             @"codex_use_claude_proxy": kPreferenceCodexUsesClaudeProxyKey,
+            @"agy_use_claude_proxy": kPreferenceAgyUsesClaudeProxyKey,
             @"claude_memory": kPreferenceClaudeMemoryKey,
             @"codex_memory": kPreferenceCodexMemoryKey,
+            @"agy_memory": kPreferenceAgyMemoryKey,
             @"claude_use_codex_memory": kPreferenceClaudeUsesCodexMemoryKey,
             @"codex_use_claude_memory": kPreferenceCodexUsesClaudeMemoryKey,
+            @"agy_use_claude_memory": kPreferenceAgyUsesClaudeMemoryKey,
         };
         NSMutableDictionary <NSString *, NSString *> *reverseMapping = [NSMutableDictionary new];
         for (NSString *key in friendlyPreferenceMapping) {
@@ -253,12 +265,18 @@ bool remove_user_default_impl(const char *name) {
             kPreferenceCodexProxyKey: property(codexProxy),
             kPreferenceCodexProxyRegionKey: property(codexProxyRegion),
             kPreferenceCodexNoProxyKey: property(codexNoProxy),
+            kPreferenceAgyProxyKey: property(agyProxy),
+            kPreferenceAgyProxyRegionKey: property(agyProxyRegion),
+            kPreferenceAgyNoProxyKey: property(agyNoProxy),
             kPreferenceClaudeUsesCodexProxyKey: property(claudeUsesCodexProxy),
             kPreferenceCodexUsesClaudeProxyKey: property(codexUsesClaudeProxy),
+            kPreferenceAgyUsesClaudeProxyKey: property(agyUsesClaudeProxy),
             kPreferenceClaudeMemoryKey: property(claudeMemory),
             kPreferenceCodexMemoryKey: property(codexMemory),
+            kPreferenceAgyMemoryKey: property(agyMemory),
             kPreferenceClaudeUsesCodexMemoryKey: property(claudeUsesCodexMemory),
             kPreferenceCodexUsesClaudeMemoryKey: property(codexUsesClaudeMemory),
+            kPreferenceAgyUsesClaudeMemoryKey: property(agyUsesClaudeMemory),
             // This one is a little bit special, so it needs extra handling.
             // The backing property for this is intentionally underscored.
             kPreferenceThemeKey: @"userTheme",
@@ -688,6 +706,50 @@ bool remove_user_default_impl(const char *name) {
     return *value == (id)kCFBooleanTrue || *value == (id)kCFBooleanFalse;
 }
 
+// MARK: agyProxy
+- (NSString *)agyProxy {
+    return [_defaults stringForKey:kPreferenceAgyProxyKey];
+}
+
+- (void)setAgyProxy:(NSString *)agyProxy {
+    if (agyProxy.length == 0) {
+        [_defaults removeObjectForKey:kPreferenceAgyProxyKey];
+    } else {
+        [_defaults setObject:agyProxy forKey:kPreferenceAgyProxyKey];
+    }
+}
+
+- (BOOL)validateAgyProxy:(id *)value error:(NSError **)error {
+    return [*value isKindOfClass:NSString.class];
+}
+
+// MARK: agyProxyRegion
+- (NSString *)agyProxyRegion {
+    return [_defaults stringForKey:kPreferenceAgyProxyRegionKey];
+}
+
+- (void)setAgyProxyRegion:(NSString *)agyProxyRegion {
+    [_defaults setValue:agyProxyRegion.length ? agyProxyRegion : nil forKey:kPreferenceAgyProxyRegionKey];
+}
+
+- (BOOL)validateAgyProxyRegion:(id *)value error:(NSError **)error {
+    return [*value isKindOfClass:NSString.class];
+}
+
+// MARK: agyNoProxy
+- (NSNumber *)agyNoProxy {
+    return [_defaults objectForKey:kPreferenceAgyNoProxyKey];
+}
+
+- (void)setAgyNoProxy:(NSNumber *)agyNoProxy {
+    [_defaults setValue:agyNoProxy forKey:kPreferenceAgyNoProxyKey];
+}
+
+// A JSON true or false, as agy-wrapper reads it
+- (BOOL)validateAgyNoProxy:(id *)value error:(NSError **)error {
+    return *value == (id)kCFBooleanTrue || *value == (id)kCFBooleanFalse;
+}
+
 // MARK: claudeUsesCodexProxy
 - (BOOL)claudeUsesCodexProxy {
     return [_defaults boolForKey:kPreferenceClaudeUsesCodexProxyKey];
@@ -711,6 +773,19 @@ bool remove_user_default_impl(const char *name) {
 }
 
 - (BOOL)validateCodexUsesClaudeProxy:(id *)value error:(NSError **)error {
+    return *value == (id)kCFBooleanTrue || *value == (id)kCFBooleanFalse;
+}
+
+// MARK: agyUsesClaudeProxy
+- (BOOL)agyUsesClaudeProxy {
+    return [_defaults boolForKey:kPreferenceAgyUsesClaudeProxyKey];
+}
+
+- (void)setAgyUsesClaudeProxy:(BOOL)agyUsesClaudeProxy {
+    [_defaults setBool:agyUsesClaudeProxy forKey:kPreferenceAgyUsesClaudeProxyKey];
+}
+
+- (BOOL)validateAgyUsesClaudeProxy:(id *)value error:(NSError **)error {
     return *value == (id)kCFBooleanTrue || *value == (id)kCFBooleanFalse;
 }
 
@@ -740,6 +815,19 @@ bool remove_user_default_impl(const char *name) {
     return [*value isKindOfClass:NSDictionary.class];
 }
 
+// MARK: agyMemory
+- (NSDictionary<NSString *, NSString *> *)agyMemory {
+    return [_defaults dictionaryForKey:kPreferenceAgyMemoryKey];
+}
+
+- (void)setAgyMemory:(NSDictionary<NSString *, NSString *> *)agyMemory {
+    [_defaults setValue:agyMemory forKey:kPreferenceAgyMemoryKey];
+}
+
+- (BOOL)validateAgyMemory:(id *)value error:(NSError **)error {
+    return [*value isKindOfClass:NSDictionary.class];
+}
+
 // MARK: claudeUsesCodexMemory
 - (BOOL)claudeUsesCodexMemory {
     return [_defaults boolForKey:kPreferenceClaudeUsesCodexMemoryKey];
@@ -764,6 +852,20 @@ bool remove_user_default_impl(const char *name) {
 }
 
 - (BOOL)validateCodexUsesClaudeMemory:(id *)value error:(NSError **)error {
+    return *value == (id)kCFBooleanTrue || *value == (id)kCFBooleanFalse;
+}
+
+// MARK: agyUsesClaudeMemory
+- (BOOL)agyUsesClaudeMemory {
+    NSNumber *value = [_defaults objectForKey:kPreferenceAgyUsesClaudeMemoryKey];
+    return value == nil || value.boolValue;
+}
+
+- (void)setAgyUsesClaudeMemory:(BOOL)agyUsesClaudeMemory {
+    [_defaults setBool:agyUsesClaudeMemory forKey:kPreferenceAgyUsesClaudeMemoryKey];
+}
+
+- (BOOL)validateAgyUsesClaudeMemory:(id *)value error:(NSError **)error {
     return *value == (id)kCFBooleanTrue || *value == (id)kCFBooleanFalse;
 }
 

@@ -334,7 +334,6 @@ static int futex_wait(addr_t uaddr, dword_t val, struct timespec *timeout, bool 
         if (timeout)
             deadline_ns = start_ns + (int64_t)timeout->tv_sec * 1000000000LL + timeout->tv_nsec;
         int recheck_ms = futex_dbg_secs() > 0 ? 1000 : FUTEX_RECHECK_MS;
-        bool stall_said = false;
 
         current->blocking = true;
         atomic_fetch_add_explicit(&st_futex_waits, 1, memory_order_relaxed);
@@ -429,41 +428,12 @@ static int futex_wait(addr_t uaddr, dword_t val, struct timespec *timeout, bool 
             int dbg_secs = futex_dbg_secs();
             if (dbg_secs > 0 && now_ns - start_ns >= dbg_secs * 1000000000LL)
                 futex_dbg_dump(uaddr, val, now_ns - start_ns);
-            // [T-ish-futex-valve-removal] This used to be a "safety valve"
-            // that exit_group(0)'d the whole process once any one thread had
-            // sat in an untimed futex_wait for 180s (5d8e1e1a, added for
-            // Node/npm exit hangs). It judged "stuck" from a single thread,
-            // so it killed every idle Go program: the Go runtime parks idle
-            // Ms in untimed futex waits while the program is perfectly alive
-            // (a 15 s time.Sleep loop died at exactly 3:00, reported
-            // 2026-09-22), and it reported the kill as a clean exit 0.
-            //
-            // The hangs it papered over had real causes that are fixed:
-            // lost wakes (condvar -> per-thread pipe, plus the value re-check
-            // above), exit_group not interrupting blocked siblings
-            // (doing_group_exit check above), and FUTEX_CMP_REQUEUE /
-            // FUTEX_WAKE_OP returning ENOSYS (a820b16a, 20 min after the
-            // valve). With the re-check in place, a wait still stalled here
-            // means no thread ever changed the word: either the guest is
-            // idle or deadlocked the way it would be on Linux, or iSH lost a
-            // wake somewhere else. Neither is the kernel's to kill, and
-            // killing destroys the evidence of the second. So only say so,
-            // once per wait, without needing ISH_EXEC_TRACE; a stuck command
-            // is ended by the caller's own timeout (shell_execute kills the
-            // process group and reports it as a timeout).
-            if (timeout == NULL && !stall_said && now_ns - start_ns >= 180 * 1000000000LL) {
-                stall_said = true;
-                int live = 0;
-                lock(&pids_lock);
-                lock(&current->group->lock);
-                struct task *t;
-                list_for_each_entry(&current->group->threads, t, group_links)
-                    live++;
-                unlock(&current->group->lock);
-                unlock(&pids_lock);
-                printk("FUTEX-STALL: pid=%d (%s) in untimed futex_wait(uaddr=0x%llx val=%d) for 180s, %d threads; not killed (ISH_FUTEX_DBG=<secs> dumps every thread)\n",
-                       current->pid, current->comm, (unsigned long long) uaddr, val, live);
-            }
+            // [T-ish-futex-valve-removal] This used to exit_group(0) the whole
+            // process after one thread waited for 180s. Go and Antigravity park
+            // idle threads in untimed waits, so one such wait is not evidence
+            // of a deadlock. Do not warn by default either:
+            // ISH_FUTEX_DBG=<secs> above dumps every thread for a real hang.
+            // A stuck command is ended by the caller's own timeout.
         }
         current->blocking = false;
 

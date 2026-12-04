@@ -438,7 +438,7 @@ built the x86 backend (`benchmark/run.sh` now tests ARM64 only). Full report:
 |----------|---------|
 | **Package managers** | apk, pip, npm, npx, uv |
 | **Languages** | Python 3.14, Node.js 24, Go, Java (OpenJDK 25), Perl, Ruby, Lua |
-| **AI agents** | Claude Code, Kimi Code, Codex (`ish-install claude kimi codex`) |
+| **AI agents** | Claude Code, Kimi Code, Codex, Antigravity CLI (`ish-install claude kimi codex agy`) |
 | **Dev tools** | git, curl, wget, ssh, vim, nano |
 | **Build tools** | gcc, g++, cmake, make, meson |
 | **Data tools** | sqlite3, jq, yt-dlp, ffmpeg (via native offload) |

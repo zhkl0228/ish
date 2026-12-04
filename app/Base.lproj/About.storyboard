@@ -716,6 +716,205 @@
                                     </tableViewCell>
                                 </cells>
                             </tableViewSection>
+                            <tableViewSection headerTitle="Antigravity CLI" footerTitle="None uses the device network; HTTPS uses a CONNECT proxy. Region optionally requires an IPinfo match. agy ipinfo prints the exit and exits. Use Claude Proxy applies its complete settings. Global Memory can be independent or Claude&apos;s (the default)." id="aGy-Se-ct1">
+                                <cells>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="aGy-Up-cp1" userLabel="Antigravity Use Claude Proxy">
+                                        <rect key="frame" x="0.0" y="1099" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="aGy-Up-cp1" id="aGy-Up-cp2">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" horizontalHuggingPriority="1000" insetsLayoutMarginsFromSafeArea="NO" text="Use Claude Proxy" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="aGy-Up-cp3">
+                                                    <rect key="frame" x="16" y="11.5" width="137" height="21"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <switch opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" contentHorizontalAlignment="center" contentVerticalAlignment="center" on="NO" translatesAutoresizingMaskIntoConstraints="NO" id="aGy-Up-cp4">
+                                                    <rect key="frame" x="255" y="6.5" width="51" height="31"/>
+                                                    <connections>
+                                                        <action selector="agyUsesClaudeProxyChanged:" destination="yJz-O7-jlW" eventType="valueChanged" id="aGy-Up-cp5"/>
+                                                    </connections>
+                                                </switch>
+                                            </subviews>
+                                            <constraints>
+                                                <constraint firstItem="aGy-Up-cp4" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="aGy-Up-cp3" secondAttribute="trailing" constant="8" symbolic="YES" id="aGy-Up-cp6"/>
+                                                <constraint firstItem="aGy-Up-cp3" firstAttribute="leading" secondItem="aGy-Up-cp2" secondAttribute="leadingMargin" id="aGy-Up-cp7"/>
+                                                <constraint firstItem="aGy-Up-cp4" firstAttribute="centerY" secondItem="aGy-Up-cp2" secondAttribute="centerY" id="aGy-Up-cp8"/>
+                                                <constraint firstAttribute="trailingMargin" secondItem="aGy-Up-cp4" secondAttribute="trailing" id="aGy-Up-cp9"/>
+                                                <constraint firstItem="aGy-Up-cp3" firstAttribute="centerY" secondItem="aGy-Up-cp2" secondAttribute="centerY" id="aGy-Up-c10"/>
+                                            </constraints>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="aGy-Pm-de1" userLabel="Antigravity Proxy Mode">
+                                        <rect key="frame" x="0.0" y="1142.5" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="aGy-Pm-de1" id="aGy-Pm-de2">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" horizontalHuggingPriority="1000" insetsLayoutMarginsFromSafeArea="NO" text="Proxy" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="aGy-Pm-de3">
+                                                    <rect key="frame" x="16" y="11.5" width="44" height="21"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <segmentedControl opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="left" contentVerticalAlignment="top" segmentControlStyle="plain" translatesAutoresizingMaskIntoConstraints="NO" id="aGy-Pm-de4">
+                                                    <rect key="frame" x="172" y="6" width="132" height="32"/>
+                                                    <segments>
+                                                        <segment title="None"/>
+                                                        <segment title="HTTPS"/>
+                                                    </segments>
+                                                    <connections>
+                                                        <action selector="agyProxyModeChanged:" destination="yJz-O7-jlW" eventType="valueChanged" id="aGy-Pm-de5"/>
+                                                    </connections>
+                                                </segmentedControl>
+                                            </subviews>
+                                            <constraints>
+                                                <constraint firstAttribute="trailingMargin" secondItem="aGy-Pm-de4" secondAttribute="trailing" id="aGy-Pm-de6"/>
+                                                <constraint firstItem="aGy-Pm-de4" firstAttribute="centerY" secondItem="aGy-Pm-de2" secondAttribute="centerY" id="aGy-Pm-de7"/>
+                                                <constraint firstItem="aGy-Pm-de3" firstAttribute="leading" secondItem="aGy-Pm-de2" secondAttribute="leadingMargin" id="aGy-Pm-de8"/>
+                                                <constraint firstItem="aGy-Pm-de3" firstAttribute="centerY" secondItem="aGy-Pm-de2" secondAttribute="centerY" id="aGy-Pm-de9"/>
+                                            </constraints>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="aGy-Pr-xy1" userLabel="Antigravity HTTPS Proxy">
+                                        <rect key="frame" x="0.0" y="1186" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="aGy-Pr-xy1" id="aGy-Pc-xy2">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" horizontalHuggingPriority="1000" insetsLayoutMarginsFromSafeArea="NO" text="URL" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="aGy-Pl-xy3">
+                                                    <rect key="frame" x="16" y="11.5" width="34" height="21"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <textField opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="left" contentVerticalAlignment="center" placeholder="https://user:password@host:port" adjustsFontSizeToFit="NO" minimumFontSize="10" translatesAutoresizingMaskIntoConstraints="NO" id="aGy-Pf-xy4">
+                                                    <rect key="frame" x="62" y="13" width="242" height="18"/>
+                                                    <fontDescription key="fontDescription" name="Menlo-Regular" family="Menlo" pointSize="12"/>
+                                                    <textInputTraits key="textInputTraits" autocorrectionType="no" spellCheckingType="no" keyboardType="URL" returnKeyType="done" smartDashesType="no" smartInsertDeleteType="no" smartQuotesType="no"/>
+                                                    <connections>
+                                                        <action selector="agyProxyChanged:" destination="yJz-O7-jlW" eventType="editingDidEnd" id="aGy-Pa-xy5"/>
+                                                        <action selector="textBoxSubmit:" destination="yJz-O7-jlW" eventType="primaryActionTriggered" id="aGy-Pb-xy6"/>
+                                                    </connections>
+                                                </textField>
+                                            </subviews>
+                                            <constraints>
+                                                <constraint firstAttribute="trailingMargin" secondItem="aGy-Pf-xy4" secondAttribute="trailing" id="aGy-Pc-xy7"/>
+                                                <constraint firstItem="aGy-Pf-xy4" firstAttribute="centerY" secondItem="aGy-Pc-xy2" secondAttribute="centerY" id="aGy-Pc-xy8"/>
+                                                <constraint firstItem="aGy-Pl-xy3" firstAttribute="leading" secondItem="aGy-Pc-xy2" secondAttribute="leadingMargin" id="aGy-Pc-xy9"/>
+                                                <constraint firstItem="aGy-Pf-xy4" firstAttribute="leading" secondItem="aGy-Pl-xy3" secondAttribute="trailing" constant="12" id="aGy-Pc-x10"/>
+                                                <constraint firstItem="aGy-Pl-xy3" firstAttribute="centerY" secondItem="aGy-Pc-xy2" secondAttribute="centerY" id="aGy-Pc-x11"/>
+                                            </constraints>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="aGy-Pr-ry1" userLabel="Antigravity Proxy Region">
+                                        <rect key="frame" x="0.0" y="1229.5" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="aGy-Pr-ry1" id="aGy-Pc-ry2">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" horizontalHuggingPriority="1000" insetsLayoutMarginsFromSafeArea="NO" text="Region" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="aGy-Pl-ry3">
+                                                    <rect key="frame" x="16" y="11.5" width="52" height="21"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <textField opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="left" contentVerticalAlignment="center" placeholder="Optional" adjustsFontSizeToFit="NO" minimumFontSize="10" translatesAutoresizingMaskIntoConstraints="NO" id="aGy-Pf-ry4">
+                                                    <rect key="frame" x="80" y="13" width="224" height="18"/>
+                                                    <fontDescription key="fontDescription" name="Menlo-Regular" family="Menlo" pointSize="12"/>
+                                                    <textInputTraits key="textInputTraits" autocorrectionType="no" spellCheckingType="no" returnKeyType="done" smartDashesType="no" smartInsertDeleteType="no" smartQuotesType="no"/>
+                                                    <connections>
+                                                        <action selector="agyProxyRegionChanged:" destination="yJz-O7-jlW" eventType="editingDidEnd" id="aGy-Pa-ry5"/>
+                                                        <action selector="textBoxSubmit:" destination="yJz-O7-jlW" eventType="primaryActionTriggered" id="aGy-Pb-ry6"/>
+                                                    </connections>
+                                                </textField>
+                                            </subviews>
+                                            <constraints>
+                                                <constraint firstAttribute="trailingMargin" secondItem="aGy-Pf-ry4" secondAttribute="trailing" id="aGy-Pc-ry7"/>
+                                                <constraint firstItem="aGy-Pf-ry4" firstAttribute="centerY" secondItem="aGy-Pc-ry2" secondAttribute="centerY" id="aGy-Pc-ry8"/>
+                                                <constraint firstItem="aGy-Pl-ry3" firstAttribute="leading" secondItem="aGy-Pc-ry2" secondAttribute="leadingMargin" id="aGy-Pc-ry9"/>
+                                                <constraint firstItem="aGy-Pf-ry4" firstAttribute="leading" secondItem="aGy-Pl-ry3" secondAttribute="trailing" constant="12" id="aGy-Pc-r10"/>
+                                                <constraint firstItem="aGy-Pl-ry3" firstAttribute="centerY" secondItem="aGy-Pc-ry2" secondAttribute="centerY" id="aGy-Pc-r11"/>
+                                            </constraints>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="aGy-Us-cm1" userLabel="Antigravity Use Claude Memory">
+                                        <rect key="frame" x="0.0" y="1273" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="aGy-Us-cm1" id="aGy-Us-cm2">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" horizontalHuggingPriority="1000" insetsLayoutMarginsFromSafeArea="NO" text="Use Claude Memory" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="aGy-Us-cm3">
+                                                    <rect key="frame" x="16" y="11.5" width="151" height="21"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <switch opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" contentHorizontalAlignment="center" contentVerticalAlignment="center" on="YES" translatesAutoresizingMaskIntoConstraints="NO" id="aGy-Us-cm4">
+                                                    <rect key="frame" x="255" y="6.5" width="51" height="31"/>
+                                                    <connections>
+                                                        <action selector="agyUsesClaudeMemoryChanged:" destination="yJz-O7-jlW" eventType="valueChanged" id="aGy-Us-cm5"/>
+                                                    </connections>
+                                                </switch>
+                                            </subviews>
+                                            <constraints>
+                                                <constraint firstItem="aGy-Us-cm4" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="aGy-Us-cm3" secondAttribute="trailing" constant="8" symbolic="YES" id="aGy-Us-cm6"/>
+                                                <constraint firstItem="aGy-Us-cm3" firstAttribute="leading" secondItem="aGy-Us-cm2" secondAttribute="leadingMargin" id="aGy-Us-cm7"/>
+                                                <constraint firstItem="aGy-Us-cm4" firstAttribute="centerY" secondItem="aGy-Us-cm2" secondAttribute="centerY" id="aGy-Us-cm8"/>
+                                                <constraint firstAttribute="trailingMargin" secondItem="aGy-Us-cm4" secondAttribute="trailing" id="aGy-Us-cm9"/>
+                                                <constraint firstItem="aGy-Us-cm3" firstAttribute="centerY" secondItem="aGy-Us-cm2" secondAttribute="centerY" id="aGy-Us-c10"/>
+                                            </constraints>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="default" accessoryType="disclosureIndicator" indentationWidth="10" textLabel="aGy-Mt-x12" detailTextLabel="aGy-Md-x13" style="IBUITableViewCellStyleSubtitle" id="aGy-Mm-xy2" userLabel="Antigravity Global Memory">
+                                        <rect key="frame" x="0.0" y="1316.5" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="aGy-Mm-xy2" id="aGy-Mc-x14">
+                                            <rect key="frame" x="0.0" y="0.0" width="286" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="Global Memory" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="aGy-Mt-x12">
+                                                    <rect key="frame" x="16" y="5" width="69" height="14"/>
+                                                    <autoresizingMask key="autoresizingMask"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="Not imported" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="aGy-Md-x13">
+                                                    <rect key="frame" x="16" y="23" width="42" height="12"/>
+                                                    <autoresizingMask key="autoresizingMask"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="12"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                            </subviews>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="default" indentationWidth="10" textLabel="aGy-Rt-x15" style="IBUITableViewCellStyleDefault" id="aGy-Rm-xy3" userLabel="Remove Antigravity Global Memory">
+                                        <rect key="frame" x="0.0" y="1360" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="aGy-Rm-xy3" id="aGy-Rc-x16">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="Remove Imported Memory" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="aGy-Rt-x15">
+                                                    <rect key="frame" x="8" y="0.0" width="304" height="43.5"/>
+                                                    <autoresizingMask key="autoresizingMask"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <color key="textColor" systemColor="systemRedColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                            </subviews>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
+                                </cells>
+                            </tableViewSection>
                             <tableViewSection headerTitle="Secret Advanced Debugging Options" footerTitle="Warning: Changing these can break everything! If that happens, there's a reset switch in the Settings app." id="d0T-DL-SuP">
                                 <cells>
                                     <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="RKb-ed-FOs" userLabel="Init Command">
@@ -841,6 +1040,10 @@
                         <outlet property="codexMemoryCell" destination="cDx-Mm-xy2" id="cDx-Mo-x17"/>
                         <outlet property="removeCodexMemoryCell" destination="cDx-Rm-xy3" id="cDx-Ro-x19"/>
                         <outlet property="codexUsesClaudeMemorySwitch" destination="cDx-Us-cm4" id="cDx-Us-out1"/>
+                        <outlet property="agyMemoryCell" destination="aGy-Mm-xy2" id="aGy-Mo-x17"/>
+                        <outlet property="agyUsesClaudeMemorySwitch" destination="aGy-Us-cm4" id="aGy-Us-out1"/>
+                        <outlet property="agyUsesClaudeProxySwitch" destination="aGy-Up-cp4" id="aGy-Up-out1"/>
+                        <outlet property="removeAgyMemoryCell" destination="aGy-Rm-xy3" id="aGy-Ro-x19"/>
                         <outlet property="jitCell" destination="jIt-Cl-xy1" id="jIt-Co-x04"/>
                         <outlet property="claudeProxyRegionCell" destination="cLd-Pr-ry1" id="cLd-Pr-out1"/>
                         <outlet property="claudeProxyRegionField" destination="cLd-Pf-ry4" id="cLd-Pr-out2"/>
@@ -852,6 +1055,11 @@
                         <outlet property="codexProxyField" destination="cDx-Pf-xy4" id="cDx-Po-x18"/>
                         <outlet property="codexProxyCell" destination="cDx-Pr-xy1" id="cDx-Pm-d10"/>
                         <outlet property="codexProxyModeControl" destination="cDx-Pm-de4" id="cDx-Pm-d11"/>
+                        <outlet property="agyProxyRegionCell" destination="aGy-Pr-ry1" id="aGy-Pr-out1"/>
+                        <outlet property="agyProxyRegionField" destination="aGy-Pf-ry4" id="aGy-Pr-out2"/>
+                        <outlet property="agyProxyField" destination="aGy-Pf-xy4" id="aGy-Po-x18"/>
+                        <outlet property="agyProxyCell" destination="aGy-Pr-xy1" id="aGy-Pm-d10"/>
+                        <outlet property="agyProxyModeControl" destination="aGy-Pm-de4" id="aGy-Pm-d11"/>
                         <outlet property="removeClaudeMemoryCell" destination="cLd-Rm-xy3" id="cLd-Ro-x19"/>
                         <outlet property="disableDimmingSwitch" destination="cPj-sQ-qsh" id="Kjp-xA-A0Y"/>
                         <outlet property="exportContainerCell" destination="OIE-9g-Btx" id="qxo-l5-0Mq"/>

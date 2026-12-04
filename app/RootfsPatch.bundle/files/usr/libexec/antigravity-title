@@ -1,0 +1,30 @@
+#!/bin/sh
+# Antigravity CLI's official title command: stdin is its session state JSON.
+# iSH's TerminalSession reads these icons and their two spaces from OSC 2.
+input=$(cat)
+state=$(printf '%s' "$input" | jq -r '.agent_state') || {
+    printf 'antigravity-title: could not read agent_state from: %s\n' "$input" >&2
+    exit 1
+}
+pending=$(printf '%s' "$input" | jq -r '.tool_confirmation_pending // false') || {
+    printf 'antigravity-title: could not read tool_confirmation_pending from: %s\n' "$input" >&2
+    exit 1
+}
+if [ "$pending" = true ]; then
+    printf '✋  Action Required\n'
+    exit 0
+fi
+case $state in
+    idle)
+        printf '◇  Ready\n' ;;
+    working|tool_use|reviewing|initializing)
+        printf '✦  Working…\n' ;;
+    authenticating)
+        printf '✋  Action Required\n' ;;
+    error)
+        printf '✋  Error\n' ;;
+    *)
+        printf 'antigravity-title: unknown agent_state %s; state JSON: %s\n' "$state" "$input" >&2
+        exit 1
+        ;;
+esac

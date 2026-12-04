@@ -32,11 +32,13 @@ typedef NS_ENUM(NSInteger, TerminalSessionActivity) {
 // query as iSH's does since 851, in its program status reports (2026-11-28,
 // Terminal's programStatus): working, and idle or done (its turn over), or
 // blocked (to be allowed), while it waits. Kimi Code in its reports:
-// working, and idle or done (finished, not yet seen) while it waits.
+// working, and idle or done (finished, not yet seen) while it waits. Antigravity
+// CLI in its OSC 7501 reports: idle, working and blocked (auth, question or
+// permission); in its OSC 2 titles: ◇ and ✋ while it waits, ✦ while it works.
 typedef NS_ENUM(NSInteger, TerminalSessionAgent) {
     TerminalSessionAgentNone,    // no agent it can tell of owns the terminal
-    TerminalSessionAgentWaiting, // ✳; idle, done, blocked
-    TerminalSessionAgentWorking, // ◐ ◑; working
+    TerminalSessionAgentWaiting, // ✳ ◇ ✋; idle, done, blocked
+    TerminalSessionAgentWorking, // ◐ ◑ ✦; working
 };
 
 typedef NS_ENUM(NSInteger, TerminalSessionState) {
@@ -86,8 +88,8 @@ typedef NS_ENUM(NSInteger, TerminalSessionState) {
 // waiting): done, or asking to be allowed a tool, which its title does not
 // tell apart. Over once it works again, and by markSeen.
 @property (readonly) BOOL agentStoppedUnseen;
-// The agent's name, as a person says it (Claude, Kimi), while one it can tell
-// of owns the terminal (agent not none)
+// The agent's name, as a person says it (Claude, Kimi, Antigravity), while one it
+// can tell of owns the terminal (agent not none)
 @property (readonly, nullable) NSString *agentName;
 // The program of the job that owns the terminal (top, claude), nil while the
 // shell does

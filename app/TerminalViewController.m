@@ -1723,7 +1723,7 @@ static const CGFloat kColumnKeysBottom = 24;
 // foreground job is one (git log's less), else vi's while one is vi (an
 // agent's editor for its prompt too), else an AI agent's while one is, else
 // top's while it runs, else the default; the default too where the keys are
-// not to follow. Match the process names claude, codex, and kimi-code
+// not to follow. Match the process names claude, codex, agy and kimi-code
 // (Kimi starts as node and then MainThread before setting its title).
 - (ColumnKeyProfile)columnProfileForSession:(TerminalSession *)session {
     if (!UserPreferences.shared.columnKeysFollowProgram)
@@ -1740,7 +1740,7 @@ static const CGFloat kColumnKeysBottom = 24;
     dispatch_once(&once, ^{
         pagers = [NSSet setWithArray:@[@"less", @"more", @"man", @"most"]];
         editors = [NSSet setWithArray:@[@"vi", @"vim", @"nvim", @"view", @"vimdiff"]];
-        agents = [NSSet setWithArray:@[@"claude", @"kimi-code", @"codex"]];
+        agents = [NSSet setWithArray:@[@"claude", @"kimi-code", @"codex", @"agy"]];
     });
     NSArray<NSString *> *programs = session.foregroundJobPrograms;
     for (NSString *program in programs)

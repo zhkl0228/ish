@@ -1,37 +1,49 @@
 # Installed by the iSH app, which rewrites this file when it updates the root.
-# Sourced by claude-wrapper and codex-wrapper, with agent and agent_name set to
-# the command and the program it starts (claude, Claude): that agent's Proxy in
-# iSH's Settings, or the other's complete Proxy, URL and region when selected.
-# None uses the device's own network. HTTPS displays the exit and checks its
-# region when configured.
+# Sourced by claude-wrapper, codex-wrapper and agy-wrapper, with agent and
+# agent_name set to the command and the program it starts (claude, Claude): that
+# agent's Proxy in iSH's Settings, or the other's complete Proxy, URL and region
+# when selected. None uses the device's own network. HTTPS displays the exit and
+# checks its region when configured.
 
 settings_agent=$agent
 settings_name=$agent_name
-if [ "$agent" = claude ]; then
-    use_other_setting=/proc/ish/defaults/claude_use_codex_proxy
-    other_agent=codex
-    other_name=Codex
-else
-    use_other_setting=/proc/ish/defaults/codex_use_claude_proxy
-    other_agent=claude
-    other_name=Claude
-fi
-use_other=false
-if [ -e "$use_other_setting" ]; then
-    use_other=$(jq -r . "$use_other_setting") || exit 1
-fi
-case $use_other in
-    true|false) ;;
-    *) echo "$agent: $use_other_setting is $use_other, not true or false — aborting" >&2; exit 1 ;;
-esac
-# Claude wins a manually created cycle; the Settings actions never make one.
-if [ "$agent" = codex ] && [ -e /proc/ish/defaults/claude_use_codex_proxy ]; then
-    other_shares=$(jq -r . /proc/ish/defaults/claude_use_codex_proxy) || exit 1
-    if [ "$other_shares" = true ]; then
-        use_other=false
+# Follow sharing through an intermediate agent too: agy -> Claude -> Codex.
+while :; do
+    case $settings_agent in
+        claude)
+            use_other_setting=/proc/ish/defaults/claude_use_codex_proxy
+            other_agent=codex
+            other_name=Codex
+            ;;
+        codex)
+            use_other_setting=/proc/ish/defaults/codex_use_claude_proxy
+            other_agent=claude
+            other_name=Claude
+            ;;
+        agy)
+            use_other_setting=/proc/ish/defaults/agy_use_claude_proxy
+            other_agent=claude
+            other_name=Claude
+            ;;
+        *) exit 1 ;;
+    esac
+    use_other=false
+    if [ -e "$use_other_setting" ]; then
+        use_other=$(jq -r . "$use_other_setting") || exit 1
     fi
-fi
-if [ "$use_other" = true ]; then
+    case $use_other in
+        true|false) ;;
+        *) echo "$agent: $use_other_setting is $use_other, not true or false — aborting" >&2; exit 1 ;;
+    esac
+    # Claude wins a manually created cycle; the Settings actions never make one.
+    if [ "$settings_agent" = codex ] && [ -e /proc/ish/defaults/claude_use_codex_proxy ]; then
+        other_shares=$(jq -r . /proc/ish/defaults/claude_use_codex_proxy) || exit 1
+        if [ "$other_shares" = true ]; then
+            use_other=false
+        fi
+    fi
+    [ "$use_other" = true ] || break
+
     other_no_proxy_setting=/proc/ish/defaults/${other_agent}_no_proxy
     other_proxy_setting=/proc/ish/defaults/${other_agent}_proxy
     other_configured=false
@@ -44,11 +56,17 @@ if [ "$use_other" = true ]; then
     elif [ -e "$other_proxy_setting" ]; then
         other_configured=true
     fi
-    if [ "$other_configured" = true ]; then
-        settings_agent=$other_agent
-        settings_name=$other_name
+    # Claude need not have direct settings when it uses Codex's.
+    if [ "$other_agent" = claude ] && [ -e /proc/ish/defaults/claude_use_codex_proxy ]; then
+        other_shares=$(jq -r . /proc/ish/defaults/claude_use_codex_proxy) || exit 1
+        if [ "$other_shares" = true ]; then
+            other_configured=true
+        fi
     fi
-fi
+    [ "$other_configured" = true ] || break
+    settings_agent=$other_agent
+    settings_name=$other_name
+done
 
 # None is <agent>_no_proxy true; HTTPS is false, or no <agent>_no_proxy with an
 # <agent>_proxy (Claude's set before there was a choice), its URL a JSON string

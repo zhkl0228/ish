@@ -90,18 +90,26 @@ extern const int kDefaultFontSize;
 @property (nullable) NSString *codexProxyRegion;
 // Codex's Proxy, independently of Claude's; nil not chosen yet
 @property (nullable) NSNumber *codexNoProxy;
-// Either agent can use the other's complete Proxy, URL and region instead.
-// Both default to independent; Settings prevents a cycle.
+@property (nullable) NSString *agyProxy;
+@property (nullable) NSString *agyProxyRegion;
+// Antigravity CLI's Proxy, independently of Claude's; nil not chosen yet
+@property (nullable) NSNumber *agyNoProxy;
+// Claude and Codex can use each other's complete Proxy, URL and region instead;
+// Antigravity CLI can use Claude's. All default to independent; Settings prevents a
+// Claude/Codex cycle.
 @property BOOL claudeUsesCodexProxy;
 @property BOOL codexUsesClaudeProxy;
+@property BOOL agyUsesClaudeProxy;
 // The imported memories, each name and base64 content in one value
 // ({"name": ..., "content": ...}), so the guest changes or removes both at once
 @property (nullable) NSDictionary<NSString *, NSString *> *claudeMemory;
 @property (nullable) NSDictionary<NSString *, NSString *> *codexMemory;
-// Claude defaults to independent and Codex defaults to Claude's memory. The
-// Settings actions keep the two sharing choices from being enabled together.
+@property (nullable) NSDictionary<NSString *, NSString *> *agyMemory;
+// Claude defaults to independent; Codex and Antigravity CLI default to Claude's
+// memory. The Settings actions keep Claude and Codex from sharing together.
 @property BOOL claudeUsesCodexMemory;
 @property BOOL codexUsesClaudeMemory;
+@property BOOL agyUsesClaudeMemory;
 
 + (instancetype)shared;
 
