@@ -148,15 +148,21 @@ exports.paste = (text) => term.paste(text);
 // page 63x44 for a moment, 53x37 in the app's font (2026-12-01). The app
 // takes the size once it has given the style (Terminal.m's load).
 let styled = false;
+// True while replayOutput is parsing pre-load output at the tty's recorded
+// size; ResizeObserver and updateStyle wait to fit until it finishes.
+let replaying = false;
 term.onResize(({cols, rows}) => {
-    if (styled)
+    if (styled && !replaying)
         native.resize([cols, rows, window.innerWidth, window.innerHeight]);
 });
 // Its element's size, not the window's resize: WebKit's came with the window
 // at its new size but the page still laid out at the old one, and none came
 // once it was laid out (2026-11-29, 864: "its page 101x16, its window
 // 867x591", a tab half high with its keyboard down)
-new ResizeObserver(() => fit.fit()).observe(document.getElementById('terminal'));
+new ResizeObserver(() => {
+    if (!replaying)
+        fit.fit();
+}).observe(document.getElementById('terminal'));
 exports.getSize = () => [term.cols, term.rows];
 
 // A program's title (OSC 0 or 2) names its tab (Terminal.windowTitle)
@@ -364,6 +370,8 @@ exports.getCharacterSize = () => {
 // change their size with the columns and the font.
 let lastEdge;
 function syncEdge() {
+    if (replaying)
+        return;
     const edge = cellSize().rect.right;
     if (edge === lastEdge)
         return;
@@ -386,6 +394,8 @@ let lastScrollRange, lastScrollTop, lastWheelScrolling;
 // the line the app's scroll view put at the top, not to be told back to it
 let appScrollLine = null;
 function syncScroll() {
+    if (replaying)
+        return;
     const height = cellSize().height;
     const buffer = term.buffer.active;
     const wheelScrolling = buffer.type == 'alternate';
@@ -532,8 +542,8 @@ const findColor = '#ffd60a';
 
 // minimumContrastRatio: 4.5 with the system's Increase Contrast on (colors
 // lightened or darkened against their background to read), else 1
-exports.updateStyle = ({foregroundColor, backgroundColor, fontFamily, fontSize, colorPaletteOverrides, blinkCursor, cursorShape,
-                        minimumContrastRatio}) => {
+function applyStyleOptions({foregroundColor, backgroundColor, fontFamily, fontSize, colorPaletteOverrides, blinkCursor, cursorShape,
+                            minimumContrastRatio}) {
     const theme = {
         foreground: foregroundColor,
         background: backgroundColor,
@@ -557,10 +567,6 @@ exports.updateStyle = ({foregroundColor, backgroundColor, fontFamily, fontSize, 
     term.options.cursorBlink = blinkCursor;
     term.options.cursorStyle = cursorStyles[cursorShape];
     term.options.minimumContrastRatio = minimumContrastRatio;
-    styled = true;
-    fit.fit();
-    syncScroll();
-    syncCursor();
     findDecorations = {
         matchBackground: mix(backgroundColor, findColor, 0.3),
         matchOverviewRuler: findColor,
@@ -568,9 +574,44 @@ exports.updateStyle = ({foregroundColor, backgroundColor, fontFamily, fontSize, 
         activeMatchBorder: findColor,
         activeMatchColorOverviewRuler: findColor,
     };
+}
+
+exports.updateStyle = (options) => {
+    applyStyleOptions(options);
+    if (!replaying) {
+        styled = true;
+        fit.fit();
+        syncScroll();
+        syncCursor();
+    }
     // the size it now has, which the app shows as the font changes
     return [term.cols, term.rows];
 };
+
+// Output produced before the page had the view's size (e.g. a background tab
+// started while unfolded and first shown folded): parsed at the tty's size so
+// cursor motion and zsh's PROMPT_SP erase match what the program saw, then
+// fitted to the view's actual size.
+exports.replayOutput = (data, cols, rows, style) => new Promise((resolve) => {
+    replaying = true;
+    applyStyleOptions(style);
+    if (cols > 0 && rows > 0 && (term.cols != cols || term.rows != rows))
+        term.resize(cols, rows);
+    const bytes = new Uint8Array(data.length);
+    for (let i = 0; i < data.length; i++)
+        bytes[i] = data.charCodeAt(i);
+    term.write(bytes, () => {
+        replaying = false;
+        styled = true;
+        fit.fit();
+        syncScroll();
+        syncCursor();
+        syncEdge();
+        syncProp('applicationCursor', term.modes.applicationCursorKeysMode);
+        syncProp('modes', modesToRestore());
+        resolve([term.cols, term.rows]);
+    });
+});
 
 exports.clearScrollback = () => term.clear();
 // The screen cleared but for the line being typed (the prompt and what follows
@@ -925,6 +966,12 @@ term.onCursorMove(syncCursor);
 term.onScroll(syncCursor);
 term.onResize(syncCursor);
 
+// xterm.js leaves the cursor uninitialized (not drawn even in
+// cursorInactiveStyle) until its first focus event; cycle focus/blur once
+// before any program output so a tab opened with the keyboard down still
+// shows its cursor.
+exports.setFocused(true);
+exports.setFocused(false);
 fit.fit();
 native.load();
 native.syncFocus();

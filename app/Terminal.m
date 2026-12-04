@@ -151,14 +151,35 @@ static const int BUF_SIZE = 1<<14;
 static NSMapTable<NSNumber *, Terminal *> *terminals;
 static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
 
-// The size a shown terminal's page last gave its tty, kept for the app's next
-// start (defaults; main thread): a new tty starts at it (setTty:), not at 0x0,
-// which its first program read before its page had a size. zsh took 0 columns
-// for 80, and its first prompt's PROMPT_SP mark, a "#" and 79 spaces, wrapped
-// at 43, stayed above the prompt (2026-12-01: a new tab's tty read 16 times
-// at 0x0, the page's size reported once it had the app's style).
+// The size a shown terminal's page last gave its tty, kept by window width for
+// the app's next start (defaults; main thread): a new tty starts at the size
+// for the current window width (setTty:), falling back to the last overall
+// size, not at 0x0. On a foldable, keeping sizes by width avoids giving an
+// outer-screen cold start the inner screen's 105-column width, which wrapped
+// zsh's PROMPT_SP mark above the prompt (2026-12-01, 2026-12-04).
 static NSString *const kLastWinsizeKey = @"Terminal Size";
+static NSString *const kLastWinsizesByWidthKey = @"Terminal Sizes";
 static struct winsize_ lastWinsize;
+static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *lastWinsizesByWidth;
+
+static struct winsize_ InitialWinsize(void) {
+    NSInteger width = 0;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class])
+            continue;
+        CGFloat w = ((UIWindowScene *) scene).coordinateSpace.bounds.size.width;
+        if (w > 0) {
+            width = lround(w);
+            break;
+        }
+    }
+    if (width > 0) {
+        NSArray<NSNumber *> *size = lastWinsizesByWidth[[NSString stringWithFormat:@"%ld", (long) width]];
+        if (size.count == 2)
+            return (struct winsize_) {.col = size[0].unsignedShortValue, .row = size[1].unsignedShortValue};
+    }
+    return lastWinsize;
+}
 
 - (instancetype)initWithType:(int)type number:(int)num {
     @synchronized (Terminal.class) {
@@ -257,7 +278,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     }
     // a new tty, no one else's yet: its opener waits for this (ios_tty_init)
     if (tty != NULL)
-        tty->winsize = lastWinsize;
+        tty->winsize = InitialWinsize();
     // The window's size from the page, if it has loaded: a terminal no view
     // has shown (the consoles init's gettys open, tty1 to tty6) gets a page
     // as a view shows it, the size then once it loads. Asking made it one, a
@@ -274,15 +295,34 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 - (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
     if ([message.name isEqualToString:@"load"]) {
         BOOL reloaded = self.reloading;
+        self.reloading = NO;
+        struct winsize_ ttySize = {0};
+        struct tty *tty = [self retainTty];
+        if (tty != NULL) {
+            lock(&tty->lock);
+            ttySize = tty->winsize;
+            unlock(&tty->lock);
+            [self releaseTty:tty];
+        }
+        NSData *initialData = nil;
+        BOOL hadPending = NO;
+        unsigned generation = 0;
+        lock(&_dataLock);
+        hadPending = _pendingData.length > 0;
         if (reloaded) {
             // the modes before the output that came since
-            self.reloading = NO;
-            lock(&_dataLock);
             NSMutableData *data = [[self.modes dataUsingEncoding:NSASCIIStringEncoding] mutableCopy];
             [data appendData:_pendingData];
             _pendingData = data;
-            unlock(&_dataLock);
         }
+        if (ttySize.col > 0 && ttySize.row > 0 && _pendingData.length > 0) {
+            initialData = _pendingData;
+            _pendingData = [[NSMutableData alloc] initWithCapacity:BUF_SIZE];
+            _outputInProgress = YES;
+            generation = _pageGeneration;
+            notify(&self->_dataConsumed);
+        }
+        unlock(&_dataLock);
         // The preferences' style, before the size is taken: a page no view
         // shows has no other (TerminalView's, as it shows it), xterm.js's own
         // font not the preferences'. A hidden tab's page loaded again was 51x18,
@@ -290,14 +330,45 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         // (2026-12-01).
         // Sent before loaded is set, for a view's style, its palette maybe
         // not the preferences', to come after it.
+        // If output arrived before the page loaded (e.g. a background tab
+        // started while unfolded and first shown folded), replay it at the
+        // tty's size first so zsh's PROMPT_SP erase matches what the program
+        // saw, then fit to the view and sync the tty's size.
         NSDictionary<NSString *, id> *style = [Terminal styleWithPalette:UserPreferences.shared.palette];
-        NSString *json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:style options:0 error:nil] encoding:NSUTF8StringEncoding];
-        [self.webView evaluateJavaScript:[NSString stringWithFormat:@"exports.updateStyle(%@)", json] completionHandler:^(id _, NSError *error) {
-            // the tty's size, which it may not have had (setTty:)
-            [self syncWindowSize];
-            if (reloaded)
-                [self redrawProgram];
-        }];
+        if (initialData != nil) {
+            if (hadPending)
+                _outputCount++;
+            NSString *dataString = [[NSString alloc] initWithBytes:initialData.bytes length:initialData.length encoding:NSISOLatin1StringEncoding];
+            [self.webView callAsyncJavaScript:@"return exports.replayOutput(data, cols, rows, style)"
+                                    arguments:@{@"data": dataString, @"cols": @(ttySize.col), @"rows": @(ttySize.row), @"style": style}
+                                      inFrame:nil
+                               inContentWorld:WKContentWorld.pageWorld
+                            completionHandler:^(id _, NSError *error) {
+                lock(&self->_dataLock);
+                BOOL current = self->_pageGeneration == generation;
+                if (current)
+                    self->_outputInProgress = NO;
+                BOOL more = current && self->_pendingData.length > 0;
+                unlock(&self->_dataLock);
+                if (error != nil)
+                    NSLog(@"replayOutput: %@", error);
+                if (!current)
+                    return;
+                [self syncWindowSize];
+                if (reloaded)
+                    [self redrawProgram];
+                if (more)
+                    [self.refreshTask schedule];
+            }];
+        } else {
+            NSString *json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:style options:0 error:nil] encoding:NSUTF8StringEncoding];
+            [self.webView evaluateJavaScript:[NSString stringWithFormat:@"exports.updateStyle(%@)", json] completionHandler:^(id _, NSError *error) {
+                // the tty's size, which it may not have had (setTty:)
+                [self syncWindowSize];
+                if (reloaded)
+                    [self redrawProgram];
+            }];
+        }
         self.loaded = YES;
         [self.refreshTask schedule];
         // make sure this setting works if it's set before loading
@@ -539,9 +610,21 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         tty_set_winsize(self.tty, (struct winsize_) {.col = cols, .row = rows});
         self.winsizeReadsAtSet = self.tty->winsize_reads;
         unlock(&self.tty->lock);
-        if (self.webView.window != nil && (lastWinsize.col != cols || lastWinsize.row != rows)) {
-            lastWinsize = (struct winsize_) {.col = cols, .row = rows};
-            [NSUserDefaults.standardUserDefaults setObject:@[@(cols), @(rows)] forKey:kLastWinsizeKey];
+        if (self.webView.window != nil && cols > 0 && rows > 0 &&
+                UIApplication.sharedApplication.applicationState != UIApplicationStateBackground) {
+            NSArray<NSNumber *> *size = @[@(cols), @(rows)];
+            NSInteger width = lround(self.webView.window.bounds.size.width);
+            if (width > 0) {
+                NSString *widthKey = [NSString stringWithFormat:@"%ld", (long) width];
+                if (![lastWinsizesByWidth[widthKey] isEqualToArray:size]) {
+                    lastWinsizesByWidth[widthKey] = size;
+                    [NSUserDefaults.standardUserDefaults setObject:[lastWinsizesByWidth copy] forKey:kLastWinsizesByWidthKey];
+                }
+            }
+            if (lastWinsize.col != cols || lastWinsize.row != rows) {
+                lastWinsize = (struct winsize_) {.col = cols, .row = rows};
+                [NSUserDefaults.standardUserDefaults setObject:size forKey:kLastWinsizeKey];
+            }
         }
         BOOL changed = was.row != rows || was.col != cols;
         BOOL unread = changed && reads == 0 && was.row != 0;
@@ -836,6 +919,8 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         terminalsByUUID = [NSMapTable strongToWeakObjectsMapTable];
         NSArray<NSNumber *> *size = [NSUserDefaults.standardUserDefaults arrayForKey:kLastWinsizeKey];
         lastWinsize = (struct winsize_) {.col = size[0].unsignedShortValue, .row = size[1].unsignedShortValue};
+        NSDictionary *sizes = [NSUserDefaults.standardUserDefaults dictionaryForKey:kLastWinsizesByWidthKey];
+        lastWinsizesByWidth = sizes != nil ? [sizes mutableCopy] : [NSMutableDictionary new];
     }
 }
 
