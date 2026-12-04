@@ -161,8 +161,8 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // Keys in the column, right under its meters, while it is shown
 // (updateColumnKeys, addColumnKeys): with the keyboard down, what a program's
 // menus take (claude's: / for its commands, esc to leave one) without the
-// keyboard over the terminal, and the letter pad's key. With the keyboard up,
-// esc (top's q) and tab only, while the CPU and the memory leave them the
+// keyboard over the terminal, and the letter pad or paste key. With the
+// keyboard up, esc (top's q) and tab only, where the CPU and memory leave
 // room above the keyboard's bar (columnKeysAboveKeyboard).
 @property ColumnKeysView *columnKeys;
 // The keys' capsule of glass, as the system's own bars in the column are
@@ -172,8 +172,8 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 @property UIVisualEffectView *columnKeysGlass;
 // With the keyboard down: the up and down arrows with return between them,
 // whatever runs (columnKeysEveryProfile); the profile's keys
-// (columnProfileKeys); and by the profile (columnKeysAlways) first the letter
-// pad's key (padKey), top's quit, q, and last esc for an AI agent and vi,
+// (columnProfileKeys); and by the profile (columnKeysAlways) top's quit, q,
+// and last esc for an AI agent and vi,
 // which take it (a menu left, vi's modes), away from the pad's key. A shell,
 // a pager and the rest have no esc there since the pad came, nor a Ctrl-C
 // key, which was sent only held: the pad's ctrl and c send it (2026-12-01,
@@ -212,6 +212,7 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // or the column goes; while shown, a tap brings the keyboard up nowhere
 // (TerminalView's keyboardWithheld).
 @property BarButton *padKey;
+@property BarButton *columnPasteKey;
 @property FlickPadView *pad;
 @property UIVisualEffectView *padGlass;
 @property (nonatomic) BOOL padShown;
@@ -1080,6 +1081,7 @@ static NSURL *SavedTabsDirectory(void) {
 - (void)keyboardConnectionChanged:(NSNotification *)notification {
     dispatch_async(dispatch_get_main_queue(), ^{
         [self updateExtraKeys];
+        [self updateColumnKeys];
     });
 }
 
@@ -1512,7 +1514,8 @@ static const CGFloat kColumnKeysSpacing = 4;
 static const CGFloat kColumnKeysBottom = 24;
 
 // One over another right under the column's meters, on their middle, in a
-// capsule of glass: the letter pad's key (padKey); for top its quit, q
+// capsule of glass: the letter pad's key, or paste with a hardware keyboard;
+// for top its quit, q
 // (2026-11-29, the person's wish: top quits on q, takes no esc); tab, for a
 // shell, an AI agent and most programs; : for vi; space, b and q for a pager
 // (columnProfileKeys, updateColumnProfile); the up arrow, return, and the
@@ -1544,6 +1547,9 @@ static const CGFloat kColumnKeysBottom = 24;
     pad.toggleable = YES;
     pad.accessibilityTraits |= UIAccessibilityTraitToggleButton;
     self.padKey = pad;
+    BarButton *paste = [self columnKey:@"doc.on.clipboard" name:NSLocalizedString(@"Paste", @"The column's paste key, read aloud")];
+    [paste addTarget:self action:@selector(pasteKey:) forControlEvents:UIControlEventTouchUpInside];
+    self.columnPasteKey = paste;
     BarButton *escape = [self columnKeyNamed:@"esc" name:NSLocalizedString(@"Escape", @"The column's escape key, read aloud")];
     [escape addTarget:self action:@selector(pressEscape:) forControlEvents:UIControlEventTouchUpInside];
     // with the keyboard down, last
@@ -1575,9 +1581,9 @@ static const CGFloat kColumnKeysBottom = 24;
     BarButton *enter = [self columnKey:@"return" name:NSLocalizedString(@"Return", @"The column's return key, read aloud")];
     [enter addTarget:self action:@selector(pressReturn:) forControlEvents:UIControlEventTouchUpInside];
 
-    ColumnKeysView *keys = [[ColumnKeysView alloc] initWithArrangedSubviews:@[pad, escape, topQuit, tab, colon, space,
-                                                                              pageBack, quit, right, previous, enter, next, slash,
-                                                                              lowEscape]];
+    ColumnKeysView *keys = [[ColumnKeysView alloc] initWithArrangedSubviews:@[pad, paste, escape, topQuit, tab, colon,
+                                                                              space, pageBack, quit, right, previous, enter,
+                                                                              next, slash, lowEscape]];
     keys.axis = UILayoutConstraintAxisVertical;
     keys.spacing = kColumnKeysSpacing;
     keys.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1628,11 +1634,9 @@ static const CGFloat kColumnKeysBottom = 24;
         @(ColumnKeyProfileTop): @[],
     };
     self.columnKeysAlways = @{
-        @(ColumnKeyProfileDefault): @[pad],
-        @(ColumnKeyProfileEditor): @[pad, lowEscape],
-        @(ColumnKeyProfilePager): @[pad],
-        @(ColumnKeyProfileAgent): @[pad, lowEscape],
-        @(ColumnKeyProfileTop): @[pad, topQuit],
+        @(ColumnKeyProfileEditor): @[lowEscape],
+        @(ColumnKeyProfileAgent): @[lowEscape],
+        @(ColumnKeyProfileTop): @[topQuit],
     };
     self.columnPadKeys = @{
         @(ColumnKeyProfileDefault): @[right],
@@ -1719,8 +1723,8 @@ static const CGFloat kColumnKeysBottom = 24;
 // foreground job is one (git log's less), else vi's while one is vi (an
 // agent's editor for its prompt too), else an AI agent's while one is, else
 // top's while it runs, else the default; the default too where the keys are
-// not to follow. The agents by their names as they run: claude's own, and
-// kimi's process title (node, then MainThread as it starts, then kimi-code).
+// not to follow. Match the process names claude, codex, and kimi-code
+// (Kimi starts as node and then MainThread before setting its title).
 - (ColumnKeyProfile)columnProfileForSession:(TerminalSession *)session {
     if (!UserPreferences.shared.columnKeysFollowProgram)
         return ColumnKeyProfileDefault;
@@ -1736,7 +1740,7 @@ static const CGFloat kColumnKeysBottom = 24;
     dispatch_once(&once, ^{
         pagers = [NSSet setWithArray:@[@"less", @"more", @"man", @"most"]];
         editors = [NSSet setWithArray:@[@"vi", @"vim", @"nvim", @"view", @"vimdiff"]];
-        agents = [NSSet setWithArray:@[@"claude", @"kimi-code"]];
+        agents = [NSSet setWithArray:@[@"claude", @"kimi-code", @"codex"]];
     });
     NSArray<NSString *> *programs = session.foregroundJobPrograms;
     for (NSString *program in programs)
@@ -1897,8 +1901,9 @@ static const CGFloat kColumnKeysBottom = 24;
 - (void)updateColumnKeys {
     BOOL shown = !self.monitorColumn.hidden;
     BOOL up = self.keyboardUp;
-    // The letter pad put away as the keyboard comes up, or the column goes
-    if (self.padShown && (!shown || up))
+    BOOL hardwareKeyboard = GCKeyboard.coalescedKeyboard != nil;
+    // Close the letter pad when its key leaves the column.
+    if (self.padShown && (!shown || up || hardwareKeyboard))
         self.padShown = NO;
     if (self.columnKeys.hidden == shown)
         self.columnKeys.hidden = !shown;
@@ -1906,12 +1911,14 @@ static const CGFloat kColumnKeysBottom = 24;
     NSArray<UIView *> *upKeys = self.columnKeysUp[@(self.columnProfile)];
     BOOL upKeysFit = up && [self columnHasRoomForKeys:upKeys];
     NSArray<UIView *> *alwaysKeys = self.columnKeysAlways[@(self.columnProfile)];
+    UIView *firstKey = hardwareKeyboard ? self.columnPasteKey : self.padKey;
     NSArray<UIView *> *middle = self.columnProfileKeys[@(self.columnProfile)];
     NSArray<UIView *> *padKeys = self.padShown ? self.columnPadKeys[@(self.columnProfile)] : nil;
     NSMutableArray<UIView *> *wantedKeys = [NSMutableArray array];
     for (UIView *key in self.columnKeys.arrangedSubviews) {
         BOOL wanted = up ? upKeysFit && [upKeys containsObject:key]
-                         : ([alwaysKeys containsObject:key] || [self.columnKeysEveryProfile containsObject:key] ||
+                         : (key == firstKey || [alwaysKeys containsObject:key] ||
+                            [self.columnKeysEveryProfile containsObject:key] ||
                             [middle containsObject:key] || [padKeys containsObject:key]) &&
                                !(self.padShown && [self.columnTextKeys containsObject:key]);
         if (wanted)
