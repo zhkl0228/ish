@@ -99,22 +99,24 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 }
 
 // The title the job owning the terminal set, nil if none, and the agent's
-// state: Kimi Code's by its reports (reportedAgent); Claude Code's by its
-// reports too, which it makes once the terminal answers its query (iSH's
-// does since 851), its title then without a glyph (2026-11-28: "Claude
-// Code", its session's summary), else by its title's glyph, which the title
-// returned leaves off. Antigravity CLI reports idle, working, done and blocked
-// (auth, question or permission) too; its OSC 2 title from agy-wrapper begins
-// with its status glyph
-// (AgyTitleGlyphs). A title of either not reporting begins with a glyph of
-// those recorded; one it begins otherwise is said in the kernel log (the first
-// of each), and is shown as it is, telling no state.
+// state: Kimi Code's and Codex's by their OSC 7501 reports (reportedAgent);
+// Claude Code's by its reports too, which it makes once the terminal answers
+// its query (iSH's does since 851), its title then without a glyph (2026-11-28:
+// "Claude Code", its session's summary), else by its title's glyph, which the
+// title returned leaves off. Antigravity CLI reports idle, working, done and
+// blocked (auth, question or permission) too; its OSC 2 title from agy-wrapper
+// begins with its status glyph (AgyTitleGlyphs), which is stripped even while
+// OSC 7501 is reporting so the tab does not show both a spinner and the glyph.
+// A title of either not reporting begins with a glyph of those recorded; one it
+// begins otherwise is said in the kernel log (the first of each), and is shown
+// as it is, telling no state.
 - (nullable NSString *)jobTitleWithAgent:(TerminalSessionAgent *)agent {
     *agent = TerminalSessionAgentNone;
     if (self.state != TerminalSessionStateRunning)
         return nil;
     NSString *program = self.foregroundProgram;
-    if ([program isEqualToString:@"kimi-code"] || [program isEqualToString:@"claude"] || [program isEqualToString:@"agy"])
+    if ([program isEqualToString:@"kimi-code"] || [program isEqualToString:@"claude"] ||
+        [program isEqualToString:@"codex"] || [program isEqualToString:@"agy"])
         *agent = [self reportedAgent];
     int fg_group = self.terminal.foregroundProcessGroup;
     NSString *title = self.terminal.windowTitle;
@@ -128,8 +130,15 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
     } else {
         return title;
     }
-    if (*agent != TerminalSessionAgentNone)
+    if (*agent != TerminalSessionAgentNone) {
+        if ([program isEqualToString:@"agy"]) {
+            for (NSString *glyph in glyphs) {
+                if ([title hasPrefix:glyph])
+                    return [title substringFromIndex:glyph.length];
+            }
+        }
         return title;
+    }
     for (NSString *glyph in glyphs) {
         if ([title hasPrefix:glyph]) {
             *agent = glyphs[glyph].integerValue;
@@ -165,6 +174,8 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
     NSString *program = self.foregroundProgram;
     if ([program isEqualToString:@"kimi-code"])
         return @"Kimi";
+    if ([program isEqualToString:@"codex"])
+        return @"Codex";
     if ([program isEqualToString:@"agy"])
         return @"Antigravity";
     return @"Claude";

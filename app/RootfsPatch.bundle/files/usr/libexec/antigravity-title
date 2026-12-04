@@ -1,30 +1,23 @@
 #!/bin/sh
-# Antigravity CLI's official title command: stdin is its session state JSON.
-# iSH's TerminalSession reads these icons and their two spaces from OSC 2.
-input=$(cat)
-state=$(printf '%s' "$input" | jq -r '.agent_state') || {
-    printf 'antigravity-title: could not read agent_state from: %s\n' "$input" >&2
-    exit 1
-}
-pending=$(printf '%s' "$input" | jq -r '.tool_confirmation_pending // false') || {
-    printf 'antigravity-title: could not read tool_confirmation_pending from: %s\n' "$input" >&2
-    exit 1
-}
-if [ "$pending" = true ]; then
-    printf '✋  Action Required\n'
-    exit 0
-fi
-case $state in
-    idle)
-        printf '◇  Ready\n' ;;
-    working|tool_use|reviewing|initializing)
-        printf '✦  Working…\n' ;;
-    authenticating)
-        printf '✋  Action Required\n' ;;
-    error)
-        printf '✋  Error\n' ;;
-    *)
-        printf 'antigravity-title: unknown agent_state %s; state JSON: %s\n' "$state" "$input" >&2
-        exit 1
-        ;;
-esac
+# Installed by the iSH app, which rewrites this file when it updates the root.
+# Antigravity CLI's official title command: stdin is its StatusLineData JSON.
+# Outputs "<glyph>  <title>" for OSC 2: TerminalSession strips the glyph when
+# OSC 7501 is active and falls back to it otherwise.
+exec jq -r '
+def place($dir):
+  if $dir == null or $dir == "" then null
+  elif $dir == "/root" then "~"
+  elif $dir == "/" then "/"
+  else ($dir | sub("/+$"; "") | split("/") | last)
+  end;
+(.agent_state // "") as $state |
+(if .tool_confirmation_pending == true then "✋  "
+ elif $state == "idle" then "◇  "
+ elif ($state == "working" or $state == "tool_use" or $state == "reviewing" or $state == "initializing") then "✦  "
+ elif ($state == "authenticating" or $state == "error") then "✋  "
+ else error("antigravity-title: unknown agent_state \($state); state JSON: \(tojson)")
+ end) as $glyph |
+((.conversation_title // "") | gsub("[\r\n]+"; " ") | sub("^ +"; "") | sub(" +$"; "")) as $conv |
+(place(.workspace.current_dir // .workspace.project_dir // .cwd)) as $place |
+($glyph + (if $conv != "" then $conv elif $place != null then "agy · \($place)" else "Antigravity" end))
+'
