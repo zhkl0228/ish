@@ -61,6 +61,11 @@ case $commit in
         exit 0
         ;;
 esac
+if [ "$build" -eq "$running_build" ]; then
+    [ "$quiet" = yes ] || echo "ish-update: iSH $running_version ($running_build) runs, the same build as the latest release"
+    rm -rf "$cache"
+    exit 0
+fi
 if [ "$build" -lt "$running_build" ]; then
     [ "$quiet" = yes ] || echo "ish-update: iSH $running_version ($running_build) runs, newer than the latest release, $version ($build)"
     exit 0
