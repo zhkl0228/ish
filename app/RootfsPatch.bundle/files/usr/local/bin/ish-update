@@ -5,8 +5,9 @@
 # installed on this device through the JIT's tunnel (ipa-install), on Wi-Fi
 # only. Nothing done while the build running is the release's, or newer. iOS
 # ends iSH once the new build is installed, and every program in it with it.
-#   ish-update          check, download and install
-#   ish-update --check  only say whether there is a newer build
+#   ish-update                    check, download and install
+#   ish-update --check            only say whether there is a newer build
+#   ish-update --check --quiet    only say when there is a newer build
 # The download is kept in /var/cache/ish-update, and used again, until the
 # next run finds the build it is installed or a newer release.
 set -e
@@ -17,13 +18,15 @@ asset=iSH-ARM64-unsigned.ipa
 cache=/var/cache/ish-update
 
 usage() {
-    echo 'usage: ish-update [--check]' >&2
+    echo 'usage: ish-update [--check [--quiet]]' >&2
     exit 1
 }
 check=no
+quiet=no
 case $# in
     0) ;;
     1) [ "$1" = --check ] || usage; check=yes ;;
+    2) [ "$1" = --check ] && [ "$2" = --quiet ] || usage; check=yes quiet=yes ;;
     *) usage ;;
 esac
 
@@ -53,13 +56,13 @@ short=$(printf '%.8s' "$commit")
 
 case $commit in
     "$running_commit"*)
-        echo "ish-update: iSH $running_version ($running_build) runs, the latest release's build"
+        [ "$quiet" = yes ] || echo "ish-update: iSH $running_version ($running_build) runs, the latest release's build"
         rm -rf "$cache"
         exit 0
         ;;
 esac
 if [ "$build" -lt "$running_build" ]; then
-    echo "ish-update: iSH $running_version ($running_build) runs, newer than the latest release, $version ($build)"
+    [ "$quiet" = yes ] || echo "ish-update: iSH $running_version ($running_build) runs, newer than the latest release, $version ($build)"
     exit 0
 fi
 megabytes=$((size / 1048576))
