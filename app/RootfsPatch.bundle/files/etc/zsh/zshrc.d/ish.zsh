@@ -1,7 +1,8 @@
 # Installed by the iSH app, which rewrites this file when it updates the root.
 # zsh as ish-install zsh sets it up, for typing on a phone: a command you ran
-# before that starts with what is typed, suggested in gray (→ takes it);
-# commands colored as they are typed (red: no such command); tab's
+# before that starts with what is typed, suggested in gray (→ takes it all,
+# Ctrl-F a character); commands colored as they are typed (red: no such
+# command); tab's
 # completions in a menu the arrows go through; ↑ and ↓ through the commands
 # that start with what is typed. /etc/profile (iSH's /etc/profile.d with it)
 # comes before this, from /etc/zsh/zprofile; your own settings go in ~/.zshrc,
@@ -39,6 +40,13 @@ bindkey '^[[B' down-line-or-beginning-search
 bindkey '^[OB' down-line-or-beginning-search
 
 source /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
+# → takes the whole suggestion; Ctrl-F, and the letter pad's a→ key, one
+# character. The plugin accepts as far as this widget moves the cursor.
+_ish_forward_one_char() { zle .forward-char }
+zle -N ish-forward-one-char _ish_forward_one_char
+ZSH_AUTOSUGGEST_PARTIAL_ACCEPT_WIDGETS+=(ish-forward-one-char)
+_zsh_autosuggest_bind_widgets
+bindkey '^F' ish-forward-one-char
 # Suggestions found in this shell: its async mode starts a process for each
 # key typed (a process substitution), which in iSH costs more than the search
 unset ZSH_AUTOSUGGEST_USE_ASYNC

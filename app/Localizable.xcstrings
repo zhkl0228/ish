@@ -56,6 +56,17 @@
         }
       }
     },
+    "Accept One Character" : {
+      "comment" : "The column's key that accepts one character of a shell's suggestion, read aloud",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接受一个字符"
+          }
+        }
+      }
+    },
     "Braked: the guest's new memory is refused (ENOMEM)" : {
       "comment" : "Meter details: the kernel's memory governor refuses new memory",
       "localizations" : {

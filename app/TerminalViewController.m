@@ -198,9 +198,8 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // letter pad, which types them, is shown
 @property NSSet<UIView *> *columnTextKeys;
 // By the profile, keys shown only with the letter pad: a shell's right
-// arrow, over the up one, which takes zsh's suggestion (zsh-autosuggestions'
-// grey rest of the line) as typed on the pad, a tap where the pad's space
-// flicked right was a flick (2026-12-02, the person's wish)
+// arrow, over the up one, which takes zsh's whole suggestion, and a→ under
+// it, which takes one character (Ctrl-F), as typed on the pad
 @property NSDictionary<NSNumber *, NSArray<UIView *> *> *columnPadKeys;
 // Of them, those that give way, first to last, with the keyboard down, where
 // the column has not the room for them under the CPU and the memory
@@ -1572,18 +1571,20 @@ static const CGFloat kColumnKeysBottom = 24;
     [topQuit addTarget:self action:@selector(pressColumnText:) forControlEvents:UIControlEventTouchUpInside];
     BarButton *previous = [self columnKey:@"arrow.up" name:NSLocalizedString(@"Up", @"The column's up arrow key, read aloud")];
     [previous addTarget:self action:@selector(pressColumnUp:) forControlEvents:UIControlEventTouchUpInside];
-    // A shell's with the pad shown: zsh's suggestion taken, the line's
-    // rest, as the cursor goes right past its end
+    // A shell's with the pad shown: → takes zsh's whole suggestion, a→ one
+    // character of it (Ctrl-F)
     BarButton *right = [self columnKey:@"arrow.right" name:NSLocalizedString(@"Right", @"The column's right arrow key (a shell's suggestion taken), read aloud")];
     [right addTarget:self action:@selector(pressColumnRight:) forControlEvents:UIControlEventTouchUpInside];
+    BarButton *acceptChar = [self columnKeyNamed:@"a→" name:NSLocalizedString(@"Accept One Character", @"The column's key that accepts one character of a shell's suggestion, read aloud")];
+    [acceptChar addTarget:self action:@selector(pressColumnAcceptChar:) forControlEvents:UIControlEventTouchUpInside];
     BarButton *next = [self columnKey:@"arrow.down" name:NSLocalizedString(@"Down", @"The column's down arrow key, read aloud")];
     [next addTarget:self action:@selector(pressColumnDown:) forControlEvents:UIControlEventTouchUpInside];
     BarButton *enter = [self columnKey:@"return" name:NSLocalizedString(@"Return", @"The column's return key, read aloud")];
     [enter addTarget:self action:@selector(pressReturn:) forControlEvents:UIControlEventTouchUpInside];
 
     ColumnKeysView *keys = [[ColumnKeysView alloc] initWithArrangedSubviews:@[pad, paste, escape, topQuit, tab, colon,
-                                                                              space, pageBack, quit, right, previous, enter,
-                                                                              next, slash, lowEscape]];
+                                                                              space, pageBack, quit, right, acceptChar, previous,
+                                                                              enter, next, slash, lowEscape]];
     keys.axis = UILayoutConstraintAxisVertical;
     keys.spacing = kColumnKeysSpacing;
     keys.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1639,7 +1640,7 @@ static const CGFloat kColumnKeysBottom = 24;
         @(ColumnKeyProfileTop): @[topQuit],
     };
     self.columnPadKeys = @{
-        @(ColumnKeyProfileDefault): @[right],
+        @(ColumnKeyProfileDefault): @[right, acceptChar],
     };
     self.columnTextKeys = [NSSet setWithArray:@[slash, colon, space, pageBack, quit, topQuit]];
     self.columnKeysGivingWay = @[slash, colon, pageBack, space, quit];
@@ -1710,6 +1711,9 @@ static const CGFloat kColumnKeysBottom = 24;
 }
 - (void)pressColumnRight:(UIView *)key {
     [self.termView insertSequence:[self.terminal arrow:'C' modifiers:[self.termView takeBarModifiers]]];
+}
+- (void)pressColumnAcceptChar:(UIView *)key {
+    [self.termView insertSequence:@"\x06"];
 }
 
 // The middle keys a profile has that are plain text: vi's :, a pager's
