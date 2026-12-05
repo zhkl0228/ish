@@ -43,6 +43,7 @@ int (*take_device_screenshot)(void **png, size_t *size);
 int (*list_crash_reports)(char **text, size_t *size);
 int (*fetch_crash_report)(const char *name, size_t size);
 int (*get_crash_report)(void **data, size_t *size);
+int (*remove_crash_report)(const char *name, size_t size);
 int (*capture_syslog)(const char *seconds, size_t size);
 int (*get_syslog)(void **text, size_t *size);
 int (*capture_processes)(const char *request, size_t size);
@@ -577,6 +578,13 @@ static ssize_t proc_ish_write_crashlog(struct proc_entry *UNUSED(entry), struct 
     return err < 0 ? err : (ssize_t) data->size;
 }
 
+static ssize_t proc_ish_write_crashlog_remove(struct proc_entry *UNUSED(entry), struct proc_data *data, off_t UNUSED(off)) {
+    if (remove_crash_report == NULL)
+        return _ENODEV;
+    int err = remove_crash_report(data->data, data->size);
+    return err < 0 ? err : (ssize_t) data->size;
+}
+
 static int proc_ish_show_syslog(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
     return proc_ish_show_taken(get_syslog, buf);
 }
@@ -630,6 +638,7 @@ struct proc_children proc_ish_children = PROC_CHILDREN({
     {"clipboard_image", .show = proc_ish_show_clipboard_image},
     {"colors", .show = proc_ish_show_colors},
     {"crashlog", S_IFREG | 0644, .show = proc_ish_show_crashlog, .pwrite = proc_ish_write_crashlog},
+    {"crashlog_remove", S_IFREG | 0222, .pwrite = proc_ish_write_crashlog_remove},
     {"crashlogs", .show = proc_ish_show_crashlogs},
     {".defaults", S_IFDIR, .readdir = proc_ish_underlying_defaults_readdir},
     {"defaults", S_IFDIR, .readdir = proc_ish_defaults_readdir},

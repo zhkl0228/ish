@@ -282,8 +282,9 @@ iSH itself this way to its latest release: the ipa downloaded, checked against t
 signed with the Apple Account `ipa-install login` keeps; iOS ends iSH once it is installed. With
 Settings →
 Built-in JIT → Device Services for Programs on (off by default: they are the whole device's,
-other apps' as well as iSH's), programs also read the device's crash reports (`ish-crashlog`;
-`/proc/ish/crashlogs`, `crashlog`), its system log (`ish-syslog`; `/proc/ish/syslog`) and its
+other apps' as well as iSH's), programs also read the device's crash reports (`ish-crashlog`,
+removing each after its export with `--clean`; `/proc/ish/crashlogs`, `crashlog`, `crashlog_remove`),
+its system log (`ish-syslog`; `/proc/ish/syslog`) and its
 whole screen (`ish-screenshot --screen`; `/proc/ish/screen`). The switch is kept out of the
 defaults `/proc/ish/.defaults` lets a program write. `/proc/ish/dmesg_previous` needs none of
 this: the last run's kernel log, kept in a mapped file, so there after iSH crashed or iOS killed

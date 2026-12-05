@@ -4,7 +4,7 @@
 //
 //  The device's own services for a program, through the tunnel the built-in
 //  JIT uses (BuiltinJIT, which a program brings up: /proc/ish/tunnel): its
-//  crash reports (/proc/ish/crashlogs, crashlog), its system log
+//  crash reports (/proc/ish/crashlogs, crashlog, crashlog_remove), its system log
 //  (/proc/ish/syslog) and its whole screen (/proc/ish/screen), other apps'
 //  as well as iSH's, so only when Settings let programs have them.
 //

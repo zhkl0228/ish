@@ -263,8 +263,9 @@ Extensions 能力。
 release：下载 ipa、按 release 给的 sha256 校验、用 `ipa-install login` 保存的 Apple 账号签名；装好后
 iOS 会结束 iSH。打开 设置 → Built-in JIT → Device Services
 for Programs 之后（默认关：这些是整台设备的，别的 App 的也在里面，不只是 iSH 的），程序还能读设备的
-崩溃报告（`ish-crashlog`；`/proc/ish/crashlogs`、`crashlog`）、系统日志（`ish-syslog`；
-`/proc/ish/syslog`）和整个屏幕的截图（`ish-screenshot --screen`；`/proc/ish/screen`）。这个开关
+崩溃报告（`ish-crashlog --clean` 在导出后删除设备副本；`/proc/ish/crashlogs`、`crashlog`、
+`crashlog_remove`）、系统日志（`ish-syslog`；`/proc/ish/syslog`）和整个屏幕的截图
+（`ish-screenshot --screen`；`/proc/ish/screen`）。这个开关
 不放在 `/proc/ish/.defaults` 能让程序改写的那份设置里。`/proc/ish/dmesg_previous` 则什么都不需要：
 它是上一次运行的内核日志，写在映射的文件里，iSH 崩溃或被 iOS 杀掉后也还在。
 

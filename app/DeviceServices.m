@@ -294,6 +294,29 @@ static int FetchCrashReport(const char *bytes, size_t size) {
     return 0;
 }
 
+static int RemoveCrashReport(const char *bytes, size_t size) {
+    if (!DeviceServices.programsAllowed)
+        return _EACCES;
+    NSString *name = WrittenText(bytes, size);
+    if (name.length == 0)
+        return _EINVAL;
+    return RunWaiting(^int {
+        AdapterHandle *adapter = NULL;
+        RsdHandshakeHandle *handshake = NULL;
+        CrashReportCopyMobileHandle *client = NULL;
+        int result = ConnectCrashReports("a crash report", &adapter, &handshake, &client);
+        if (result < 0)
+            return result;
+        IdeviceFfiError *error = crash_report_client_remove(client, name.UTF8String);
+        if (error != NULL)
+            result = Failed(name.UTF8String, "not removed", error);
+        crash_report_client_free(client);
+        rsd_handshake_free(handshake);
+        adapter_free(adapter);
+        return result;
+    });
+}
+
 static int GetCrashReport(void **data, size_t *size) {
     if (!DeviceServices.programsAllowed)
         return _EACCES;
@@ -624,6 +647,7 @@ static int GetProcesses(void **text, size_t *size) {
     list_crash_reports = ListCrashReports;
     fetch_crash_report = FetchCrashReport;
     get_crash_report = GetCrashReport;
+    remove_crash_report = RemoveCrashReport;
     capture_syslog = CaptureSyslog;
     get_syslog = GetSyslog;
     capture_processes = CaptureProcesses;

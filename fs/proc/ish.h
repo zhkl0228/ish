@@ -76,6 +76,9 @@ extern int (*list_crash_reports)(char **text, size_t *size);
 // caller to free (_ENODATA while none has been).
 extern int (*fetch_crash_report)(const char *name, size_t size);
 extern int (*get_crash_report)(void **data, size_t *size);
+// The crash report whose name is written (/proc/ish/crashlog_remove): removed
+// as the write returns.
+extern int (*remove_crash_report)(const char *name, size_t size);
 // Its system log for the seconds written (/proc/ish/syslog): taken as the
 // write waits, its lines what a read then gives, *text malloc'd for the
 // caller to free (_ENODATA while none has been).

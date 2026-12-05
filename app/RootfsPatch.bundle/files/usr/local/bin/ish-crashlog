@@ -1,13 +1,24 @@
 #!/bin/sh
 # Installed by the iSH app, which rewrites this file when it updates the root.
 # ish-crashlog: the device's crash reports, through its own services
-# (/proc/ish/crashlogs, /proc/ish/crashlog): iSH's, its web content processes'
+# (/proc/ish/crashlogs, crashlog, crashlog_remove): iSH's, its web content processes'
 # and the system's on why it was ended (JetsamEvent-*), other apps' too.
 #   ish-crashlog          their names, sorted
-#   ish-crashlog NAME...  each fetched to /tmp/NAME's last part, whose path it prints
+#   ish-crashlog [--clean] NAME...
+#                       each fetched to /tmp/NAME's last part, whose path it prints;
+#                       --clean removes the device's copy after a successful fetch
 # On Wi-Fi only, and only once Settings > Built-in JIT > Device Services for
 # Programs allows it.
 . /usr/libexec/ish-device-services
+clean=0
+if [ "${1-}" = --clean ]; then
+    clean=1
+    shift
+fi
+if [ "$clean" -eq 1 ] && [ $# -eq 0 ]; then
+    echo "usage: ish-crashlog [--clean] NAME..." >&2
+    exit 1
+fi
 device_services_up ish-crashlog || exit 1
 status=0
 err=$(mktemp)
@@ -23,6 +34,10 @@ else
         file=/tmp/${name##*/}
         if echo -n "$name" 2> "$err" > /proc/ish/crashlog && cat /proc/ish/crashlog > "$file" 2> "$err"; then
             echo "$file"
+            if [ "$clean" -eq 1 ] && ! echo -n "$name" 2> "$err" > /proc/ish/crashlog_remove; then
+                device_services_failed "ish-crashlog: $name: cleanup" "$(cat "$err")"
+                status=1
+            fi
         else
             rm -f "$file"
             device_services_failed "ish-crashlog: $name" "$(cat "$err")"
