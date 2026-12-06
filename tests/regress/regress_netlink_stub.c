@@ -223,8 +223,13 @@ static int c_getaddr(void) {
     CHECK(read_dump(fd, &all, RTM_NEWADDR, 301) == 0 && all.done, "AF_UNSPEC dump");
     CHECK(all.saw_lo_v4, "no 127.0.0.1/8");
     fill(&r, RTM_GETADDR, NLM_F_DUMP, 302, AF_INET, sizeof(struct ifaddrmsg));
-    CHECK(send(fd, &r, r.h.nlmsg_len, 0) > 0, "send");
+    // iproute2 7.0: ip -4 -o addr sends the entire zero-initialized buffer.
+    char padded[152] = {0};
+    memcpy(padded, &r, r.h.nlmsg_len);
+    CHECK(send(fd, padded, sizeof(padded), 0) == sizeof(padded), "send padded RTM_GETADDR");
     CHECK(read_dump(fd, &v4, RTM_NEWADDR, 302) == 0 && v4.done && v4.saw_lo_v4, "AF_INET dump");
+    CHECK(recv(fd, padded, sizeof(padded), MSG_DONTWAIT) < 0 && errno == EAGAIN,
+          "unexpected reply after NLMSG_DONE for padded RTM_GETADDR");
     fill(&r, RTM_GETADDR, NLM_F_DUMP, 303, AF_INET6, sizeof(struct ifaddrmsg));
     CHECK(send(fd, &r, r.h.nlmsg_len, 0) > 0, "send");
     CHECK(read_dump(fd, &v6, RTM_NEWADDR, 303) == 0 && v6.done && !v6.saw_lo_v4, "AF_INET6 dump");

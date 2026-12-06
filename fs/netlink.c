@@ -631,6 +631,13 @@ static int answer_getaddr(const struct nlmsghdr_l *h, netlink_stub_emit_t emit, 
     return err;
 }
 
+static bool is_zero_padding(const uint8_t *bytes, size_t len) {
+    for (size_t i = 0; i < len; i++)
+        if (bytes[i] != 0)
+            return false;
+    return true;
+}
+
 int netlink_stub_answer(int protocol, const void *req, size_t req_len,
                         netlink_stub_emit_t emit, void *ctx,
                         struct netlink_stub_req *last) {
@@ -643,6 +650,10 @@ int netlink_stub_answer(int protocol, const void *req, size_t req_len,
         struct nlmsghdr_l h;
         memcpy(&h, p, sizeof(h));
         if (h.nlmsg_len < sizeof(h) || h.nlmsg_len > left) {
+            // iproute2 sends its 24-byte RTM_GETADDR in a 152-byte buffer.
+            // The zero tail after a complete message needs no reply.
+            if (p != req && h.nlmsg_len == 0 && is_zero_padding(p, left))
+                break;
             // A header that lies about its length: Linux drops the rest
             // of the buffer. Answer it so the sender is not left waiting.
             h.nlmsg_len = sizeof(h);
