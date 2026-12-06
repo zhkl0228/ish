@@ -17,6 +17,12 @@
 #include <unistd.h>
 #if __APPLE__
 #include <sys/ucontext.h>
+#include <TargetConditionals.h>
+#if !TARGET_OS_OSX && defined(ISH_JIT) && !defined(ISH_JIT_NO_EMIT)
+#define HANDLE_JIT26_TRAP 1
+#include <stdatomic.h>
+extern const char ish_jit26_breakpoint[];
+#endif
 #else
 #include <ucontext.h>
 // glibc's signal.h has no _aarch64_ctx or esr_context (the __reserved
@@ -200,6 +206,39 @@ bool asbestos_host_fault(int sig, siginfo_t *info, void *ucontext) {
 
 static struct sigaction previous_segv, previous_bus;
 
+#ifdef HANDLE_JIT26_TRAP
+static struct sigaction previous_trap;
+static atomic_flag previous_trap_used = ATOMIC_FLAG_INIT;
+
+static void debugger_trap_handler(int sig, siginfo_t *info, void *context) {
+    ucontext_t *uc = context;
+    // Darwin can deliver a hardware BRK with si_code zero. The device
+    // report records the ARM exception syndrome for BRK #0xf00d.
+    if (UC_PC(uc) == (uintptr_t) ish_jit26_breakpoint && uc_esr(uc) == 0xf200f00d) {
+        UC_X(uc, 0) = UINT64_MAX;
+        UC_PC(uc) += 4;
+        return;
+    }
+    struct sigaction action = previous_trap;
+    if ((action.sa_flags & SA_RESETHAND) && atomic_flag_test_and_set(&previous_trap_used))
+        action.sa_handler = SIG_DFL;
+    if (action.sa_handler == SIG_IGN)
+        return;
+    if (action.sa_handler != SIG_DFL) {
+        if (action.sa_flags & SA_SIGINFO)
+            action.sa_sigaction(sig, info, context);
+        else
+            action.sa_handler(sig);
+        return;
+    }
+    // Let an unrelated hardware breakpoint fault again at its original PC.
+    // A signal sent by another thread has no instruction to retry.
+    sigaction(sig, &action, NULL);
+    if ((uc_esr(uc) >> 26) != 0x3c && info->si_code != TRAP_TRACE)
+        raise(sig);
+}
+#endif
+
 static void host_fault_handler(int sig, siginfo_t *info, void *ucontext) {
     if (asbestos_host_fault(sig, info, ucontext))
         return;
@@ -219,4 +258,13 @@ void asbestos_install_host_fault_handler(void) {
     sigemptyset(&sa.sa_mask);
     sigaction(SIGSEGV, &sa, &previous_segv);
     sigaction(SIGBUS, &sa, &previous_bus);
+#ifdef HANDLE_JIT26_TRAP
+    // Keep the mask and delivery flags of the existing handler for other
+    // traps. Only an unrelated signal consumes its one-shot disposition.
+    sigaction(SIGTRAP, NULL, &previous_trap);
+    sa = previous_trap;
+    sa.sa_sigaction = debugger_trap_handler;
+    sa.sa_flags = (sa.sa_flags & ~SA_RESETHAND) | SA_SIGINFO;
+    sigaction(SIGTRAP, &sa, NULL);
+#endif
 }

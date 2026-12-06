@@ -503,9 +503,8 @@ static int TunnelAction(const char *bytes, size_t size);
     return nil;
 }
 
-// Whether StikJIT's universal script stays attached for iSH's requests,
-// TXM or not: iSH asks by the protocol on iOS 26 (jit.c), and a request no
-// script answers kills it
+// On iOS 26 and later the script stays attached to answer iSH's JIT26
+// requests, whether or not the device has TXM.
 static BOOL ScriptStays(void) {
     if (@available(iOS 26.0, *))
         return YES;

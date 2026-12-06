@@ -278,14 +278,16 @@ static vm_prot_t range_protection(vm_address_t addr, vm_size_t size) {
 // iOS 26's JIT protocol, which the debugger iSH is launched under answers
 // (StikDebug's scripts, universal.js; StikJIT): brk #0xf00d, the command in
 // x16, its arguments in x0 and x1, the answer in x0; the debugger goes on
-// past the brk. One without a debugger to answer kills the process (SIGTRAP).
+// past the brk. If the debugger disconnects, the app's SIGTRAP handler
+// returns UINT64_MAX from this instruction (host_fault.c).
 #define JIT26_DETACH 0
 #define JIT26_PREPARE_REGION 1
-static uint64_t jit26(uint64_t command, uint64_t arg0, uint64_t arg1) {
+__attribute__((noinline)) static uint64_t jit26(uint64_t command, uint64_t arg0, uint64_t arg1) {
     register uint64_t x0 __asm__("x0") = arg0;
     register uint64_t x1 __asm__("x1") = arg1;
     register uint64_t x16 __asm__("x16") = command;
-    __asm__ volatile("brk #0xf00d" : "+r"(x0) : "r"(x1), "r"(x16) : "memory");
+    __asm__ volatile(".private_extern _ish_jit26_breakpoint\n"
+                     "_ish_jit26_breakpoint: brk #0xf00d" : "+r"(x0) : "r"(x1), "r"(x16) : "memory");
     return x0;
 }
 
@@ -365,9 +367,15 @@ static bool map_from_debugger(void) {
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     uint64_t answer = jit26(JIT26_PREPARE_REGION, 0, region_size);
+    if (answer == UINT64_MAX) {
+        region_none("the debugger disconnected before answering JIT26 PrepareRegion");
+        return false;
+    }
     clock_gettime(CLOCK_MONOTONIC, &t1);
     bool mapped = map_prepared(answer);
-    jit26(JIT26_DETACH, 0, 0);
+    // A prepared region stays valid if the helper has already detached.
+    if (jit26(JIT26_DETACH, 0, 0) == UINT64_MAX)
+        fprintf(stderr, "JIT: the debugger disconnected before answering JIT26 Detach\n");
     if (mapped) {
         double s = (double) (t1.tv_sec - t0.tv_sec) + (double) (t1.tv_nsec - t0.tv_nsec) * 1e-9;
         size_t len = strlen(region_how);
