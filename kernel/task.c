@@ -63,7 +63,7 @@ void stat_max(_Atomic uint64_t *max, uint64_t value) {
     while (value > seen && !atomic_compare_exchange_weak(max, &seen, value)) {}
 }
 
-struct task *task_create_(struct task *parent) {
+struct task *task_create_(struct task *parent, struct fdtable *files) {
     uint64_t asked = stat_now_ns();
     lock(&pids_lock);
     uint64_t waited = stat_now_ns() - asked;
@@ -101,6 +101,7 @@ struct task *task_create_(struct task *parent) {
     task->before_run = NULL;
     task->restart_sleep_pending = false;
     task->start_ticks = guest_uptime_ticks();
+    task->files = files;
     pid->task = task;
     // Copied from the parent above; a new task has not begun exiting.
     atomic_store(&task->exit_started, false);

@@ -231,23 +231,13 @@ static int copy_task(struct task *task, dword_t flags, addr_t stack, addr_t ptid
         task_set_mm(task, mm_copy(mm));
     }
 
-    if (flags & CLONE_FILES_) {
-        task->files->refcount++;
-    } else {
-        task->files = fdtable_copy(task->files);
-        if (IS_ERR(task->files)) {
-            err = PTR_ERR(task->files);
-            goto fail_free_mem;
-        }
-    }
-
     err = _ENOMEM;
     if (flags & CLONE_FS_) {
         task->fs->refcount++;
     } else {
         task->fs = fs_info_copy(task->fs);
         if (task->fs == NULL)
-            goto fail_free_files;
+            goto fail_free_mem;
     }
 
     if (flags & CLONE_SIGHAND_) {
@@ -296,8 +286,6 @@ fail_free_sighand:
     sighand_release(task->sighand);
 fail_free_fs:
     fs_info_release(task->fs);
-fail_free_files:
-    fdtable_release(task->files);
 fail_free_mem:
     mm_release(task->mm);
     return err;
@@ -388,9 +376,19 @@ dword_t sys_clone(dword_t flags, addr_t stack, addr_t ptid, addr_t tls, addr_t c
     }
 
     uint64_t began = stat_now_ns();
-    struct task *task = task_create_(current);
-    if (task == NULL)
+    struct fdtable *files = current->files;
+    if (flags & CLONE_FILES_) {
+        files->refcount++;
+    } else {
+        files = fdtable_copy(files);
+        if (IS_ERR(files))
+            return PTR_ERR(files);
+    }
+    struct task *task = task_create_(current, files);
+    if (task == NULL) {
+        fdtable_release(files);
         return _ENOMEM;
+    }
     int err = copy_task(task, flags, stack, ptid, tls, ctid);
     if (err < 0) {
         // FIXME: there is a window between task_create_ and task_destroy where
@@ -400,6 +398,7 @@ dword_t sys_clone(dword_t flags, addr_t stack, addr_t ptid, addr_t tls, addr_t c
         lock(&pids_lock);
         task_destroy(task);
         unlock(&pids_lock);
+        fdtable_release(files);
         return err;
     }
     CPU_RETVAL(task->cpu) = 0;

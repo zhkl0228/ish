@@ -196,10 +196,14 @@ static void exit_current(int status, bool ran) {
         // cleanup handler must NOT release again.
         current->mm_release_deferred = false;
     }
-    if (current->files != NULL) {
-        fdtable_release(current->files);
-        current->files = NULL;
-    }
+    // A /proc reader takes its reference under pids_lock. Detach the table
+    // before dropping our reference, then close its files outside the lock.
+    lock(&pids_lock);
+    struct fdtable *files = current->files;
+    current->files = NULL;
+    unlock(&pids_lock);
+    if (files != NULL)
+        fdtable_release(files);
     if (current->fs != NULL) {
         fs_info_release(current->fs);
         current->fs = NULL;

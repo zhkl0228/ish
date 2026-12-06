@@ -40,6 +40,7 @@ struct task {
     int nice;
     bool undumpable; // prctl(PR_SET_DUMPABLE, 0); inherited by fork, cleared by exec
 
+    // Published and detached under pids_lock so /proc can retain it.
     struct fdtable *files;
     struct fs_info *fs;
 
@@ -226,7 +227,7 @@ static inline void task_set_mm(struct task *task, struct mm *mm) {
 // Creates a new process, initializes most fields from the parent. Specify
 // parent as NULL to create the init process. Returns NULL if out of memory.
 // Ends with an underscore because there's a mach function by the same name
-struct task *task_create_(struct task *parent);
+struct task *task_create_(struct task *parent, struct fdtable *files);
 // Removes the process from the process table and frees it. Must be called with pids_lock.
 void task_destroy(struct task *task);
 

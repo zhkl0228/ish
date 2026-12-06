@@ -60,7 +60,14 @@ static struct rlimit_ init_rlimits[16] = {
 
 // TODO error propagation
 static struct task *construct_task(struct task *parent) {
-    struct task *task = task_create_(parent);
+    struct fdtable *files = fdtable_new(3);
+    if (IS_ERR(files))
+        return ERR_PTR(PTR_ERR(files));
+    struct task *task = task_create_(parent, files);
+    if (task == NULL) {
+        fdtable_release(files);
+        return ERR_PTR(_ENOMEM);
+    }
 
     struct tgroup *group = malloc(sizeof(struct tgroup));
     *group = (struct tgroup) {};
@@ -88,7 +95,6 @@ static struct task *construct_task(struct task *parent) {
 
     task_set_mm(task, mm_new());
     task->sighand = sighand_new();
-    task->files = fdtable_new(3); // why is there a 3 here
 
     task->fs = fs_info_new();
     task->fs->umask = 0022;
