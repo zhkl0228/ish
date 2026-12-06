@@ -9,13 +9,14 @@
 # Needs the network, curl, tar and python3.
 set -euo pipefail
 
+# These matching builds include the APC parser and Kitty graphics image handler.
 PACKAGES=(
-    @xterm/xterm@6.0.0
-    @xterm/addon-unicode11@0.9.0
-    @xterm/addon-fit@0.11.0
-    @xterm/addon-webgl@0.19.0
-    @xterm/addon-search@0.16.0
-    @xterm/addon-image@0.9.0
+    @xterm/xterm@6.1.0-beta.340
+    @xterm/addon-unicode11@0.10.0-beta.334
+    @xterm/addon-fit@0.12.0-beta.336
+    @xterm/addon-webgl@0.20.0-beta.333
+    @xterm/addon-search@0.17.0-beta.334
+    @xterm/addon-image@0.10.0-beta.335
 )
 
 cd "$(dirname "$0")/.."

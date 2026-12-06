@@ -36,6 +36,8 @@ const paletteNames = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cya
 const term = new Terminal({
     allowProposedApi: true,
     allowTransparency: true,
+    // iSH reports its palette to programs in reportTheme and updateStyle.
+    vtExtensions: {colorSchemeQuery: false},
     scrollback: 10000,
     fontFamily: 'Menlo',
     fontSize: 12,
