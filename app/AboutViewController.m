@@ -31,6 +31,8 @@ typedef NS_ENUM(NSInteger, AgentMemoryKind) {
 @property (weak, nonatomic) IBOutlet UITableViewCell *themeCell;
 @property (weak, nonatomic) IBOutlet UITableViewCell *timeZoneCell;
 @property (weak, nonatomic) IBOutlet UISwitch *disableDimmingSwitch;
+@property (weak, nonatomic) IBOutlet UILabel *updateCheckLabel;
+@property (weak, nonatomic) IBOutlet UISwitch *updateCheckSwitch;
 @property (weak, nonatomic) IBOutlet UITextField *launchCommandField;
 @property (weak, nonatomic) IBOutlet UITextField *bootCommandField;
 @property (weak, nonatomic) IBOutlet UISegmentedControl *claudeProxyModeControl;
@@ -148,6 +150,8 @@ static BOOL CodexUsesClaudeMemory(void) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.updateCheckLabel.text = NSLocalizedString(@"Check for Updates on Login", @"Switch for iSH release checks when a shell logs in");
+    self.updateCheckSwitch.accessibilityLabel = self.updateCheckLabel.text;
     [self _updateUI];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(keyboardMoved:) name:UIKeyboardDidShowNotification object:nil];
@@ -171,7 +175,7 @@ static BOOL CodexUsesClaudeMemory(void) {
                           [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
                           [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"], built];
 
-    [UserPreferences.shared observe:@[@"capsLockMapping", @"fontSize", @"launchCommand", @"bootCommand", @"claudeProxy", @"claudeProxyRegion", @"claudeNoProxy", @"codexProxy", @"codexProxyRegion", @"codexNoProxy", @"agyProxy", @"agyProxyRegion", @"agyNoProxy", @"claudeUsesCodexProxy", @"codexUsesClaudeProxy", @"agyUsesClaudeProxy", @"claudeMemory", @"codexMemory", @"agyMemory", @"claudeUsesCodexMemory", @"codexUsesClaudeMemory", @"agyUsesClaudeMemory"]
+    [UserPreferences.shared observe:@[@"checkForUpdatesOnLogin", @"capsLockMapping", @"fontSize", @"launchCommand", @"bootCommand", @"claudeProxy", @"claudeProxyRegion", @"claudeNoProxy", @"codexProxy", @"codexProxyRegion", @"codexNoProxy", @"agyProxy", @"agyProxyRegion", @"agyNoProxy", @"claudeUsesCodexProxy", @"codexUsesClaudeProxy", @"agyUsesClaudeProxy", @"claudeMemory", @"codexMemory", @"agyMemory", @"claudeUsesCodexMemory", @"codexUsesClaudeMemory", @"agyUsesClaudeMemory"]
                             options:0 owner:self usingBlock:^(typeof(self) self) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self _updateUI];
@@ -210,6 +214,7 @@ static BOOL CodexUsesClaudeMemory(void) {
 
 - (void)_updateUI {
     NSAssert(NSThread.isMainThread, @"This method needs to be called on the main thread");
+    self.updateCheckSwitch.on = UserPreferences.shared.checkForUpdatesOnLogin;
     self.disableDimmingSwitch.on = UserPreferences.shared.shouldDisableDimming;
     self.launchCommandField.text = [UserPreferences.shared.launchCommand componentsJoinedByString:@" "];
     self.bootCommandField.text = [UserPreferences.shared.bootCommand componentsJoinedByString:@" "];
@@ -370,6 +375,10 @@ static const NSInteger kFilesystemsSection = 2;
     if (!self.includeDebugPanel)
         sections--;
     return sections;
+}
+
+- (IBAction)updateCheckChanged:(UISwitch *)sender {
+    UserPreferences.shared.checkForUpdatesOnLogin = sender.isOn;
 }
 
 - (IBAction)disableDimmingChanged:(id)sender {

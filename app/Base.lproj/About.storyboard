@@ -210,6 +210,35 @@
                                             </subviews>
                                         </tableViewCellContentView>
                                     </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="none" indentationWidth="10" id="uPc-Lg-cp1" userLabel="Check for Updates on Login">
+                                        <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="uPc-Lg-cp1" id="uPc-Lg-cp2">
+                                            <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="Check for Updates on Login" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="uPc-Lg-cp3">
+                                                    <rect key="frame" x="16" y="11.5" width="137" height="21"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <switch opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" contentHorizontalAlignment="center" contentVerticalAlignment="center" on="NO" translatesAutoresizingMaskIntoConstraints="NO" id="uPc-Lg-cp4">
+                                                    <rect key="frame" x="255" y="6.5" width="51" height="31"/>
+                                                    <connections>
+                                                        <action selector="updateCheckChanged:" destination="yJz-O7-jlW" eventType="valueChanged" id="uPc-Lg-cp5"/>
+                                                    </connections>
+                                                </switch>
+                                            </subviews>
+                                            <constraints>
+                                                <constraint firstItem="uPc-Lg-cp4" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="uPc-Lg-cp3" secondAttribute="trailing" constant="8" symbolic="YES" id="uPc-Lg-cp6"/>
+                                                <constraint firstItem="uPc-Lg-cp3" firstAttribute="leading" secondItem="uPc-Lg-cp2" secondAttribute="leadingMargin" id="uPc-Lg-cp7"/>
+                                                <constraint firstItem="uPc-Lg-cp4" firstAttribute="centerY" secondItem="uPc-Lg-cp2" secondAttribute="centerY" id="uPc-Lg-cp8"/>
+                                                <constraint firstAttribute="trailingMargin" secondItem="uPc-Lg-cp4" secondAttribute="trailing" id="uPc-Lg-cp9"/>
+                                                <constraint firstItem="uPc-Lg-cp3" firstAttribute="centerY" secondItem="uPc-Lg-cp2" secondAttribute="centerY" id="uPc-Lg-c10"/>
+                                            </constraints>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
                                     <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="default" accessoryType="disclosureIndicator" indentationWidth="10" id="Huf-xT-ejJ">
                                         <rect key="frame" x="0.0" y="299.5" width="320" height="43.5"/>
                                         <autoresizingMask key="autoresizingMask"/>
@@ -1068,6 +1097,8 @@
                         <outlet property="agyUsesClaudeMemorySwitch" destination="aGy-Us-cm4" id="aGy-Us-out1"/>
                         <outlet property="agyUsesClaudeProxySwitch" destination="aGy-Up-cp4" id="aGy-Up-out1"/>
                         <outlet property="removeAgyMemoryCell" destination="aGy-Rm-xy3" id="aGy-Ro-x19"/>
+                        <outlet property="updateCheckLabel" destination="uPc-Lg-cp3" id="uPc-Lb-olt"/>
+                        <outlet property="updateCheckSwitch" destination="uPc-Lg-cp4" id="uPc-Sw-olt"/>
                         <outlet property="timeZoneCell" destination="tZn-Cl-xy1" id="tZn-Ol-n01"/>
                         <outlet property="jitCell" destination="jIt-Cl-xy1" id="jIt-Co-x04"/>
                         <outlet property="claudeProxyRegionCell" destination="cLd-Pr-ry1" id="cLd-Pr-out1"/>

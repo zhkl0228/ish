@@ -19,6 +19,7 @@ static NSString *const kPreferenceOverrideControlSpaceKey = @"Override Control S
 static NSString *const kPreferenceFontFamilyKey = @"Font Family";
 static NSString *const kPreferenceFontSizeKey = @"Font Size";
 static NSString *const kPreferenceThemeKey = @"ModernTheme";
+static NSString *const kPreferenceCheckForUpdatesOnLoginKey = @"Check for Updates on Login";
 static NSString *const kPreferenceDisableDimmingKey = @"Disable Dimming";
 NSString *const kPreferenceLaunchCommandKey = @"Init Command";
 NSString *const kPreferenceBootCommandKey = @"Boot Command";
@@ -175,6 +176,7 @@ bool remove_user_default_impl(const char *name) {
             // A terminal is watched while something runs in it, as a game
             // is played: the screen stays on (Keep Screen Turned On)
             kPreferenceDisableDimmingKey: @(YES),
+            kPreferenceCheckForUpdatesOnLoginKey: @(NO),
             kPreferenceLaunchCommandKey: @[@"/bin/login", @"-f", @"root"],
             kPreferenceBootCommandKey: @[@"/sbin/init"],
             kPreferenceBlinkCursorKey: @(NO),
@@ -204,6 +206,7 @@ bool remove_user_default_impl(const char *name) {
             @"override_control_space": kPreferenceOverrideControlSpaceKey,
             @"font_family": kPreferenceFontFamilyKey,
             @"font_size": kPreferenceFontSizeKey,
+            @"check_for_updates_on_login": kPreferenceCheckForUpdatesOnLoginKey,
             @"disable_dimming": kPreferenceDisableDimmingKey,
             @"launch_command": kPreferenceLaunchCommandKey,
             @"boot_command": kPreferenceBootCommandKey,
@@ -250,6 +253,7 @@ bool remove_user_default_impl(const char *name) {
             kPreferenceOverrideControlSpaceKey: property(overrideControlSpace),
             kPreferenceFontFamilyKey: property(fontFamily),
             kPreferenceFontSizeKey: property(fontSize),
+            kPreferenceCheckForUpdatesOnLoginKey: property(checkForUpdatesOnLogin),
             kPreferenceDisableDimmingKey: property(shouldDisableDimming),
             kPreferenceLaunchCommandKey: property(launchCommand),
             kPreferenceBootCommandKey: property(bootCommand),
@@ -466,6 +470,19 @@ bool remove_user_default_impl(const char *name) {
 }
 
 - (BOOL)validateShouldDisableDimming:(id *)value error:(NSError **)error {
+    return [*value isKindOfClass:NSNumber.class];
+}
+
+// MARK: checkForUpdatesOnLogin
+- (BOOL)checkForUpdatesOnLogin {
+    return [_defaults boolForKey:kPreferenceCheckForUpdatesOnLoginKey];
+}
+
+- (void)setCheckForUpdatesOnLogin:(BOOL)enabled {
+    [_defaults setBool:enabled forKey:kPreferenceCheckForUpdatesOnLoginKey];
+}
+
+- (BOOL)validateCheckForUpdatesOnLogin:(id *)value error:(NSError **)error {
     return [*value isKindOfClass:NSNumber.class];
 }
 

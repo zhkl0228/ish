@@ -18,14 +18,18 @@ asset=iSH-ARM64-unsigned.ipa
 cache=/var/cache/ish-update
 
 usage() {
-    echo 'usage: ish-update [--check [--quiet]]' >&2
+    echo 'usage: ish-update [--check [--quiet] | --clean-installed]' >&2
     exit 1
 }
 check=no
 quiet=no
 case $# in
     0) ;;
-    1) [ "$1" = --check ] || usage; check=yes ;;
+    1) case "$1" in
+           --check) check=yes ;;
+           --clean-installed) ;;
+           *) usage ;;
+       esac ;;
     2) [ "$1" = --check ] && [ "$2" = --quiet ] || usage; check=yes quiet=yes ;;
     *) usage ;;
 esac
@@ -37,6 +41,29 @@ esac
 } < /proc/ish/version
 running_build=${running_build#(}
 running_build=${running_build%)}
+
+# The script's inode survives removal of the cache. Keep its descriptor open
+# through ipa-install so a login cannot clean up a live download or work tree.
+exec 9<"$0"
+clear_cache() {
+    if flock -n 9; then
+        if [ "${1-}" = --clean-installed ]; then
+            # Keep another build's IPA or partial download for its next attempt.
+            set -- "$cache/iSH-ARM64-$running_version-$running_build-"*.ipa
+            [ -f "$1" ] || return 0
+        fi
+        rm -rf "$cache"
+    else
+        lock_status=$?
+        # Another cleanup or install owns the cache. A login can go on.
+        [ "$lock_status" -eq 1 ] || return "$lock_status"
+    fi
+}
+
+if [ "${1-}" = --clean-installed ]; then
+    clear_cache --clean-installed
+    exit 0
+fi
 
 # The latest release, tagged ipa-VERSION-BUILD on its commit, and its ipa
 release=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest")
@@ -57,13 +84,13 @@ short=$(printf '%.8s' "$commit")
 case $commit in
     "$running_commit"*)
         [ "$quiet" = yes ] || echo "ish-update: iSH $running_version ($running_build) runs, the latest release's build"
-        rm -rf "$cache"
+        clear_cache
         exit 0
         ;;
 esac
 if [ "$build" -eq "$running_build" ]; then
     [ "$quiet" = yes ] || echo "ish-update: iSH $running_version ($running_build) runs, the same build as the latest release"
-    rm -rf "$cache"
+    clear_cache
     exit 0
 fi
 if [ "$build" -lt "$running_build" ]; then
@@ -81,6 +108,7 @@ device_on_wifi ish-update
 command -v ipa-install > /dev/null ||
     { echo "ish-update: no ipa-install in this root, which signs and installs the ipa" >&2; exit 1; }
 
+flock 9
 ipa=$cache/iSH-ARM64-$version-$build-$short.ipa
 mkdir -p "$cache"
 # Other releases' downloads, and what ipa-install left as iOS ended iSH under it

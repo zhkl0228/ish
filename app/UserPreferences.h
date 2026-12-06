@@ -63,6 +63,7 @@ extern const int kDefaultFontSize;
 @property (nonatomic) Theme *theme;
 @property (nonatomic, readonly) Palette *palette;
 @property BOOL shouldDisableDimming;
+@property BOOL checkForUpdatesOnLogin;
 @property (null_resettable) NSString *fontFamily;
 @property (readonly) NSString *fontFamilyUserFacingName;
 @property (readonly) UIFont *approximateFont;

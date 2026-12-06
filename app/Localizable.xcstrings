@@ -111,6 +111,17 @@
         }
       }
     },
+    "Check for Updates on Login" : {
+      "comment" : "Switch for iSH release checks when a shell logs in",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录时检查更新"
+          }
+        }
+      }
+    },
     "Clear Line" : {
       "comment" : "The letter pad's backspace key flicked up (Ctrl-U), read aloud",
       "localizations" : {
