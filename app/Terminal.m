@@ -707,8 +707,12 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         unlock(&_dataLock);
         return len;
     }
-    [_pendingData appendData:[NSData dataWithBytes:buf length:len]];
-    [self.refreshTask schedule];
+    // refresh takes the whole buffer under this lock. Only the first write
+    // into an empty buffer needs to ask the main thread to drain it.
+    BOOL needsRefresh = len > 0 && _pendingData.length == 0;
+    [_pendingData appendBytes:buf length:len];
+    if (needsRefresh)
+        [self.refreshTask schedule];
     unlock(&_dataLock);
     return len;
 }
