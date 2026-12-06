@@ -92,6 +92,17 @@ static void ios_handle_die(const char *msg) {
     iSHExceptionHandler([[NSException alloc] initWithName:NSGenericException reason:message userInfo:nil]);
 }
 
+// A guest power-off can arrive in the foreground, before the scene has
+// saved its tabs, or over SSH after iOS has disconnected its window.
+static void ios_power_off(void) {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        if (ConnectedTerminalViewControllers().count > 0)
+            [TerminalViewController saveTabs];
+        [TerminalSessionStore.shared hangUpForTerminationWaiting:1];
+        exit(0);
+    });
+}
+
 static int bootError;
 
 // [T-ish-footprint-brake] Feed the kernel's memory governor the two numbers
@@ -254,6 +265,7 @@ static void mount_documents(void) {
     [self configureDns];
     
     exit_hook = ios_handle_exit;
+    power_off_hook = ios_power_off;
     die_handler = ios_handle_die;
 #if !TARGET_OS_SIMULATOR
     NSString *sockTmp = [NSTemporaryDirectory() stringByAppendingString:@"ishsock"];

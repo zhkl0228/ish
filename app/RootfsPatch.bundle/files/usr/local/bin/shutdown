@@ -1,0 +1,10 @@
+#!/bin/sh
+# Let the app save the live terminals before init can tear them down.
+case "$1" in
+    -h|-P) shift ;;
+esac
+if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = now ]; }; then
+    exec /bin/busybox poweroff -f
+fi
+echo 'usage: shutdown [-h|-P] [now]' >&2
+exit 2

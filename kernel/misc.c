@@ -65,6 +65,10 @@ int_t sys_arch_prctl(int_t code, addr_t addr) {
 
 #define REBOOT_CMD_CAD_OFF 0
 #define REBOOT_CMD_CAD_ON 0x89abcdef
+#define REBOOT_CMD_HALT 0xcdef0123
+#define REBOOT_CMD_POWER_OFF 0x4321fedc
+
+void (*power_off_hook)(void);
 
 int_t sys_reboot(int_t magic, int_t magic2, int_t cmd) {
     STRACE("reboot(%#x, %d, %d)", magic, magic2, cmd);
@@ -80,6 +84,12 @@ int_t sys_reboot(int_t magic, int_t magic2, int_t cmd) {
     switch (cmd) {
         case REBOOT_CMD_CAD_ON:
         case REBOOT_CMD_CAD_OFF:
+            return 0;
+        case REBOOT_CMD_HALT:
+        case REBOOT_CMD_POWER_OFF:
+            if (power_off_hook == NULL)
+                return _EPERM;
+            power_off_hook();
             return 0;
         default:
             return _EPERM;

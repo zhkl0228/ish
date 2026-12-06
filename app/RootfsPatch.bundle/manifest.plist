@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>81</integer>
+    <integer>82</integer>
     <key>files</key>
     <array>
         <dict>
@@ -264,6 +264,14 @@
             <key>dst</key>
             <string>/usr/local/bin/ish-update</string>
             <!-- 0755 -->
+            <key>mode</key>
+            <integer>493</integer>
+        </dict>
+        <dict>
+            <key>src</key>
+            <string>files/usr/local/bin/shutdown</string>
+            <key>dst</key>
+            <string>/usr/local/bin/shutdown</string>
             <key>mode</key>
             <integer>493</integer>
         </dict>
