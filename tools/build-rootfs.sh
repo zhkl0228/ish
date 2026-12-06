@@ -29,8 +29,8 @@ PACKAGES=(
     inetutils-telnet
     # user accounting (w, who, last): its daemons, which ish-sysinit starts
     utmps
-    # root's login shell (below)
-    bash
+    # zsh is root's login shell. Bash is also used by scripts and AOT workloads.
+    bash zsh zsh-autosuggestions
     # captures what iSH's processes send and receive (tcpdump -i any), which
     # the app makes up from their socket calls (kernel/netcap.c)
     tcpdump
@@ -78,10 +78,10 @@ guest() { "$build/ish" -f "$work/fs" "$@" < /dev/null; }
 grep '^nameserver' /etc/resolv.conf | "$build/ish" -f "$work/fs" /bin/sh -c 'cat > /etc/resolv.conf'
 guest /sbin/apk upgrade --no-cache
 guest /sbin/apk add --no-cache "${PACKAGES[@]}"
-# root logs in to bash: the app's launch command, login -f root, runs root's
+# root logs in to zsh: the app's launch command, login -f root, runs root's
 # shell. /bin/sh (busybox ash) stays the scripts'.
-guest /bin/sed -i 's|^\(root:.*:\)/bin/sh$|\1/bin/bash|' /etc/passwd
-guest /bin/grep -q '^root:.*:/bin/bash$' /etc/passwd
+guest /bin/sed -i 's|^\(root:.*:\)/bin/sh$|\1/bin/zsh|' /etc/passwd
+guest /bin/grep -q '^root:.*:/bin/zsh$' /etc/passwd
 # vi is vim's, which has no vi of its own; busybox's link was to its applet
 # (busybox's post-upgrade, `busybox --install -s`, links only the names there
 # are none of)

@@ -27,7 +27,8 @@
 > - **48 位虚拟地址空间**：4 级页表，V8、Go、Rust 的运行时都能跑
 > - **Alpine 3.24** 根文件系统上的 **`ish-install`**：Python 3.14、Node.js 24、Claude Code、
 >   Kimi Code、Codex、Antigravity CLI、Go、OpenJDK 25、gcc、clang、Redis 和 MariaDB，可按组装也可
->   全装（`--cn` 用国内镜像），root 的登录 shell 可选 bash、zsh 或 fish
+>   全装（`--cn` 用国内镜像）。新根文件系统默认用 zsh 登录，可用 `ish-install bash` 或
+>   `ish-install fish` 切换。
 > - **完整的 NEON + Crypto**：AES、SHA、CRC32 指令，用于 TLS 和哈希
 > - **折叠屏 iPhone 的右边栏**：iOS 留给状态栏的右侧一列显示设备的 CPU、内存和 JIT 圆环，以及随
 >   当前程序变化的按键（esc、tab、回车、/；方向盘和 Ctrl-C，AI 智能体则是上下箭头；vi 的 `:`，

@@ -1,10 +1,9 @@
 # Installed by the iSH app, which rewrites this file when it updates the root.
-# zsh as ish-install zsh sets it up, for typing on a phone: a command you ran
-# before that starts with what is typed, suggested in gray (→ takes it all,
-# Ctrl-F a character); commands colored as they are typed (red: no such
-# command); tab's
-# completions in a menu the arrows go through; ↑ and ↓ through the commands
-# that start with what is typed. /etc/profile (iSH's /etc/profile.d with it)
+# A command from history is suggested in gray (→ takes it all, Ctrl-F one
+# character). A recognized command is green. When editing a command name,
+# yellow means one completion, cyan means several, and red means no match.
+# Use the arrows in Tab's completion menu. At the prompt, ↑ and ↓ recall
+# commands that start with what is typed. /etc/profile (iSH's /etc/profile.d with it)
 # comes before this, from /etc/zsh/zprofile; your own settings go in ~/.zshrc,
 # which comes after.
 
@@ -51,19 +50,49 @@ bindkey '^F' ish-forward-one-char
 # key typed (a process substitution), which in iSH costs more than the search
 unset ZSH_AUTOSUGGEST_USE_ASYNC
 
-# Each command colored as it is typed: green, or red where there is no such
-# command. Not zsh-syntax-highlighting, which colored every word: its shell
-# functions, run emulated three times a key (each redraw), took 20.7 ms a key
-# on the phone, 11% of a core at 6 keys a second (2026-12-01); this takes
-# about 4 ms, the words looked at again only when the line has changed. The
-# redraw widget itself, not add-zle-hook-widget's (2 ms a key more), which
-# keeps it and calls it first if a hook is added to it later.
+# Count distinct command names with Tab's lowercase-to-uppercase matcher.
+# A name shared by an alias, a function and an executable is one completion.
+_ish_command_prefix_style() {
+    setopt localoptions extendedglob
+    local -aU matches
+    local prefix="(#l)${(b)1}*" param
+    if [[ $2 == builtin ]]; then
+        matches=( "${(@k)builtins[(I)$prefix]}" )
+    elif [[ $1 == */* ]]; then
+        matches=( (#l)"$1"*(N-*,N-/Y2) )
+    elif [[ $2 == command || $2 == nohup ]]; then
+        matches=( "${(@k)commands[(I)$prefix]}" )
+    else
+        matches=( "${(@k)commands[(I)$prefix]}" "${(@k)aliases[(I)$prefix]}"
+                  "${(@k)functions[(I)$prefix]}" "${(@k)builtins[(I)$prefix]}"
+                  "${(@M)reswords:#${~prefix}}" )
+        # At command position Tab also offers assignments to writable globals.
+        for param in "${(@k)parameters[(I)$prefix]}"; do
+            (( $#matches >= 2 )) && break
+            [[ $parameters[$param] == *readonly* || $parameters[$param] == *local* ]] ||
+                matches+=( "$param=" )
+        done
+    fi
+    case $#matches in
+        0) style=fg=red,bold ;;
+        1) style=fg=yellow ;;
+        *) style=fg=cyan ;;
+    esac
+}
+
+# ZLE can redraw several times per key. Only rescan command words when the
+# line or cursor changes, and only look for completions on the current word.
 _ish_highlighted=
+_ish_highlighted_cursor=-1
+_ish_highlighted_regions=
 _ish_highlight_commands() {
-    [[ $BUFFER == "$_ish_highlighted" ]] && return
+    # Listing completions can move highlight ranges even with the same buffer.
+    [[ $BUFFER == "$_ish_highlighted" && $CURSOR == $_ish_highlighted_cursor &&
+        "${(M)region_highlight:#*memo=ish}" == "$_ish_highlighted_regions" ]] && return
     _ish_highlighted=$BUFFER
+    _ish_highlighted_cursor=$CURSOR
     region_highlight=(${region_highlight:#*memo=ish})
-    local word at=0 command=1
+    local word name style precommand= at=0 command=1
     for word in ${(z)BUFFER}; do
         # the word's place: the first at or after the last one's end (a
         # parameter in a pattern is matched as it is, GLOB_SUBST being off)
@@ -72,23 +101,30 @@ _ish_highlight_commands() {
         (( at += ${#skip} ))
         case $word in
             '|'|'||'|'&&'|';'|'&'|'|&'|'('|'{'|'!'|'then'|'do'|'else'|'elif')
-                command=1 ;;
+                command=1 precommand= ;;
             *=*|-*)
                 ;;   # an assignment, or a precommand's option: the command after it
             *)
                 if (( command )); then
-                    if whence -- ${(Q)word} >/dev/null; then
-                        region_highlight+=("$at $(( at + ${#word} )) fg=green memo=ish")
+                    name=${(Q)word}
+                    [[ $word == '~/'* ]] && name=$HOME/${name#\~/}
+                    if whence -- "$name" >/dev/null; then
+                        style=fg=green
+                    elif [[ -n $name ]] && (( at <= CURSOR && CURSOR <= at + ${#word} )); then
+                        _ish_command_prefix_style "$name" "$precommand"
                     else
-                        region_highlight+=("$at $(( at + ${#word} )) fg=red,bold memo=ish")
+                        style=fg=red,bold
                     fi
+                    region_highlight+=("$at $(( at + ${#word} )) $style memo=ish")
                     case $word in
-                        nohup|time|exec|command|builtin|noglob|nocorrect) ;;
+                        nohup|command|builtin) precommand=$word ;;
+                        time|exec|noglob|nocorrect) ;;
                         *) command=0 ;;
                     esac
                 fi ;;
         esac
         (( at += ${#word} ))
     done
+    _ish_highlighted_regions="${(M)region_highlight:#*memo=ish}"
 }
 zle -N zle-line-pre-redraw _ish_highlight_commands

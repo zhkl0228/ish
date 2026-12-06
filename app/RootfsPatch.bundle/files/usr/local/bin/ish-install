@@ -5,9 +5,8 @@
 #   ish-install go python    install those groups
 #   ish-install --cn ...     the same, from Alibaba Cloud's mirrors (in China)
 #   ish-install -l           list the groups, and which are installed
-#   ish-install zsh          zsh, set up for typing on a phone, as root's login
-#                            shell (fish the same; bash: bash again). Only
-#                            when named, one of them.
+#   ish-install bash         switch root's login shell (bash, fish or zsh).
+#                            New roots use zsh by default.
 #   ish-install -u           what the app's AOT images serve, installed at
 #                            another version: theirs installed (Claude Code and
 #                            Kimi Code at the images' versions, where they are;
@@ -73,8 +72,8 @@ describe() {
         tools)  echo "GitHub CLI, ShellCheck, 7-Zip, OpenSSL   ~66 MB" ;;
         svn)    echo "Subversion (svn)                         ~6 MB" ;;
         thrift) echo "Apache Thrift's compiler (thrift)        ~5 MB" ;;
-        bash)   echo "bash, the root's own                     ~0 MB" ;;
-        zsh)    echo "zsh, suggestions and highlighting        ~6 MB" ;;
+        bash)   echo "bash                                     ~0 MB" ;;
+        zsh)    echo "zsh with suggestions (default on new roots)" ;;
         fish)   echo "fish                                     ~13 MB" ;;
     esac
 }
@@ -467,8 +466,8 @@ for group in $todo; do
         echo "ish-install: root's line in /etc/passwd does not end in $shell: $(grep '^root:' /etc/passwd)" >&2
         exit 1
     fi
-    back='; bash again: ish-install bash'
-    [ "$group" != bash ] || back=''
+    back='; back to zsh: ish-install zsh'
+    [ "$group" != zsh ] || back=''
     echo "root logs in to $group from the next tab (this one: exec $shell -l$back)"
 done
 echo "installed:$todo"
