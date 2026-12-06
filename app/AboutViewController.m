@@ -10,6 +10,7 @@
 #import "BuiltinJIT.h"
 #import "BuiltinJITViewController.h"
 #import "CurrentRoot.h"
+#import "TimeZoneViewController.h"
 #import "AppGroup.h"
 #import "Roots.h"
 #import "UserPreferences.h"
@@ -28,6 +29,7 @@ typedef NS_ENUM(NSInteger, AgentMemoryKind) {
 @interface AboutViewController () <UIDocumentPickerDelegate>
 @property (weak, nonatomic) IBOutlet UITableViewCell *capsLockMappingCell;
 @property (weak, nonatomic) IBOutlet UITableViewCell *themeCell;
+@property (weak, nonatomic) IBOutlet UITableViewCell *timeZoneCell;
 @property (weak, nonatomic) IBOutlet UISwitch *disableDimmingSwitch;
 @property (weak, nonatomic) IBOutlet UITextField *launchCommandField;
 @property (weak, nonatomic) IBOutlet UITextField *bootCommandField;
@@ -181,6 +183,10 @@ static BOOL CodexUsesClaudeMemory(void) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    self.timeZoneCell.textLabel.text = NSLocalizedString(@"Time Zone", @"Guest time zone setting");
+    self.timeZoneCell.detailTextLabel.text = FsTimeZoneName();
+    self.timeZoneCell.userInteractionEnabled = !self.recoveryMode && AppDelegate.bootError == 0;
+    self.timeZoneCell.textLabel.enabled = self.timeZoneCell.userInteractionEnabled;
     [self _updateUI];
 }
 
@@ -292,6 +298,8 @@ static BOOL CodexUsesClaudeMemory(void) {
         [self importAgyMemory];
     } else if (cell == self.removeAgyMemoryCell) {
         [self confirmRemoveAgyMemory];
+    } else if (cell == self.timeZoneCell) {
+        [self.navigationController pushViewController:[TimeZoneViewController new] animated:YES];
     } else if (cell == self.jitCell) {
         [self.navigationController pushViewController:[BuiltinJITViewController new] animated:YES];
     } else if (cell == self.exportContainerCell) {

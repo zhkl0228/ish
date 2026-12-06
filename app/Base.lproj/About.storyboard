@@ -186,6 +186,30 @@
                                             <segue destination="gsu-Hv-LDC" kind="show" id="tif-za-oNY"/>
                                         </connections>
                                     </tableViewCell>
+                                    <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="default" accessoryType="disclosureIndicator" indentationWidth="10" textLabel="tZn-Ct-x02" detailTextLabel="tZn-Cd-x03" style="IBUITableViewCellStyleSubtitle" id="tZn-Cl-xy1" userLabel="Time Zone">
+                                        <rect key="frame" x="0.0" y="0.0" width="320" height="43.5"/>
+                                        <autoresizingMask key="autoresizingMask"/>
+                                        <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="tZn-Cl-xy1" id="tZn-Cc-x01">
+                                            <rect key="frame" x="0.0" y="0.0" width="286" height="43.5"/>
+                                            <autoresizingMask key="autoresizingMask"/>
+                                            <subviews>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="Time Zone" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="tZn-Ct-x02">
+                                                    <rect key="frame" x="16" y="5" width="69" height="14"/>
+                                                    <autoresizingMask key="autoresizingMask"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="17"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                                <label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="America/Los_Angeles" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="tZn-Cd-x03">
+                                                    <rect key="frame" x="16" y="23" width="42" height="12"/>
+                                                    <autoresizingMask key="autoresizingMask"/>
+                                                    <fontDescription key="fontDescription" type="system" pointSize="12"/>
+                                                    <nil key="textColor"/>
+                                                    <nil key="highlightedColor"/>
+                                                </label>
+                                            </subviews>
+                                        </tableViewCellContentView>
+                                    </tableViewCell>
                                     <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="default" accessoryType="disclosureIndicator" indentationWidth="10" id="Huf-xT-ejJ">
                                         <rect key="frame" x="0.0" y="299.5" width="320" height="43.5"/>
                                         <autoresizingMask key="autoresizingMask"/>
@@ -1044,6 +1068,7 @@
                         <outlet property="agyUsesClaudeMemorySwitch" destination="aGy-Us-cm4" id="aGy-Us-out1"/>
                         <outlet property="agyUsesClaudeProxySwitch" destination="aGy-Up-cp4" id="aGy-Up-out1"/>
                         <outlet property="removeAgyMemoryCell" destination="aGy-Rm-xy3" id="aGy-Ro-x19"/>
+                        <outlet property="timeZoneCell" destination="tZn-Cl-xy1" id="tZn-Ol-n01"/>
                         <outlet property="jitCell" destination="jIt-Cl-xy1" id="jIt-Co-x04"/>
                         <outlet property="claudeProxyRegionCell" destination="cLd-Pr-ry1" id="cLd-Pr-out1"/>
                         <outlet property="claudeProxyRegionField" destination="cLd-Pf-ry4" id="cLd-Pr-out2"/>
