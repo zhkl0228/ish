@@ -27,6 +27,7 @@ static int pty_master_init(struct tty *tty) {
     tty->termios.lflags = 0;
 
     struct tty *slave = tty_alloc(&pty_slave, TTY_PSEUDO_SLAVE_MAJOR, tty->num);
+    lock_init(&slave->pty.input_lock);
     slave->refcount = 1;
     pty_slave.ttys[tty->num] = slave;
     tty->pty.other = slave;
@@ -55,6 +56,7 @@ static struct tty *pty_hangup_other(struct tty *tty) {
 
 static void pty_slave_cleanup(struct tty *tty) {
     pty_hangup_other(tty);
+    pthread_mutex_destroy(&tty->pty.input_lock.m);
 }
 
 static void pty_master_cleanup(struct tty *tty) {

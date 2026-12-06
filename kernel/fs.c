@@ -292,7 +292,7 @@ dword_t sys_read(fd_t fd_no, addr_t buf_addr, dword_t size) {
 }
 
 static ssize_t sys_write_buf(fd_t fd_no, void *buf, size_t size) {
-    struct fd *fd = f_get(fd_no);
+    struct fd *fd = f_get_retained(fd_no);
     if (fd == NULL)
         return _EBADF;
 
@@ -305,11 +305,13 @@ static ssize_t sys_write_buf(fd_t fd_no, void *buf, size_t size) {
             fd->ops->lseek(fd, res, LSEEK_CUR);
         }
     } else {
+        fd_close(fd);
         return _EBADF;
     }
     task_io_write_call(res);
     if (res > 0)
         inotify_fd(fd, IN_MODIFY_);
+    fd_close(fd);
     return res;
 }
 
@@ -777,19 +779,21 @@ static int set_nonblock(struct fd *fd, addr_t nb_addr) {
 
 dword_t sys_ioctl(fd_t f, dword_t cmd, addr_t arg) {
     STRACE("ioctl(%d, 0x%x, 0x%llx)", f, cmd, (unsigned long long)arg);
-    struct fd *fd = f_get(f);
+    struct fd *fd = f_get_retained(f);
     if (fd == NULL)
         return _EBADF;
 
+    dword_t res = 0;
     switch (cmd) {
         case FIONBIO_:
-            return set_nonblock(fd, arg);
+            res = set_nonblock(fd, arg);
+            break;
         case FIOCLEX_:
             bit_set(f, current->files->cloexec);
-            return 0;
+            break;
         case FIONCLEX_:
             bit_clear(f, current->files->cloexec);
-            return 0;
+            break;
         // A clone or dedupe of a file's range: Linux's VFS takes them
         // (ioctl_file_clone), and a filesystem without reflinks says
         // EOPNOTSUPP, as ext4 does; iSH's have none. They were ENOTTY, which
@@ -799,9 +803,14 @@ dword_t sys_ioctl(fd_t f, dword_t cmd, addr_t arg) {
         case FICLONE_:
         case FICLONERANGE_:
         case FIDEDUPERANGE_:
-            return _EOPNOTSUPP;
+            res = _EOPNOTSUPP;
+            break;
+        default:
+            res = fd_ioctl(fd, cmd, arg);
+            break;
     }
-    return fd_ioctl(fd, cmd, arg);
+    fd_close(fd);
+    return res;
 }
 
 dword_t sys_getcwd(addr_t buf_addr, dword_t size) {

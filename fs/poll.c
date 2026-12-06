@@ -64,7 +64,17 @@ struct poll *poll_create(void) {
     poll->notify_pipe[1] = -1;
     list_init(&poll->poll_fds);
     list_init(&poll->pollfd_freelist);
+#ifdef PTHREAD_MUTEX_POLICY_FAIRSHARE_NP
+    // Darwin's first-fit mutex lets a thread looping in epoll_wait(0)
+    // reacquire this lock ahead of an already waiting PTY wakeup.
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_setpolicy_np(&attr, PTHREAD_MUTEX_POLICY_FAIRSHARE_NP);
+    lock_init_with_attr(&poll->lock, &attr);
+    pthread_mutexattr_destroy(&attr);
+#else
     lock_init(&poll->lock);
+#endif
     return poll;
 }
 

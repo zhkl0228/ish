@@ -45,13 +45,17 @@ typedef struct {
 #endif
 } lock_t;
 
-static inline void lock_init(lock_t *lock) {
-    pthread_mutex_init(&lock->m, NULL);
+static inline void lock_init_with_attr(lock_t *lock, const pthread_mutexattr_t *attr) {
+    pthread_mutex_init(&lock->m, attr);
 #if LOCK_DEBUG
     lock->debug = (struct lock_debug) {
         .initialized = true,
     };
 #endif
+}
+
+static inline void lock_init(lock_t *lock) {
+    lock_init_with_attr(lock, NULL);
 }
 
 #if LOCK_DEBUG

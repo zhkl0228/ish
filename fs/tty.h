@@ -153,6 +153,8 @@ struct tty {
         pthread_t thread; // for real tty driver
         struct {
             struct tty *other;
+            // Serializes slave input writers while echo drops the tty lock.
+            lock_t input_lock;
             mode_t_ perms;
             uid_t_ uid;
             uid_t_ gid;

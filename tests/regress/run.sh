@@ -1235,6 +1235,18 @@ EOF
     fi
     rm -rf "$ttyflowdir"
     echo
+    section "canonical PTY echo while epoll checks the master"
+    echodir=$(mktemp -d "$(cd "$(dirname "$ROOTFS")" && pwd)/regress-pty_echo.XXXXXX")
+    if fakefs_init "$echodir" tests/regress/regress_pty_echo.c -pthread; then
+        out=$(timeout 60 "$ISH" -f "$echodir/fs" /init 2>&1) || status=1
+        echo "$out"
+        echo "$out" | grep -qx 'PASS concurrent PTY echo and epoll' || status=1
+    else
+        echo "failed to set up regress_pty_echo" >&2
+        status=1
+    fi
+    rm -rf "$echodir"
+    echo
     section "prlimit of a process by its pid (EINVAL)"
     if "$CC_GUEST" -static -O0 -Wall -o "$GUEST_ROOT/tmp/regress_prlimit" tests/regress/regress_prlimit.c; then
         out=$(timeout 60 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_prlimit 2>&1)

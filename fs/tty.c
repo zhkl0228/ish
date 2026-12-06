@@ -221,11 +221,23 @@ static void tty_input_wakeup(struct tty *tty) {
     tty_poll_wakeup(tty, POLL_READ);
 }
 
+// Let other input writers run while this one waits for room.
+static int tty_wait_for_space(struct tty *tty) {
+    if (tty->driver != &pty_slave)
+        return wait_for(&tty->consumed, &tty->lock, NULL);
+    unlock(&tty->pty.input_lock);
+    int err = wait_for(&tty->consumed, &tty->lock, NULL);
+    unlock(&tty->lock);
+    lock(&tty->pty.input_lock);
+    lock(&tty->lock);
+    return err;
+}
+
 static int tty_push_char(struct tty *tty, char ch, bool flag, int blocking) {
     while (tty->bufsize >= sizeof(tty->buf)) {
         if (!blocking)
             return _EAGAIN;
-        if (wait_for(&tty->consumed, &tty->lock, NULL))
+        if (tty_wait_for_space(tty))
             return _EINTR;
     }
     tty->buf[tty->bufsize] = ch;
@@ -233,8 +245,16 @@ static int tty_push_char(struct tty *tty, char ch, bool flag, int blocking) {
     return 0;
 }
 
-static void tty_echo(struct tty *tty, const char *data, size_t size) {
-    tty->driver->ops->write(tty, data, size, false);
+// A PTY echo enters tty_input on the master and wakes its pollers. Both
+// paths can take the slave lock in the opposite order. The master write
+// that supplied this input keeps both ends alive across the echo.
+static void tty_echo(struct tty *tty, const char *data, size_t size, size_t repeat) {
+    if (tty->driver == &pty_slave)
+        unlock(&tty->lock);
+    for (size_t i = 0; i < repeat; i++)
+        tty->driver->ops->write(tty, data, size, false);
+    if (tty->driver == &pty_slave)
+        lock(&tty->lock);
 }
 
 static bool tty_send_input_signal(struct tty *tty, char ch, sigset_t_ *queue) {
@@ -266,6 +286,9 @@ ssize_t tty_input(struct tty *tty, const char *input, size_t size, bool blocking
     size_t done_size = 0;
     sigset_t_ queue = 0; // to prevent having to lock tty->lock and pids_lock at the same time
 
+    bool pty_input = tty->driver == &pty_slave;
+    if (pty_input)
+        lock(&tty->pty.input_lock);
     lock(&tty->lock);
     dword_t lflags = tty->termios.lflags;
     dword_t iflags = tty->termios.iflags;
@@ -303,17 +326,17 @@ ssize_t tty_input(struct tty *tty, const char *input, size_t size, bool blocking
                 }
                 if (!(lflags & ECHO_))
                     echo = false;
+                size_t columns = 0;
                 for (int i = 0; i < count; i++) {
                     // don't delete past a flag
                     if (tty->buf_flag[tty->bufsize - 1])
                         break;
                     tty->bufsize--;
-                    if (echo) {
-                        tty_echo(tty, "\b \b", 3);
-                        if (SHOULD_ECHOCTL(tty->buf[tty->bufsize]))
-                            tty_echo(tty, "\b \b", 3);
-                    }
+                    if (echo)
+                        columns += SHOULD_ECHOCTL(tty->buf[tty->bufsize]) ? 2 : 1;
                 }
+                if (columns)
+                    tty_echo(tty, "\b \b", 3, columns);
                 echo = false;
             } else if (ch == cc[VEOF_]) {
                 ch = '\0';
@@ -321,7 +344,7 @@ ssize_t tty_input(struct tty *tty, const char *input, size_t size, bool blocking
             } else if (ch == '\n' || ch == cc[VEOL_]) {
                 // echo it now, before the read call goes through
                 if (echo)
-                    tty_echo(tty, "\r\n", 2);
+                    tty_echo(tty, "\r\n", 2, 1);
 canon_wake:
                 err = tty_push_char(tty, ch, /*flag*/true, blocking);
                 if (err < 0) {
@@ -343,10 +366,11 @@ no_special:
 
             if (echo) {
                 if (SHOULD_ECHOCTL(ch)) {
-                    tty_echo(tty, "^", 1);
-                    ch ^= '\100';
+                    char caret[] = {'^', ch ^ '\100'};
+                    tty_echo(tty, caret, sizeof(caret), 1);
+                } else {
+                    tty_echo(tty, &ch, 1, 1);
                 }
-                tty_echo(tty, &ch, 1);
             }
         }
     } else {
@@ -358,7 +382,7 @@ no_special:
                 err = _EAGAIN;
                 if (!blocking)
                     break;
-                err = wait_for(&tty->consumed, &tty->lock, NULL);
+                err = tty_wait_for_space(tty);
                 if (err < 0)
                     break;
             }
@@ -376,6 +400,8 @@ no_special:
     pid_t_ fg_group = tty->fg_group;
     assert(tty->bufsize <= sizeof(tty->buf));
     unlock(&tty->lock);
+    if (pty_input)
+        unlock(&tty->pty.input_lock);
 
     if (fg_group != 0) {
         for (int sig = 1; sig < NUM_SIGS; sig++) {
