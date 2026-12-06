@@ -6,6 +6,7 @@
 //
 
 #import "CurrentRoot.h"
+#include <sys/stat.h>
 #include "kernel/calls.h"
 #include "fs/path.h"
 
@@ -34,6 +35,150 @@ static ssize_t write_file(const char *path, const char *buf, size_t size) {
 }
 static int remove_directory(const char *path) {
     return generic_rmdirat(AT_PWD, path);
+}
+
+static NSString *const timeZonePreference = @"Guest Time Zone";
+
+static NSString *guest_localtime_target(void) {
+    char buf[MAX_PATH];
+    ssize_t n = generic_readlinkat(AT_PWD, "/etc/localtime", buf, sizeof(buf));
+    if (n <= 0)
+        return nil;
+    return [[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding];
+}
+
+static NSString *guest_time_zone_name(void) {
+    char buf[MAX_PATH];
+    ssize_t n = read_file("/etc/timezone", buf, sizeof(buf));
+    if (n <= 0)
+        return nil;
+    NSString *name = [[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding];
+    return [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+// Replace the directory entry itself, including when it is a symlink.
+static int replace_file(NSString *path, NSData *data) {
+    NSString *temp = [path stringByAppendingPathExtension:NSUUID.UUID.UUIDString];
+    struct fd *fd = generic_open(temp.UTF8String, O_WRONLY_|O_CREAT_|O_EXCL_|O_NOFOLLOW_, 0644);
+    if (IS_ERR(fd))
+        return (int)PTR_ERR(fd);
+    ssize_t n = fd->ops->write(fd, data.bytes, data.length);
+    fd_close(fd);
+    int err;
+    if (n == (ssize_t)data.length)
+        err = generic_renameat(AT_PWD, temp.UTF8String, AT_PWD, path.UTF8String);
+    else
+        err = n < 0 ? (int)n : _EIO;
+    if (err < 0)
+        generic_unlinkat(AT_PWD, temp.UTF8String);
+    return err;
+}
+
+static int ensure_zone_file(NSString *path, NSTimeZone *zone) {
+    struct statbuf stat;
+    int err = generic_statat(AT_PWD, path.UTF8String, &stat, true);
+    if (err == 0)
+        return S_ISREG(stat.mode) ? 0 : _EINVAL;
+    if (err != _ENOENT)
+        return err;
+
+    // Minimal roots lack tzdata. Install only the chosen zone's TZif rules.
+    NSData *data = zone.data;
+    if (data.length < 4 || memcmp(data.bytes, "TZif", 4) != 0)
+        return _EINVAL;
+    NSString *dir = @"/";
+    for (NSString *part in path.stringByDeletingLastPathComponent.pathComponents) {
+        if ([part isEqualToString:@"/"])
+            continue;
+        dir = [dir stringByAppendingPathComponent:part];
+        err = generic_mkdirat(AT_PWD, dir.UTF8String, 0755);
+        if (err < 0 && err != _EEXIST)
+            return err;
+    }
+    return replace_file(path, data);
+}
+
+static int apply_time_zone(NSString *name) {
+    if (![NSTimeZone.knownTimeZoneNames containsObject:name] && ![name isEqualToString:@"UTC"])
+        return _EINVAL;
+    NSString *zonePath = [@"/usr/share/zoneinfo" stringByAppendingPathComponent:name];
+    int err = ensure_zone_file(zonePath, [NSTimeZone timeZoneWithName:name]);
+    if (err < 0)
+        return err;
+
+    BOOL sameLink = [zonePath isEqualToString:guest_localtime_target()];
+    BOOL sameName = [name isEqualToString:guest_time_zone_name()];
+    if (sameLink && sameName)
+        return 0;
+    NSData *nameData = [[name stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+    if (sameLink)
+        return replace_file(@"/etc/timezone", nameData);
+
+    NSString *temp = [@"/etc/localtime" stringByAppendingPathExtension:NSUUID.UUID.UUIDString];
+    err = generic_symlinkat(zonePath.UTF8String, AT_PWD, temp.UTF8String);
+    if (err < 0)
+        return err;
+
+    // Publish localtime last. Keep the previous name until the link is in place.
+    NSString *backup = [@"/etc/timezone" stringByAppendingPathExtension:NSUUID.UUID.UUIDString];
+    BOOL hasBackup = NO;
+    if (!sameName) {
+        err = generic_linkat(AT_PWD, "/etc/timezone", AT_PWD, backup.UTF8String, false);
+        hasBackup = err == 0;
+        if (hasBackup || err == _ENOENT)
+            err = replace_file(@"/etc/timezone", nameData);
+    }
+    if (err == 0) {
+        err = generic_renameat(AT_PWD, temp.UTF8String, AT_PWD, "/etc/localtime");
+        if (err < 0 && !sameName) {
+            if (hasBackup) {
+                int restore = generic_renameat(AT_PWD, backup.UTF8String, AT_PWD, "/etc/timezone");
+                if (restore < 0)
+                    NSLog(@"Could not restore /etc/timezone from %@: %d", backup, restore);
+                hasBackup = NO;
+            } else {
+                generic_unlinkat(AT_PWD, "/etc/timezone");
+            }
+        }
+    }
+    if (err < 0)
+        generic_unlinkat(AT_PWD, temp.UTF8String);
+    if (hasBackup)
+        generic_unlinkat(AT_PWD, backup.UTF8String);
+    return err;
+}
+
+// Settings runs on the main thread, which has no guest task of its own.
+static struct task *use_init_task(void) {
+    struct task *saved = current;
+    lock(&pids_lock);
+    current = pid_get_task(1);
+    unlock(&pids_lock);
+    return saved;
+}
+
+NSString *FsTimeZoneName(void) {
+    struct task *saved = use_init_task();
+    NSString *name;
+    if (current) {
+        NSString *link = guest_localtime_target();
+        NSRange prefix = [link rangeOfString:@"/zoneinfo/"];
+        name = link != nil && prefix.location != NSNotFound
+                ? [link substringFromIndex:NSMaxRange(prefix)] : guest_time_zone_name();
+    } else {
+        name = [NSUserDefaults.standardUserDefaults stringForKey:timeZonePreference];
+    }
+    current = saved;
+    return name;
+}
+
+int FsSetTimeZone(NSString *name) {
+    struct task *saved = use_init_task();
+    int err = current ? apply_time_zone(name) : _ESRCH;
+    current = saved;
+    if (err == 0)
+        [NSUserDefaults.standardUserDefaults setObject:name forKey:timeZonePreference];
+    return err;
 }
 
 void FsInitialize(void) {
@@ -69,6 +214,12 @@ void FsInitialize(void) {
 
     // Apply rootfs overlay patches (e.g. fetch-polyfill.js)
     FsApplyOverlay();
+    NSString *name = [NSUserDefaults.standardUserDefaults stringForKey:timeZonePreference];
+    if (name != nil) {
+        int err = apply_time_zone(name);
+        if (err < 0)
+            NSLog(@"Could not apply guest time zone %@: %d", name, err);
+    }
 }
 
 bool FsIsManaged(void) {
@@ -150,11 +301,16 @@ void FsApplyOverlay(void) {
     if (files == nil)
         return;
 
+    BOOL hasTimeZonePreference = [NSUserDefaults.standardUserDefaults stringForKey:timeZonePreference] != nil;
     int applied = 0, failed = 0;
     for (NSDictionary *entry in files) {
         NSString *src = entry[@"src"];
         NSString *dst = entry[@"dst"];
         NSString *link = entry[@"link"];
+
+        // FsInitialize applies the selected zone after the overlay.
+        if (hasTimeZonePreference && ([dst isEqualToString:@"/etc/localtime"] || [dst isEqualToString:@"/etc/timezone"]))
+            continue;
 
         // Its directories, those missing (as /usr/share/zoneinfo/America)
         NSString *dir = @"";

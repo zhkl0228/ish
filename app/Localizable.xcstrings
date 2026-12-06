@@ -144,6 +144,17 @@
         }
       }
     },
+    "Could not set %@ (guest error %d)." : {
+      "comment" : "Time zone change failed",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法设置时区 %@（iSH 错误 %d）。"
+          }
+        }
+      }
+    },
     "Critical" : {
       "comment" : "Heat: ProcessInfo's thermal state, too hot",
       "localizations" : {
@@ -547,6 +558,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tab 键"
+          }
+        }
+      }
+    },
+    "Time Zone" : {
+      "comment" : "Guest time zone setting",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "时区"
           }
         }
       }

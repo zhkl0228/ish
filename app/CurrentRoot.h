@@ -13,6 +13,8 @@ extern int fs_ish_version;
 extern int fs_ish_apk_version;
 
 void FsInitialize(void);
+NSString *_Nullable FsTimeZoneName(void);
+int FsSetTimeZone(NSString *name);
 bool FsIsManaged(void);
 bool FsNeedsRepositoryUpdate(void);
 void FsUpdateOnlyRepositoriesFile(void);
