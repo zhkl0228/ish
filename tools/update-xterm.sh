@@ -15,6 +15,7 @@ PACKAGES=(
     @xterm/addon-fit@0.11.0
     @xterm/addon-webgl@0.19.0
     @xterm/addon-search@0.16.0
+    @xterm/addon-image@0.9.0
 )
 
 cd "$(dirname "$0")/.."

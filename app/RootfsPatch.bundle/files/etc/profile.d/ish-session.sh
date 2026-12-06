@@ -1,5 +1,12 @@
 # Installed by the iSH app, which rewrites this file when it updates the root.
 
+# Preserve the local terminal's graphics capability for Codex. SSH clients
+# should still send the widely installed xterm-256color terminfo name.
+if [ "$TERM" = xterm-256color-sixel ]; then
+    export ISH_TERM="$TERM"
+    export TERM=xterm-256color
+fi
+
 # A tab the app restored when it started again: its shell goes back to the
 # directory the tab was in, which the app left in /ish/session/<the pts>.
 ish_session_dir=/ish/session/$(tty | sed 's|^/dev/||; s|/|-|')

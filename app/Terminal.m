@@ -162,6 +162,17 @@ static NSString *const kLastWinsizesByWidthKey = @"Terminal Sizes";
 static struct winsize_ lastWinsize;
 static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *lastWinsizesByWidth;
 
+// Older preferences contain only columns and rows.
+static struct winsize_ WinsizeFromDimensions(NSArray<NSNumber *> *size) {
+    if (size.count < 2)
+        return (struct winsize_) {0};
+    return (struct winsize_) {
+        .col = size[0].unsignedShortValue, .row = size[1].unsignedShortValue,
+        .xpixel = size.count >= 4 ? size[2].unsignedShortValue : 0,
+        .ypixel = size.count >= 4 ? size[3].unsignedShortValue : 0,
+    };
+}
+
 static struct winsize_ InitialWinsize(void) {
     NSInteger width = 0;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -175,8 +186,8 @@ static struct winsize_ InitialWinsize(void) {
     }
     if (width > 0) {
         NSArray<NSNumber *> *size = lastWinsizesByWidth[[NSString stringWithFormat:@"%ld", (long) width]];
-        if (size.count == 2)
-            return (struct winsize_) {.col = size[0].unsignedShortValue, .row = size[1].unsignedShortValue};
+        if (size.count >= 2)
+            return WinsizeFromDimensions(size);
     }
     return lastWinsize;
 }
@@ -555,13 +566,14 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 // not: Claude Code 2.1.332 draws again only for a size that changed.
 - (void)redrawProgram {
     [self.webView evaluateJavaScript:@"exports.getSize()" completionHandler:^(NSArray<NSNumber *> *dimensions, NSError *error) {
-        int cols = dimensions[0].intValue;
-        int rows = dimensions[1].intValue;
-        if (self.tty == NULL)
+        struct winsize_ size = WinsizeFromDimensions(dimensions);
+        if (self.tty == NULL || size.row < 2 || !size.col)
             return;
+        size.ypixel -= size.ypixel / size.row;
+        size.row--;
         lock(&self.tty->lock);
         unsigned reads = self.tty->winsize_reads;
-        tty_set_winsize(self.tty, (struct winsize_) {.col = cols, .row = rows - 1});
+        tty_set_winsize(self.tty, size);
         unlock(&self.tty->lock);
         self.redrawing = YES;
         [self syncWindowSizeOnceRead:reads waited:0];
@@ -600,30 +612,29 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 // Claude Code drew four times as a tab was shown, at a row less among them.
 - (void)syncWindowSizeAfterPageCols:(int)pageCols rows:(int)pageRows {
     [self.webView evaluateJavaScript:@"exports.getSize()" completionHandler:^(NSArray<NSNumber *> *dimensions, NSError *error) {
-        int cols = dimensions[0].intValue;
-        int rows = dimensions[1].intValue;
-        if (self.tty == NULL)
+        struct winsize_ size = WinsizeFromDimensions(dimensions);
+        int cols = size.col, rows = size.row;
+        if (self.tty == NULL || !cols || !rows)
             return;
         lock(&self.tty->lock);
         struct winsize_ was = self.tty->winsize;
         unsigned reads = self.tty->winsize_reads - self.winsizeReadsAtSet;
-        tty_set_winsize(self.tty, (struct winsize_) {.col = cols, .row = rows});
+        tty_set_winsize(self.tty, size);
         self.winsizeReadsAtSet = self.tty->winsize_reads;
         unlock(&self.tty->lock);
         if (self.webView.window != nil && cols > 0 && rows > 0 &&
                 UIApplication.sharedApplication.applicationState != UIApplicationStateBackground) {
-            NSArray<NSNumber *> *size = @[@(cols), @(rows)];
             NSInteger width = lround(self.webView.window.bounds.size.width);
             if (width > 0) {
                 NSString *widthKey = [NSString stringWithFormat:@"%ld", (long) width];
-                if (![lastWinsizesByWidth[widthKey] isEqualToArray:size]) {
-                    lastWinsizesByWidth[widthKey] = size;
+                if (![lastWinsizesByWidth[widthKey] isEqualToArray:dimensions]) {
+                    lastWinsizesByWidth[widthKey] = dimensions;
                     [NSUserDefaults.standardUserDefaults setObject:[lastWinsizesByWidth copy] forKey:kLastWinsizesByWidthKey];
                 }
             }
-            if (lastWinsize.col != cols || lastWinsize.row != rows) {
-                lastWinsize = (struct winsize_) {.col = cols, .row = rows};
-                [NSUserDefaults.standardUserDefaults setObject:size forKey:kLastWinsizeKey];
+            if (memcmp(&lastWinsize, &size, sizeof(size)) != 0) {
+                lastWinsize = size;
+                [NSUserDefaults.standardUserDefaults setObject:dimensions forKey:kLastWinsizeKey];
             }
         }
         BOOL changed = was.row != rows || was.col != cols;
@@ -918,7 +929,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         terminals = [NSMapTable strongToWeakObjectsMapTable];
         terminalsByUUID = [NSMapTable strongToWeakObjectsMapTable];
         NSArray<NSNumber *> *size = [NSUserDefaults.standardUserDefaults arrayForKey:kLastWinsizeKey];
-        lastWinsize = (struct winsize_) {.col = size[0].unsignedShortValue, .row = size[1].unsignedShortValue};
+        lastWinsize = WinsizeFromDimensions(size);
         NSDictionary *sizes = [NSUserDefaults.standardUserDefaults dictionaryForKey:kLastWinsizesByWidthKey];
         lastWinsizesByWidth = sizes != nil ? [sizes mutableCopy] : [NSMutableDictionary new];
     }

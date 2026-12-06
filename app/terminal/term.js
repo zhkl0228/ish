@@ -85,6 +85,7 @@ function loadWebgl() {
     }
 }
 loadWebgl();
+term.loadAddon(new ImageAddon.ImageAddon({iipSupport: false}));
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState == 'visible')
         loadWebgl();
@@ -151,10 +152,17 @@ let styled = false;
 // True while replayOutput is parsing pre-load output at the tty's recorded
 // size; ResizeObserver and updateStyle wait to fit until it finishes.
 let replaying = false;
-term.onResize(({cols, rows}) => {
-    if (styled && !replaying)
-        native.resize([cols, rows, window.innerWidth, window.innerHeight]);
-});
+let lastSize = [];
+function reportSize() {
+    if (!styled || replaying)
+        return;
+    const size = exports.getSize();
+    if (size.every((value, i) => value === lastSize[i]))
+        return;
+    lastSize = size;
+    native.resize([term.cols, term.rows, window.innerWidth, window.innerHeight]);
+}
+term.onResize(reportSize);
 // Its element's size, not the window's resize: WebKit's came with the window
 // at its new size but the page still laid out at the old one, and none came
 // once it was laid out (2026-11-29, 864: "its page 101x16, its window
@@ -163,7 +171,11 @@ new ResizeObserver(() => {
     if (!replaying)
         fit.fit();
 }).observe(document.getElementById('terminal'));
-exports.getSize = () => [term.cols, term.rows];
+// SIXEL pixels in the image layer are CSS pixels, including on Retina displays.
+exports.getSize = () => {
+    const {rect} = cellSize();
+    return [term.cols, term.rows, Math.round(rect.width), Math.round(rect.height)];
+};
 
 // A program's title (OSC 0 or 2) names its tab (Terminal.windowTitle)
 term.onTitleChange((title) => native.setTitle(title));
@@ -382,7 +394,10 @@ function syncEdge() {
     lastEdge = edge;
     native.screenEdge(edge);
 }
-new ResizeObserver(syncEdge).observe(term.element.querySelector('.xterm-screen'));
+new ResizeObserver(() => {
+    syncEdge();
+    reportSize();
+}).observe(term.element.querySelector('.xterm-screen'));
 
 // scrolling: the app's scroll view stands for xterm.js's (ScrollbarView),
 // whose range is the lines above the last screen (baseY) and whose offset is

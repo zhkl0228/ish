@@ -32,6 +32,13 @@ case $1 in
         ;;
 esac
 
+# Codex detects SIXEL from TERM. Keep the terminal chosen by a multiplexer
+# or remote login, which has its own graphics capabilities.
+if [ "${ISH_TERM-}" = xterm-256color-sixel ] && [ "$TERM" = xterm-256color ] &&
+        [ -z "${SSH_CONNECTION-}${SSH_TTY-}${TMUX-}${STY-}${ZELLIJ-}" ] && [ -t 1 ]; then
+    export TERM="$ISH_TERM"
+fi
+
 # An independent global AGENTS.md, or Claude's current global memory.
 agent=codex
 . /usr/libexec/ish-agent-memory || exit 1

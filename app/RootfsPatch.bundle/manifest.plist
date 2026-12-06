@@ -3,9 +3,15 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>79</integer>
+    <integer>80</integer>
     <key>files</key>
     <array>
+        <dict>
+            <key>dst</key>
+            <string>/etc/terminfo/x/xterm-256color-sixel</string>
+            <key>link</key>
+            <string>xterm-256color</string>
+        </dict>
         <dict>
             <key>src</key>
             <string>files/lib/wasm-polyfill.js</string>

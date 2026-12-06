@@ -534,7 +534,8 @@ static int start_process(NSArray<NSString *> *command, NSString *directory, Term
 
     char argv[4096];
     [Terminal convertCommand:command toArgs:argv limitSize:sizeof(argv)];
-    const char *envp = "TERM=xterm-256color\0";
+    const char *envp = generic_accessat(AT_PWD, "/etc/terminfo/x/xterm-256color-sixel", F_OK) == 0
+        ? "TERM=xterm-256color-sixel\0" : "TERM=xterm-256color\0";
     err = do_execve(command[0].UTF8String, command.count, argv, envp);
     if (err < 0)
         return err;
