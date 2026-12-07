@@ -399,8 +399,7 @@ static void mount_documents(void) {
     NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
     log_keep([caches stringByAppendingPathComponent:@"dmesg.log"].fileSystemRepresentation,
              [caches stringByAppendingPathComponent:@"dmesg.previous.log"].fileSystemRepresentation);
-    // Before any keyboard is up: UIKit's input switcher menu, shown as a HUD,
-    // crashed on the keyboard it last popped up over (KeyboardMenuFix.m)
+    // Install the input switcher fixes before UIKit first shows the keyboard.
     KeyboardMenuFixInstall();
     // Before anything starts the JIT (BuiltinJIT.shared does, the boot does):
     // a debugger iSH is launched under makes the code region as it starts

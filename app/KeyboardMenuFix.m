@@ -61,7 +61,101 @@ static void ShowAsHUD(UIView *menu, SEL cmd, CGPoint location, UIView *inputView
     originalShowAsHUD(menu, cmd, location, inputView, touchBegan);
 }
 
+// On iOS 27.2.1 (build 888), removing a keyboard in Settings left index 3
+// in the two-row Caps Lock HUD after its item list shrank to three. UIKit
+// rebuilds the items in shouldShow, but selects the input mode after show
+// has already asked the table for the titles at the cached indices.
+@protocol ISHFastSwitchMenu
+- (BOOL)shouldShow;
+- (BOOL)showingCapsLockSwitcher;
+- (void)setShowingCapsLockSwitcher:(BOOL)showing;
+- (NSString *)defaultInputMode;
+- (NSUInteger)defaultSelectedIndex;
+- (NSInteger)indexForSelectedFastSwitchMode;
+- (NSInteger)indexForUnselectedFastSwitchMode;
+- (UITableView *)table;
+- (void)highlightRow:(NSUInteger)row;
+- (NSInteger)_indexOfFastSwitchToggleModeForIdentifier:(NSString *)identifier;
+- (void)setIndexForSelectedFastSwitchMode:(NSInteger)index;
+- (void)setIndexForUnselectedFastSwitchMode:(NSInteger)index;
+@end
+
+static BOOL (*originalShouldShow)(id, SEL);
+static void (*originalHighlightRow)(id, SEL, NSUInteger);
+static Ivar switcherItems;
+
+static NSUInteger SwitcherItemCount(id menu) {
+    NSArray *items = object_getIvar(menu, switcherItems);
+    return items.count;
+}
+
+static BOOL SwitcherShouldShow(id<ISHFastSwitchMenu> menu, SEL cmd) {
+    BOOL show = originalShouldShow(menu, cmd);
+    if (show && [menu showingCapsLockSwitcher]) {
+        // At this point the item list is current and the table has not reloaded.
+        NSUInteger count = SwitcherItemCount(menu);
+        NSUInteger selected = [menu defaultSelectedIndex];
+        NSInteger alternate = [menu _indexOfFastSwitchToggleModeForIdentifier:[menu defaultInputMode]];
+        if (selected < count && (NSUInteger)alternate < count && selected != (NSUInteger)alternate) {
+            [menu setIndexForSelectedFastSwitchMode:(NSInteger)selected];
+            [menu setIndexForUnselectedFastSwitchMode:alternate];
+        } else {
+            // UIKit's identifier lookup returns the item count for a missing mode.
+            // Present its full keyboard list for this invocation.
+            [menu setShowingCapsLockSwitcher:NO];
+        }
+    }
+    return show;
+}
+
+static void SwitcherHighlightRow(id<ISHFastSwitchMenu> menu, SEL cmd, NSUInteger row) {
+    NSUInteger count = SwitcherItemCount(menu);
+    if ([menu showingCapsLockSwitcher] &&
+        ((NSUInteger)[menu indexForSelectedFastSwitchMode] >= count ||
+         (NSUInteger)[menu indexForUnselectedFastSwitchMode] >= count)) {
+        // selectRowForInputMode: can write a new pair after show. Change the
+        // table's data source back to the full list before it reloads a section.
+        [menu setShowingCapsLockSwitcher:NO];
+        [[menu table] reloadData];
+    }
+    if (row < count)
+        originalHighlightRow(menu, cmd, row);
+}
+
+static void InstallFastSwitchFix(void) {
+    Class menuClass = NSClassFromString(@"UIInputSwitcherView");
+    switcherItems = class_getInstanceVariable(menuClass, "m_inputSwitcherItems");
+    if (switcherItems == NULL || strcmp(ivar_getTypeEncoding(switcherItems), "@\"NSArray\"") != 0) {
+        printk("keyboard menu: fast switch fix skipped, unexpected m_inputSwitcherItems type\n");
+        return;
+    }
+
+    unsigned count;
+    struct objc_method_description *methods = protocol_copyMethodDescriptionList(@protocol(ISHFastSwitchMenu), YES, YES, &count);
+    for (unsigned i = 0; i < count; i++) {
+        Method method = class_getInstanceMethod(menuClass, methods[i].name);
+        if (method == NULL || strcmp(method_getTypeEncoding(method), methods[i].types) != 0) {
+            printk("keyboard menu: fast switch fix skipped, unexpected signature for %s\n", sel_getName(methods[i].name));
+            free(methods);
+            return;
+        }
+    }
+    free(methods);
+    SEL selector = @selector(shouldShow);
+    Method method = class_getInstanceMethod(menuClass, selector);
+    originalShouldShow = (BOOL (*)(id, SEL))method_getImplementation(method);
+    class_replaceMethod(menuClass, selector, (IMP)SwitcherShouldShow, method_getTypeEncoding(method));
+
+    // highlightRow: is inherited. Override it only on the input switcher.
+    selector = @selector(highlightRow:);
+    method = class_getInstanceMethod(menuClass, selector);
+    originalHighlightRow = (void (*)(id, SEL, NSUInteger))method_getImplementation(method);
+    class_replaceMethod(menuClass, selector, (IMP)SwitcherHighlightRow, method_getTypeEncoding(method));
+}
+
 void KeyboardMenuFixInstall(void) {
+    InstallFastSwitchFix();
+
     Class menuClass = NSClassFromString(@"UIKeyboardMenuView");
     Method show = class_getInstanceMethod(menuClass, sel_registerName(kShowSelector));
     Ivar layout = class_getInstanceVariable(menuClass, "_layout");
