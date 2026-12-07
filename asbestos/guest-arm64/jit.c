@@ -154,7 +154,6 @@ static _Atomic uint64_t st_ss_calls, st_ss_rets;   // calls made with a host bl,
 #define REGION_MB_DEFAULT 128u   // one arena, whole
 #define REGION_MB_MAX 4096u
 #define ARENA_MB_MAX 128u
-#define ARENAS_MAX 32u   // fiber_block's jit_arenas has a bit for each
 #define EVICT_AHEAD(arena) ((arena) / 8)
 static uint8_t *region;   // executable view
 static intptr_t rw_delta; // writable view - executable view
@@ -171,11 +170,12 @@ static _Atomic size_t region_used;
 static _Atomic bool region_full;   // an allocation failed: what came after runs as gadgets
 // Whether an arena may have code: it was allocated in since it was last
 // evicted, or since the region was flushed (the first one then)
-static _Atomic bool arena_held[ARENAS_MAX];
+static _Atomic bool arena_held[JIT_MAX_ARENAS];
 // The arena to evict, -1 none: the one after the arena in use, asked for by
 // region_alloc() as that one nears its end, done by asbestos_jit_flush()
 static _Atomic int evict_wanted = -1;
-static _Atomic uint64_t st_evictions;
+static _Atomic uint64_t st_evictions, st_evict_ticks, st_evict_max_ticks;
+static uint64_t eviction_started;   // exclusive to the thread that claimed this eviction
 // make_arena_stubs(): allocations in the arena stub_arena (-1: none) from its
 // start, at stub_used
 static int stub_arena = -1;
@@ -708,7 +708,7 @@ enum {
 // arena it is placed in. stubs[] are the first arena's: whether there are
 // any (emit_chain_ex()), and what a recording's header has (it uses that
 // arena alone).
-static uintptr_t arena_stubs[ARENAS_MAX][NSTUBS];
+static uintptr_t arena_stubs[JIT_MAX_ARENAS][NSTUBS];
 // What STUB_GENERIC loads from when the successor x9 names is not the one the
 // running translation expects (make_stubs()): no page of the host's (iOS
 // keeps the low 4 GB unmapped), so the load faults with x8 and the address
@@ -4396,25 +4396,23 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
     if (mod < 0 || !a || !U->n || !one_mapping(U, mod, base))
         return JIT_GADGETS;
     bool images_only = flag(&aot_only);
-    // This process's own translations need a context with room for CTX_MAX
-    // indices (8MB of address space, per module mapping of every guest
-    // process, all in this one host process): not made when only images run.
-    struct jit_ctx *ctx = NULL;
-    if (!images_only && !(ctx = ctx_get(a, mod, base, NULL)))
-        return JIT_GADGETS;
     unsigned nkey = reg_key(b, U, mod, off, key);
-    // for the registry (images are found by offset; aot_lookup() hashes for its memo)
-    uint64_t h2 = 0, h = images_only ? 0 : reg_hash(key, nkey, &h2);
+    // Hot blocks have already missed their image. Anonymous code has base
+    // zero and normally has no image. Hash these outside the registry lock;
+    // a zero-base mapping is still eligible for the usual image lookup.
+    bool hash_ready = !images_only && (hot || base == 0 || !aot_nimages);
+    uint64_t h2 = 0, h = hash_ready ? reg_hash(key, nkey, &h2) : 0;
     pthread_mutex_lock(&reg_lock);
     const struct aot_module *img = hot ? NULL : mod_image(mod);
     struct aot_place place = {a, mod, base, NULL, NULL};
     uint64_t dbase = base;
     bool fixed = false;
-    uint64_t t0 = jit_ticks();
-    const struct aot_trans *at = img && !aot_off ? aot_lookup(mod, b, U, key, nkey, &place, off, &img, &dbase, &fixed)
-                                                 : NULL;
-    if (img)
+    const struct aot_trans *at = NULL;
+    if (img && !aot_off) {
+        uint64_t t0 = jit_ticks();
+        at = aot_lookup(mod, b, U, key, nkey, &place, off, &img, &dbase, &fixed);
         atomic_fetch_add_explicit(&st_find_ticks, jit_ticks() - t0, memory_order_relaxed);
+    }
     if (!hot && (unsigned) mod < mod_next_cap)
         mod_blocks[mod]++;
     if (at) {
@@ -4448,13 +4446,13 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
         pthread_mutex_unlock(&reg_lock);
         return hot || jit_hot_runs == 0 ? JIT_GADGETS : JIT_LATER;
     }
-    // Recording translates only the recorded module: the others' code would
-    // only take room in the code region (once it is full nothing more is
-    // translated, so nothing more recorded) and their blocks run as gadgets.
     if (rec_file && !rec_module(mod)) {
         pthread_mutex_unlock(&reg_lock);
         return JIT_GADGETS;
     }
+
+    if (!hash_ready)
+        h = reg_hash(key, nkey, &h2);
     if (!reg_table)
         reg_table = calloc(REG_BUCKETS, sizeof(*reg_table));
     struct reg_entry *r = reg_table ? reg_table[h & (REG_BUCKETS - 1)] : NULL;
@@ -4466,20 +4464,27 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
         pthread_mutex_unlock(&reg_lock);
         return JIT_LATER;
     }
-    unsigned idx = 0;
-    if (!r && reg_table) {
-        bool fit = mod_tables_fit(mod);
-        idx = fit ? idx_take(mod) : CTX_MAX;
-        if (fit && idx >= CTX_MAX)
-            idx_ran_out();
-    }
+    bool have_registry = reg_table != NULL;
     pthread_mutex_unlock(&reg_lock);
+    if (!have_registry)
+        return JIT_GADGETS;
+
+    // The dynamic context is only needed to install or emit a translation.
+    struct jit_ctx *ctx = ctx_get(a, mod, base, NULL);
+    if (!ctx)
+        return JIT_GADGETS;
     if (r) {
         bool native = reg_install(b, ctx, r);
         atomic_fetch_add_explicit(&st_shared, 1, memory_order_relaxed);
         return native ? JIT_NATIVE : JIT_GADGETS;
     }
-    if (!reg_table || idx >= CTX_MAX)
+    pthread_mutex_lock(&reg_lock);
+    bool fit = mod_tables_fit(mod);
+    unsigned idx = fit ? idx_take(mod) : CTX_MAX;
+    if (fit && idx >= CTX_MAX)
+        idx_ran_out();
+    pthread_mutex_unlock(&reg_lock);
+    if (idx >= CTX_MAX)
         return JIT_GADGETS;
     // The code may run as soon as the first segment is installed.
     e->record = rec_module(mod);
@@ -5382,6 +5387,9 @@ size_t jit_describe(char *buf, size_t size) {
             (unsigned long long) st_flushes, region_how);
     else if (region == NULL && region_how[0] != '\0')
         OUT("code region: none: %s\n", region_how);
+    if (on && !images_only && st_evictions)
+        OUT("arena eviction time (including grace periods): %.1f ms total, %.1f ms longest\n",
+            jit_ticks_ms(st_evict_ticks), jit_ticks_ms(st_evict_max_ticks));
     if (on && !images_only)
         OUT("translation indices: a module's %u all taken at %llu translations (the oldest arena but the one in "
             "use evicted then, its translations' indices free; none: the block runs as gadgets)\n", CTX_MAX,
@@ -5571,10 +5579,10 @@ static void region_config(void) {
     arena_size = (size_t) amb << 20;
     if (getenv("ISH_JIT_RECORD") != NULL && region_size > arena_size)
         region_size = arena_size;
-    if (region_size > (size_t) ARENAS_MAX * arena_size) {
-        fprintf(stderr, "⚠️  JIT: a %u MB region is more than %u arenas of %u MB: %u MB\n", mb, ARENAS_MAX, amb,
-                ARENAS_MAX * amb);
-        region_size = (size_t) ARENAS_MAX * arena_size;
+    if (region_size > (size_t) JIT_MAX_ARENAS * arena_size) {
+        fprintf(stderr, "⚠️  JIT: a %u MB region is more than %u arenas of %u MB: %u MB\n", mb, JIT_MAX_ARENAS, amb,
+                JIT_MAX_ARENAS * amb);
+        region_size = (size_t) JIT_MAX_ARENAS * arena_size;
     }
     n_arenas = (unsigned) ((region_size + arena_size - 1) / arena_size);
 }
@@ -5869,8 +5877,10 @@ int jit_flush_claim(void) {
         return JIT_FLUSH_ALL;
     // evict_wanted stays till the end: region_alloc() asks for no other
     int k = atomic_load(&evict_wanted);
-    if (k >= 0)
+    if (k >= 0) {
+        eviction_started = jit_ticks();
         return k;
+    }
     atomic_store(&flushing, false);
     return JIT_FLUSH_NONE;
 }
@@ -5958,6 +5968,10 @@ void jit_flush_end(int what) {
     } else {
         evict_arena((unsigned) what);
         atomic_store(&arena_held[what], false);
+        uint64_t elapsed = jit_ticks() - eviction_started;
+        atomic_fetch_add_explicit(&st_evict_ticks, elapsed, memory_order_relaxed);
+        if (elapsed > atomic_load_explicit(&st_evict_max_ticks, memory_order_relaxed))
+            atomic_store_explicit(&st_evict_max_ticks, elapsed, memory_order_relaxed);
         atomic_fetch_add(&st_evictions, 1);
     }
     atomic_store(&evict_wanted, -1);

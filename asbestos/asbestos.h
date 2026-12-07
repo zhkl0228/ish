@@ -5,6 +5,8 @@
 #include "util/list.h"
 #include "util/sync.h"
 
+#define JIT_MAX_ARENAS 32u  // one bit per arena in fiber_block.jit_arenas
+
 #define FIBER_INITIAL_HASH_SIZE (1 << 10)
 #define FIBER_CACHE_SIZE (1 << 12)  // 4096 entries
 #define FIBER_PAGE_HASH_SIZE (1 << 14)  // ~4-5 blocks per bucket on big programs; invalidation walks a bucket
@@ -59,6 +61,7 @@ struct asbestos {
 #ifdef ISH_JIT
     void *jit_ctxs;             // guest-arm64/jit.c: per-module contexts of this address space
     struct list jit_all;        // in asbestos.c's list of every asbestos, for a flush of the code region
+    struct list arena_blocks[JIT_MAX_ARENAS + 1]; // last list: blocks spanning multiple arenas
 #endif
     // When a thread last left translated code (cpu_run_to_interrupt), in ms
     // of CLOCK_MONOTONIC: how long the address space has been idle, for
@@ -120,8 +123,13 @@ struct fiber_block {
     struct list page[2];
     // links for jumps_from
     struct list jumps_from_links[2];
-    // links for free list
-    struct list jetsam;
+    // A live block can be indexed by its arena until it moves to the free list.
+    union {
+        struct list jetsam;
+#ifdef ISH_JIT
+        struct list arena_link;
+#endif
+    };
     bool is_jetsam;
     // What code it was translated from (mmu_code_tag, of both its pages): 0,
     // the address space's own; CODE_TAG_EARLY, what all using its asbestos

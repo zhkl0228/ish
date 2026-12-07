@@ -78,17 +78,16 @@ static unsigned long run_resident(const struct resident_run *run) {
 // and the app's list of the busiest processes, every second (MonitorSampler)
 #define APP_RESIDENT_KEEP_NS 5000000000ull
 
-// The task's memory in pages, by walking its page table: all mapped; resident,
-// those whose bytes the host has in memory; and of them shared. Caller holds
-// task->general_lock, which keeps task->mem alive (do_exit unpublishes the mm
-// under it). Every page with bytes was resident: top's RES was its VIRT,
+// The address space's memory in pages, by walking its page table: all mapped; resident,
+// those whose bytes the host has in memory; and of them shared. The caller
+// keeps mem alive with a reference or the task's general_lock.
+// Every page with bytes was resident: top's RES was its VIRT,
 // though the host had never touched some of them, a file's pages not read, a
 // thread's stack (Claude Code's 766MB, 458MB in the host's memory, on bltx).
 // A count up to keep_ns old is taken.
-static void task_mem_pages(struct task *task, uint64_t keep_ns, unsigned long *total, unsigned long *resident,
-                           unsigned long *shared) {
+static void mem_pages(struct mem *mem, uint64_t keep_ns, unsigned long *total, unsigned long *resident,
+                      unsigned long *shared) {
     *total = *resident = *shared = 0;
-    struct mem *mem = task->mem;
     if (mem == NULL)
         return;
     struct resident_run run = {};
@@ -183,12 +182,19 @@ uint64_t ish_process_resident(int pid, uint64_t start_ticks) {
     struct task *task = process_started_at(pid, start_ticks);
     if (task == NULL)
         return 0;
-    // as /proc/<pid>/status does it, pids_lock then the task's general_lock
+    // Pin this address space across exec or exit. The page walk can then run
+    // without holding up PID lookups and process creation.
     lock(&task->general_lock);
-    unsigned long pages, resident, shared;
-    task_mem_pages(task, APP_RESIDENT_KEEP_NS, &pages, &resident, &shared);
+    struct mm *mm = task->mm;
+    if (mm != NULL)
+        mm_retain(mm);
     unlock(&task->general_lock);
     unlock(&pids_lock);
+    if (mm == NULL)
+        return 0;
+    unsigned long pages, resident, shared;
+    mem_pages(&mm->mem, APP_RESIDENT_KEEP_NS, &pages, &resident, &shared);
+    mm_release(mm);
     return (uint64_t) resident * PAGE_SIZE;
 }
 
@@ -275,7 +281,7 @@ static int proc_stat_show(struct proc_entry *entry, struct proc_data *buf, bool 
     // lock, which signal delivery takes under sighand's.
     lock(&task->general_lock);
     unsigned long pages, resident, shared;
-    task_mem_pages(task, PROC_RESIDENT_KEEP_NS, &pages, &resident, &shared);
+    mem_pages(task->mem, PROC_RESIDENT_KEEP_NS, &pages, &resident, &shared);
     // before the group's lock, which this takes
     struct rusage_ rusage = whole ? rusage_of_group(task->group) : rusage_of_thread(task);
     lock(&task->group->lock);
@@ -368,7 +374,7 @@ static int proc_pid_status_show(struct proc_entry *entry, struct proc_data *buf)
     // the page walk first, as in proc_pid_stat_show
     lock(&task->general_lock);
     unsigned long pages, resident, shared;
-    task_mem_pages(task, PROC_RESIDENT_KEEP_NS, &pages, &resident, &shared);
+    mem_pages(task->mem, PROC_RESIDENT_KEEP_NS, &pages, &resident, &shared);
     char comm[sizeof(task->comm) + 1] = "";
     strncpy(comm, task->comm, sizeof(task->comm));
     unlock(&task->general_lock);
@@ -474,7 +480,7 @@ static int proc_pid_statm_show(struct proc_entry *entry, struct proc_data *buf) 
     // while we walk it (do_exit unpublishes the mm under it); cmdline/environ
     // already did this, statm/maps/mem did not.
     lock(&task->general_lock);
-    task_mem_pages(task, PROC_RESIDENT_KEEP_NS, &total, &resident, &shared);
+    mem_pages(task->mem, PROC_RESIDENT_KEEP_NS, &total, &resident, &shared);
     unlock(&task->general_lock);
 
     // the fields with a space between them, as Linux's: there was one after

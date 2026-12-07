@@ -62,9 +62,7 @@ const NSUInteger kMonitorHistoryLength = 60;
 // The most processes counted at once
 #define MAX_PROCESSES 1024
 
-// A CPU's ticks (or all of theirs) between two readings. A CPU's counters are
-// 32 bits (natural_t), all of theirs their sum: a difference taken in 32 bits
-// is right across a wrap.
+// A core's 32-bit tick counters (natural_t) can wrap between readings.
 struct ticks_between {
     uint32_t user, system, idle;
 };
@@ -81,10 +79,7 @@ static struct ticks_between TicksBetween(struct cpu_usage last, struct cpu_usage
     // Its users that have it started (start and stop in pairs)
     unsigned _users;
     NSMutableArray<NSNumber *> *_cpuHistory;
-    // The last reading's ticks, all the CPUs' and each one's; none counted
-    // yet while _hasTicks is NO and _lastCoreCount 0
-    BOOL _hasTicks;
-    struct cpu_usage _lastTicks;
+    // Each CPU's ticks at the last successful reading.
     struct cpu_usage _lastCores[MAX_CORES];
     unsigned _lastCoreCount;
     // The blocks compiled and of them native at the last reading (none yet
@@ -209,7 +204,6 @@ static struct ticks_between TicksBetween(struct cpu_usage last, struct cpu_usage
         return;
     [_timer invalidate];
     _timer = nil;
-    _hasTicks = NO;
     _lastCoreCount = 0;
     _hasBlocks = NO;
     // The history is kept: started again (the app back in the foreground, the
@@ -225,43 +219,37 @@ static struct ticks_between TicksBetween(struct cpu_usage last, struct cpu_usage
             [self countProcesses];
         });
 
-    // No ticks at all in a second are get_cpu_usage's zeros, host_processor_info
-    // having failed (which /proc/stat shows too): not counted
-    struct cpu_usage ticks = get_cpu_usage();
-    struct ticks_between all = TicksBetween(_lastTicks, ticks);
-    uint32_t total = all.user + all.system + all.idle;
-    if (_hasTicks && total == 0) {
-        static BOOL logged;
-        if (!logged) {
-            logged = YES;
-            NSLog(@"MonitorSampler: no CPU ticks in a second (get_cpu_usage: user %llu system %llu idle %llu nice %llu, "
-                  @"host_processor_info failed?): the CPU is not counted",
-                  ticks.user_ticks, ticks.system_ticks, ticks.idle_ticks, ticks.nice_ticks);
-        }
-    }
-    reading.counted = _hasTicks && total != 0;
-    if (reading.counted) {
-        reading.cpuUser = (double) all.user / total;
-        reading.cpuSystem = (double) all.system / total;
-        reading.cpuBusy = (double) (all.user + all.system) / total;
-        [_cpuHistory addObject:@(reading.cpuBusy)];
-        if (_cpuHistory.count > kMonitorHistoryLength)
-            [_cpuHistory removeObjectAtIndex:0];
-    }
-    _lastTicks = ticks;
-    _hasTicks = YES;
-
-    // Each CPU's, the same way; the first reading has none before it
-    // (_lastCoreCount 0). A CPU with no ticks in the second did no work.
+    // One host snapshot supplies both the total and each core's bar.
     struct cpu_usage cores[MAX_CORES];
     unsigned count = get_per_cpu_usage(cores, MAX_CORES);
     NSMutableArray<NSNumber *> *coreBusy = [NSMutableArray new];
+    uint64_t user = 0, system = 0, idle = 0;
     if (count == _lastCoreCount) {
         for (unsigned i = 0; i < count; i++) {
             struct ticks_between core = TicksBetween(_lastCores[i], cores[i]);
+            user += core.user;
+            system += core.system;
+            idle += core.idle;
             uint32_t coreTotal = core.user + core.system + core.idle;
             [coreBusy addObject:@(coreTotal == 0 ? 0 : (double) (core.user + core.system) / coreTotal)];
         }
+    }
+    uint64_t total = user + system + idle;
+    if (count != 0 && count == _lastCoreCount && total == 0) {
+        static BOOL logged;
+        if (!logged) {
+            logged = YES;
+            NSLog(@"MonitorSampler: no CPU ticks elapsed between readings");
+        }
+    }
+    reading.counted = total != 0;
+    if (reading.counted) {
+        reading.cpuUser = (double) user / total;
+        reading.cpuSystem = (double) system / total;
+        reading.cpuBusy = (double) (user + system) / total;
+        [_cpuHistory addObject:@(reading.cpuBusy)];
+        if (_cpuHistory.count > kMonitorHistoryLength)
+            [_cpuHistory removeObjectAtIndex:0];
     }
     memcpy(_lastCores, cores, count * sizeof(*cores));
     _lastCoreCount = count;

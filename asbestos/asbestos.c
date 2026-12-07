@@ -424,25 +424,31 @@ static void pass_grace(void) {
         nanosleep(&ms, NULL);
 }
 
-// The blocks with native code in arena k of the code region (jit_arenas):
-// as asbestos_invalidate_all() does all
+// Called under the address space lock, when a block enters the cache with
+// native code or acquires it on promotion. AOT and gadget blocks have no bit.
+static void index_arena_block(struct asbestos *asbestos, struct fiber_block *block) {
+    uint32_t arenas = block->jit_arenas;
+    if (!arenas)
+        return;
+    unsigned index = (arenas & (arenas - 1)) ? JIT_MAX_ARENAS : (unsigned) __builtin_ctz(arenas);
+    list_init_add(&asbestos->arena_blocks[index], &block->arena_link);
+}
+
 static void asbestos_invalidate_arena(struct asbestos *asbestos, unsigned k) {
     lock(&asbestos->lock);
     bool did_invalidate = false;
-    struct fiber_block *block, *tmp;
-    for (size_t bucket = 0; bucket < FIBER_PAGE_HASH_SIZE; bucket++) {
-        for (int i = 0; i <= 1; i++) {
-            struct list *blocks = &asbestos->page_hash[bucket].blocks[i];
-            if (list_null(blocks))
+    struct list *lists[] = {&asbestos->arena_blocks[k], &asbestos->arena_blocks[JIT_MAX_ARENAS]};
+    for (unsigned i = 0; i < 2; i++) {
+        if (list_empty(lists[i]))
+            continue;
+        struct fiber_block *block, *tmp;
+        list_for_each_entry_safe(lists[i], block, tmp, arena_link) {
+            if (!(block->jit_arenas & (1u << k)))
                 continue;
-            list_for_each_entry_safe(blocks, block, tmp, page[i]) {
-                if (!(block->jit_arenas & (1u << k)))
-                    continue;
-                fiber_block_disconnect(asbestos, block);
-                block->is_jetsam = true;
-                list_add(&asbestos->jetsam, &block->jetsam);
-                did_invalidate = true;
-            }
+            fiber_block_disconnect(asbestos, block);
+            block->is_jetsam = true;
+            list_add(&asbestos->jetsam, &block->jetsam);
+            did_invalidate = true;
         }
     }
     if (did_invalidate)
@@ -728,6 +734,9 @@ static void fiber_insert(struct asbestos *asbestos, struct fiber_block *block) {
     if (asbestos->num_blocks >= asbestos->hash_size * 2)
         fiber_resize_hash(asbestos, asbestos->hash_size * 2);
 
+#ifdef ISH_JIT
+    index_arena_block(asbestos, block);
+#endif
     fiber_hash_add(&asbestos->hash[fiber_hash(block->addr, asbestos->hash_size)], &block->chain);
     list_init_add(blocks_list(asbestos, PAGE(block->addr), 0), &block->page[0]);
     if (PAGE(block->addr) != PAGE(block->end_addr))
@@ -1027,7 +1036,11 @@ static void fiber_block_hot(struct asbestos *asbestos, struct tlb *tlb, addr_t i
     }
     // compiled for its units only: never in the cache, nor translated
     free(again);
-    if (!same || !jit_block_hot(block, units))
+    if (!same)
+        return;
+    bool native = jit_block_hot(block, units);
+    index_arena_block(asbestos, block);
+    if (!native)
         return;
     for (int i = 0; i <= 1; i++) {
         if (block->jump_ip[i] == NULL)
@@ -1072,6 +1085,10 @@ static void fiber_block_hot(struct asbestos *asbestos, struct tlb *tlb, addr_t i
 // thread may be executing it.
 static void fiber_block_disconnect(struct asbestos *asbestos, struct fiber_block *block) {
     if (asbestos != NULL) {
+#ifdef ISH_JIT
+        if (block->jit_arenas)
+            list_remove(&block->arena_link);
+#endif
         asbestos->mem_used -= block->used;
         asbestos->num_blocks--;
         atomic_fetch_sub_explicit(&st_fiber_blocks, 1, memory_order_relaxed);
