@@ -87,7 +87,9 @@ void jit_step_end(struct jit_units *units, const struct jit_step *step,
 // translation, or one of its own), gadgets for good, or gadgets till it is hot
 // (JIT_LATER: fiber_block_compile puts gadget_jit_count at its code[0])
 enum jit_outcome { JIT_GADGETS, JIT_NATIVE, JIT_LATER };
-enum jit_outcome jit_block(struct fiber_block *block, struct jit_units *units);
+enum jit_outcome jit_block(const struct gen_state *decoded, struct jit_units *units);
+// An exact zsh AOT block in a fresh context, or NULL to decode normally.
+struct fiber_block *jit_restore_shell_block(addr_t ip, struct tlb *tlb);
 // Hot translation. A block no image and no translation of another's had is
 // translated only once it has run jit_hot_runs times (gadget_jit_count): code
 // run once or twice, as a program's start, takes no room in the code region,

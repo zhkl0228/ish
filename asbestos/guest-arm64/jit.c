@@ -45,6 +45,7 @@
 #include "emu/tlb.h"
 #include "kernel/fs.h"
 #include "kernel/memory.h"
+#include "kernel/mm.h"
 #include "cpu-offsets.h"
 
 // A signal context's registers (as host_fault.c reads them)
@@ -73,6 +74,7 @@ static bool ss_off;       // ISH_JIT_SS=0: calls and returns without the frame's
 static bool simd_on;      // ISH_JIT_SIMD=0: leave SIMD/FP instructions to the gadgets
 static bool pin_on;       // ISH_JIT_PIN=0: no guest registers pinned in host registers
 static bool pic_on;       // ISH_JIT_PIC=1: position-independent code (see "PIC" below)
+static bool cm_on;        // collect a native code map
 static bool aot_only;     // ISH_JIT_AOT_ONLY=1: install AOT translations, translate nothing
                           // (what a build without the JIT would run)
 static bool aot_only_forced;   // by ISH_JIT_AOT_ONLY=1, not by having no code region
@@ -1292,8 +1294,24 @@ static uint32_t remap(struct em *e, uint32_t x, int kd, int kn, int km, int ka, 
 
 // The TLB lookup's first word (access_exit() knows a full lookup by it) and
 // the words of tlb_check() before its b.hi
-#define TLB_LOOKUP_FIRST (0xD34C6000u | (T_A << 5) | T_I)   // ubfx x10, x9, #12, #13
-#define TLB_CHECK_WORDS 7
+#define TLB_LOOKUP_FIRST (0xCA400000u | (T_A << 16) | (13u << 10) | (T_A << 5) | T_I)  // eor x10, x9, x9, lsr #13
+#define TLB_CHECK_WORDS 6
+#define TLB_RANGE_SUB (0xCB000000u | (T_P << 16) | (T_A << 5) | T_P)   // sub x8, x9, x8
+
+_Static_assert(PAGE_BITS == 12 && TLB_BITS == 13 && offsetof(struct tlb_entry, page) == 0 && offsetof(struct tlb_entry, data_minus_addr) == 8 &&
+               offsetof(struct tlb_entry, page_if_writable) == 16 && sizeof(struct tlb_entry) == 32,
+               "ARM64 TLB pair layout");
+
+static uint32_t tlb_pair(bool write) {
+    // Read: ldp x8, x11, [x10]. Write: ldp x11, x8, [x10, #8].
+    return 0xA9400000u | (T_I << 5) | (write ? (1u << 15) | (T_P << 10) | T_E : (T_E << 10) | T_P);
+}
+
+static void tlb_range(struct em *e, unsigned bytes, bool write) {
+    put(e, tlb_pair(write));
+    put(e, TLB_RANGE_SUB);
+    put(e, 0xF100001Fu | ((0x1000 - bytes) << 10) | (T_P << 5));   // cmp x8, #(0x1000-bytes)
+}
 
 // x10 = the TLB entry of guest address x9, and the check of x9 against its
 // page (page_if_writable for a write): hi when the access is not all in it.
@@ -1303,20 +1321,16 @@ static void tlb_check(struct em *e, unsigned bytes, bool write) {
     // set (a tag) fails the page check below and goes to the stub, whose
     // gadget takes it, and one that passes has none, so the add gives the
     // host address the masked one did. The index uses bits 12 and up.
-    put(e, TLB_LOOKUP_FIRST);                                  // ubfx x10, x9, #12, #13
-    put(e, 0xCA400000u | (T_A << 16) | (25u << 10) | (T_I << 5) | T_I);  // eor x10, x10, x9, lsr #25
-    put(e, 0x12003000u | (T_I << 5) | T_I);                    // and w10, w10, #0x1fff
+    put(e, TLB_LOOKUP_FIRST);
+    put(e, 0xD34C6000u | (T_I << 5) | T_I);                    // ubfx x10, x10, #12, #13
     put(e, 0x8B000000u | (T_I << 16) | (5u << 10) | (2u << 5) | T_I);    // add x10, x2, x10, lsl #5
-    unsigned pg = write ? offsetof(struct tlb_entry, page_if_writable) : offsetof(struct tlb_entry, page);
-    put(e, 0xF9400000u | ((pg / 8) << 10) | (T_I << 5) | T_E); // ldr x11, [x10, #page]
     // One check for "this page" and "does not cross it": x9 - page <=
     // 0x1000 - bytes. An empty entry's page (TLB_PAGE_EMPTY) is above every
     // 48-bit address, so it never passes. An entry of a page whose mapping
     // another thread changed is gone (mmu_tlbs_invalidate): nothing else is
     // checked, where a stale flag ORed into the address was (2 instructions,
     // 5-8% of sqlite's, python's and node's time).
-    put(e, 0xCB000000u | (T_E << 16) | (T_A << 5) | T_P);      // sub x8, x9, x11
-    put(e, 0xF100001Fu | ((0x1000 - bytes) << 10) | (T_P << 5));   // cmp x8, #(0x1000-bytes)
+    tlb_range(e, bytes, write);
 }
 
 // Look up guest address T_A, leaving data_minus_addr in T_E. Branch to
@@ -1329,8 +1343,8 @@ static void tlb_check(struct em *e, unsigned bytes, bool write) {
 // entry, and its page is checked first, without the hash (4 words: the
 // hash and the page load the hash waits for, emitted twice, took 15-31% more
 // time). If the access is not on it, the check goes to the full lookup,
-// placed out of line after the segment (finish_native()), which comes back
-// to the dma load or goes to the stub. The entry's page and dma are loaded
+// placed out of line after the segment (finish_native()), which returns with
+// the host offset or goes to the stub. The entry's page and dma are loaded
 // at the access as the full lookup's are, so an entry another thread took
 // out since fails the check alike.
 //
@@ -1353,10 +1367,7 @@ static void tlb_lookup_offset(struct em *e, unsigned bytes, bool write, unsigned
             put(e, 0xF9400000u | ((LOCAL_sp_entry / 8) << 10) | (1u << 5) | T_I);    // ldr x10, [x1, #sp_entry]
             put(e, 0x8B000000u | (T_I << 16) | (2u << 5) | T_I);                     // add x10, x2, x10
         }
-        unsigned pg = write ? offsetof(struct tlb_entry, page_if_writable) : offsetof(struct tlb_entry, page);
-        put(e, 0xF9400000u | ((pg / 8) << 10) | (T_I << 5) | T_E);            // ldr x11, [x10, #page]
-        put(e, 0xCB000000u | (T_E << 16) | (T_A << 5) | T_P);                 // sub x8, x9, x11
-        put(e, 0xF100001Fu | ((0x1000 - bytes) << 10) | (T_P << 5));          // cmp x8, #(0x1000-bytes)
+        tlb_range(e, bytes, write);
         e->slow[e->nslow].at = e->n;
         e->slow[e->nslow].spos = spos;
         e->slow[e->nslow].bytes = (uint8_t) bytes;
@@ -1369,7 +1380,6 @@ static void tlb_lookup_offset(struct em *e, unsigned bytes, bool write, unsigned
         tlb_check(e, bytes, write);
         branch_stub(e, spos, 2);                               // b.hi stub
     }
-    put(e, 0xF9400000u | ((offsetof(struct tlb_entry, data_minus_addr) / 8) << 10) | (T_I << 5) | T_E);  // ldr x11, [x10, #dma]
     e->tc_g = (int8_t) g;
 }
 
@@ -2423,7 +2433,7 @@ static void patch_here(struct em *e, unsigned at);
 // Returns the installed code, NULL if the segment could not be installed.
 static uint8_t *finish_native(struct em *e, struct fiber_block *b, uintptr_t orig_first, unsigned first_pos) {
     // The full lookups of the checks that reused an entry (tlb_lookup()):
-    // a miss there goes to the stub, a hit back to the dma load after the
+    // a miss there goes to the stub, a hit back to the access after the
     // check, an sp access's with its entry kept in sp_entry first
     for (unsigned i = 0; i < e->nslow; i++) {
         patch_here(e, e->slow[i].at);
@@ -2433,7 +2443,7 @@ static uint8_t *finish_native(struct em *e, struct fiber_block *b, uintptr_t ori
             put(e, 0xCB000000u | (2u << 16) | (T_I << 5) | T_P);                       // sub x8, x10, x2
             put(e, 0xF9000000u | ((LOCAL_sp_entry / 8) << 10) | (1u << 5) | T_P);      // str x8, [x1, #sp_entry]
         }
-        put(e, ENC_B(4 * ((int64_t) e->slow[i].at + 1 - (int64_t) e->n)));   // b <the dma load>
+        put(e, ENC_B(4 * ((int64_t) e->slow[i].at + 1 - (int64_t) e->n)));   // b <the access>
     }
     // one stub per distinct stream position
     unsigned stub_pos[256], stub_at[256], ns = 0;
@@ -3855,7 +3865,7 @@ void ish_aot_register(const struct aot_module *m) {
 
 // Bump whenever the code emitted for some guest instruction, stub or exit
 // changes: images made before would still pass every other check.
-#define JIT_CODE_VERSION 26
+#define JIT_CODE_VERSION 27
 
 // Everything the emitted code bakes in besides the gadgets it names: the
 // conventions, the struct layouts it loads from and the TLB / block cache
@@ -4337,6 +4347,134 @@ static bool aot_install(struct fiber_block *b, struct jit_ctx *ctx, const struct
     return true;
 }
 
+// Repeated zsh execs install thousands of identical blocks from zsh and its
+// interpreter. Cache only contiguous, single-page blocks from an exact image.
+// The stream contains guest addresses, so its key includes the absolute PC.
+// Published entries are immutable and contain no per-address-space pointers.
+struct shell_block {
+    addr_t pc;
+    const struct aot_module *image;
+    const struct aot_trans *trans;
+    int mod;
+    unsigned size, guest_bytes, jump[2], self;
+    unsigned long code[];   // followed by the decoded guest bytes
+};
+
+struct shell_slot {
+    _Atomic(struct shell_block *) block;
+    addr_t seen_pc;
+    uint64_t seen_mm;
+};
+static struct shell_slot shell_slots[1 << 14];
+#define SHELL_CACHE_BYTES (4u * 1024 * 1024)
+static size_t shell_bytes;   // reg_lock, including variable-length streams
+static _Atomic uint64_t st_shell_reused;
+
+static struct shell_slot *shell_slot(addr_t pc) {
+    uint64_t hash = ((pc >> 2) ^ (pc >> 29)) * UINT64_C(0x9e3779b97f4a7c15);
+    return &shell_slots[hash >> 50];
+}
+
+static bool shell_code_page(struct mem *mem, addr_t ip) {
+    struct pt_entry *pt = mem_pt(mem, PAGE(ip));
+    return pt && pt->data->fd && (pt->flags & (P_EXEC | P_WRITE | P_SHARED | P_ANONYMOUS)) == P_EXEC;
+}
+
+// reg_lock held. The AOT segments are installed, but this new block has
+// never run or been chained. gen_end() will bind its self pointer and exits
+// to each new block. Save exactly the guest words that the decoder consumed.
+static void remember_shell_block(const struct gen_state *s, const struct jit_units *U, struct mm *mm, int mod,
+                                 const struct aot_module *img, const struct aot_trans *t) {
+    addr_t pc = s->block->addr;
+    struct shell_slot *slot = shell_slot(pc);
+    if (atomic_load_explicit(&slot->block, memory_order_relaxed) || shell_bytes >= SHELL_CACHE_BYTES ||
+            rec_file || cm_on || g_trace_highbits || img != mod_aot[mod] || !mod_same[mod] ||
+            (strcmp(img->path, "/bin/zsh") && strcmp(img->path, "/lib/ld-musl-aarch64.so.1")))
+        return;
+    if (slot->seen_pc != pc || !slot->seen_mm) {
+        slot->seen_pc = pc;
+        slot->seen_mm = mm->seq;
+        return;
+    }
+    uint32_t words[40];
+    size_t bytes = s->ip - pc;
+    if (slot->seen_mm == mm->seq || !bytes || bytes > sizeof(words) || PGOFFSET(pc) + bytes > PAGE_SIZE ||
+            s->b_follow_depth || !shell_code_page(&mm->mem, pc))
+        return;
+    unsigned n = 0;
+    for (unsigned i = 0; i < U->n; i++) {
+        const struct jit_unit *u = &U->u[i];
+        if (!u->n || u->pc != pc + 4 * n || 4 * (n + u->n) > bytes)
+            return;
+        memcpy(words + n, u->w, 4 * u->n);
+        n += u->n;
+    }
+    // A terminating branch never peeks beyond the bytes we will compare.
+    if (4 * n != bytes || !U->u[U->n - 1].last || arm64_classify_insn(words[n - 1]) != INSN_BRANCH)
+        return;
+    size_t code_bytes = s->size * sizeof(unsigned long);
+    size_t total = sizeof(struct shell_block) + code_bytes + bytes;
+    if (total > SHELL_CACHE_BYTES - shell_bytes)
+        return;
+    struct shell_block *entry = malloc(total);
+    if (!entry)
+        return;
+    *entry = (struct shell_block) { .pc = pc, .image = img, .trans = t, .mod = mod, .size = s->size,
+        .guest_bytes = bytes, .jump = {s->jump_ip[0], s->jump_ip[1]}, .self = s->block_patch_ip };
+    memcpy(entry->code, s->block->code, code_bytes);
+    if (entry->self)
+        entry->code[entry->self] = 0;
+    memcpy(entry->code + entry->size, words, bytes);
+    shell_bytes += total;
+    atomic_store_explicit(&slot->block, entry, memory_order_release);
+}
+
+static void count_decided(enum jit_outcome outcome);
+
+struct fiber_block *jit_restore_shell_block(addr_t ip, struct tlb *tlb) {
+    if (!pic_on || !aot_nimages || aot_off || cm_on || rec_file || g_trace_highbits)
+        return NULL;
+    struct shell_block *entry = atomic_load_explicit(&shell_slot(ip)->block, memory_order_acquire);
+    if (!entry || entry->pc != ip || !shell_code_page(container_of(tlb->mmu, struct mem, mmu), ip))
+        return NULL;
+    uint64_t off, base;
+    cm_tlb = tlb;
+    if (jit_locate(ip, &off, &base) != entry->mod || off != entry->trans->off)
+        return NULL;
+    const void *bytes = __tlb_read_ptr(tlb, ip);
+    if (!bytes || memcmp(bytes, entry->code + entry->size, entry->guest_bytes))
+        return NULL;
+    uint64_t t0 = jit_ticks();
+    struct jit_ctx *ctx = ctx_get(tlb->mmu->asbestos, entry->mod, base, entry->image);
+    if (!ctx)
+        return NULL;
+    size_t code_bytes = entry->size * sizeof(unsigned long);
+    struct fiber_block *b = malloc(sizeof(*b) + code_bytes);
+    if (!b)
+        return NULL;
+    b->addr = ip;
+    b->used = entry->size;
+    jit_block_init(b);
+    memcpy(b->code, entry->code, code_bytes);
+    struct gen_state s = { .block = b, .ip = ip + entry->guest_bytes, .capacity = entry->size, .size = entry->size,
+        .jump_ip = {entry->jump[0], entry->jump[1]}, .block_patch_ip = entry->self };
+    gen_end(&s);
+    if (!aot_install(b, ctx, entry->trans, entry->image->entry_off, base)) {
+        free(b);
+        return NULL;
+    }
+    pthread_mutex_lock(&reg_lock);
+    mod_blocks[entry->mod]++;
+    mod_hits[entry->mod]++;
+    pthread_mutex_unlock(&reg_lock);
+    atomic_fetch_add_explicit(&st_blocks, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&st_aot, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&st_shell_reused, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&st_ticks, jit_ticks() - t0, memory_order_relaxed);
+    count_decided(JIT_NATIVE);
+    return b;
+}
+
 static bool in_aot_text(uintptr_t pc, const struct aot_module **img) {
     for (unsigned i = 0; i < aot_nimages; i++)
         if (pc >= (uintptr_t) aot_images[i]->text_start && pc < (uintptr_t) aot_images[i]->text_end) {
@@ -4420,7 +4558,8 @@ static const struct aot_trans *aot_lookup(int mod, const struct fiber_block *b, 
 // is 0. Hot (INT_JIT_HOT), the image was looked for as it was compiled, and it
 // is counted among its module's blocks then.
 static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_units *U, struct em *e, uint32_t *key,
-                                      bool hot) {
+                                      const struct gen_state *decoded) {
+    bool hot = decoded == NULL;
     e->record = false;
     // while a flush clears the region nothing goes into it, and nothing in it
     // is reused (it is to be written over): gadgets till hot, for after it
@@ -4475,6 +4614,9 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
         if ((unsigned) mod < mod_next_cap) {
             mod_hits[mod]++;
             mod_moved[mod] += moved;
+            struct mm *mm = MM_OF_MEM(container_of(cm_tlb->mmu, struct mem, mmu));
+            if (decoded && mm->cache_shell_aot && !moved && !fixed && dbase == base)
+                remember_shell_block(decoded, U, mm, mod, img, at);
         }
         pthread_mutex_unlock(&reg_lock);
         return JIT_NATIVE;
@@ -4583,10 +4725,11 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
 //
 // A host fault (SIGSEGV, SIGBUS) in native code. Native code reaches guest
 // memory through a checked TLB entry. The two addressing forms share this prefix:
+//   ldp   page and data_minus_addr from the TLB entry
+//   sub, cmp                            check the entire access against the page
 //   b.hi  exit                          the TLB check: a miss goes to the unit's exit (or,
 //                                       a check of the last access's entry, to the full
 //                                       lookup out of line, whose b.hi goes there)
-//   ldr   x11, [x10, #data_minus_addr]
 //   add   x9, x11, x9                   only for a base-only access
 //   ldr   xN or qN, [x1, #...]          0 to 2: registers loaded on first use
 //   a load or store at [x9] or a scalar access at [x11, x9]
@@ -4613,15 +4756,17 @@ static uintptr_t access_exit(uintptr_t pc, uintptr_t lo, uintptr_t hi) {
            ((p[-(int) k] & 0xFFC003E0u) == 0xF9400020u ||                     // ldr xN, [x1, #imm]
             (p[-(int) k] & 0xFFC003E0u) == 0x3DC00020u))                      // ldr qN, [x1, #imm]
         k++;
-    unsigned dma_back = indexed ? k : k + 1;
-    if (pc - lo < 4 * (dma_back + 1))
+    unsigned branch_back = indexed ? k : k + 1;
+    if (pc - lo < 4 * (branch_back + 3))
         return 0;
     uint32_t add = 0x8B000000u | (T_A << 16) | (T_E << 5) | T_A;
-    uint32_t dma = 0xF9400000u | ((offsetof(struct tlb_entry, data_minus_addr) / 8) << 10) | (T_I << 5) | T_E;
-    uintptr_t at = pc - 4 * (dma_back + 1);
-    uint32_t bhi = *(const uint32_t *) at;
-    if ((!indexed && p[-(int) k] != add) || p[-(int) dma_back] != dma || (bhi & 0xFF00001Fu) != 0x54000008u)
+    const uint32_t *branch = p - branch_back;
+    uint32_t bhi = *branch;
+    if ((!indexed && p[-(int) k] != add) || (bhi & 0xFF00001Fu) != 0x54000008u ||
+            (branch[-1] & 0xFFC003FFu) != (0xF100001Fu | (T_P << 5)) || branch[-2] != TLB_RANGE_SUB ||
+            (branch[-3] != tlb_pair(false) && branch[-3] != tlb_pair(true)))
         return 0;
+    uintptr_t at = (uintptr_t) branch;
     uintptr_t target = at + (uintptr_t) (4 * sext((bhi >> 5) & 0x7ffff, 19));
     // A check that reused the last access's TLB entry goes to the full
     // lookup (tlb_lookup()), whose b.hi goes to the exit
@@ -5005,7 +5150,6 @@ struct cm_module {
     uint64_t blocks, units, segments, bytes;
 };
 struct cm_segment { uint64_t code, off, pc; uint32_t words, units, insn; int mod; };
-static bool cm_on;
 static pthread_mutex_t cm_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct cm_module *cm_mods;
 static unsigned cm_nmods, cm_capmods;
@@ -5483,6 +5627,7 @@ size_t jit_describe(char *buf, size_t size) {
     // Modules that have an image: hits tell whether the module file is the
     // one the image was recorded from (no hits at all: a different version).
     pthread_mutex_lock(&reg_lock);
+    OUT("zsh AOT blocks restored: %llu, template bytes: %zu\n", (unsigned long long) st_shell_reused, shell_bytes);
     OUT("modules with an image (blocks / AOT hits / of which moved):\n");
     for (unsigned m = 0; m < mod_next_cap; m++) {
         if (!mod_aot[m])
@@ -5865,13 +6010,14 @@ static void count_decided(enum jit_outcome outcome) {
         atomic_fetch_add_explicit(&st_native_blocks, 1, memory_order_release);
 }
 
-enum jit_outcome jit_block(struct fiber_block *b, struct jit_units *U) {
+enum jit_outcome jit_block(const struct gen_state *decoded, struct jit_units *U) {
+    struct fiber_block *b = decoded->block;
     if (!U || U->n > JIT_MAX_UNITS)
         return JIT_GADGETS;
     uint64_t t0 = jit_ticks();
     if (cm_on)
         cm_block(b);
-    enum jit_outcome outcome = jit_translate(b, U, &scratch->em, scratch->key, false);
+    enum jit_outcome outcome = jit_translate(b, U, &scratch->em, scratch->key, decoded);
     atomic_fetch_add_explicit(&st_ticks, jit_ticks() - t0, memory_order_relaxed);
     atomic_fetch_add_explicit(&st_blocks, 1, memory_order_relaxed);
     if (outcome == JIT_LATER)
@@ -5885,7 +6031,7 @@ bool jit_block_hot(struct fiber_block *b, struct jit_units *U) {
     if (!U || U->n > JIT_MAX_UNITS)
         return false;
     uint64_t t0 = jit_ticks();
-    enum jit_outcome outcome = jit_translate(b, U, &scratch->em, scratch->key, true);
+    enum jit_outcome outcome = jit_translate(b, U, &scratch->em, scratch->key, NULL);
     atomic_fetch_add_explicit(&st_ticks, jit_ticks() - t0, memory_order_relaxed);
     atomic_fetch_add_explicit(&st_hot, 1, memory_order_relaxed);
     if (outcome == JIT_NATIVE)

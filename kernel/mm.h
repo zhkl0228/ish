@@ -175,6 +175,7 @@ struct mm {
     struct fd *exefile;
     // ISH_PRIVATE_PROXY: keep this executable's proxy out of other programs.
     bool private_proxy;
+    bool cache_shell_aot;   // zsh execs reuse decoded blocks of their exact images
 
     // Main executable load bias + entry point (ARM64 only — used to
     // precisely identify V8's self-abort BRK site in node at signal time).

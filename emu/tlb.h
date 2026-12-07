@@ -7,8 +7,9 @@
 
 struct tlb_entry {
     page_t page;
-    page_t page_if_writable;
+    // Either page tag and the host offset can be fetched with one ARM64 LDP.
     uintptr_t data_minus_addr;
+    page_t page_if_writable;
     // Coherence generation: snapshot of mmu->changes when this entry was
     // populated. Used to detect a stale entry whose page was remapped
     // (CoW/mmap/munmap) by another thread while this thread was mid-block.

@@ -15,6 +15,7 @@
 #include "emu/interrupt.h"
 #include "emu/tlb.h"
 #include "kernel/memory.h"
+#include "kernel/mm.h"
 #include "util/list.h"
 #include "util/signpost.h"
 #include "kernel/native_offload.h"
@@ -805,29 +806,36 @@ static struct fiber_block *fiber_block_compile_units(addr_t ip, struct tlb *tlb,
     ISH_SIGNPOST_SCOPE_BEGIN(jit, "block_compile", _bc_spid);
     struct gen_state state;
     TRACE("%d %08x --- compiling:\n", current_pid(), ip);
+    prebuilt_fn spec = native_offload_prebuilt_active() ? native_offload_prebuilt_lookup(ip) : NULL;
+#ifdef ISH_JIT
+    struct jit_units *jit_units = spec ? NULL : jit_units_begin();
+    if (jit_units && !units && MM_OF_MEM(container_of(tlb->mmu, struct mem, mmu))->cache_shell_aot) {
+        struct fiber_block *cached = jit_restore_shell_block(ip, tlb);
+        if (cached) {
+            ISH_SIGNPOST_SCOPE_END(jit, "block_compile", _bc_spid);
+            return cached;
+        }
+    }
+#endif
     if (!gen_start(ip, &state))
         return NULL;
     // Pre-built gadget offload (ARM64 only): if a native spec_fn is registered for
     // this function entry, emit one prebuilt gadget covering the whole function
     // instead of the normal gadget stream. Lossless: no registration → normal
     // compile. State stays in guest semantics (spec_fn only touches cpu/tlb).
-    if (native_offload_prebuilt_active()) {
-        prebuilt_fn spec = native_offload_prebuilt_lookup(ip);
-        if (spec != NULL) {
-            gen_prebuilt_block(&state, (void *) spec);
-            if (state.oom) {  // see the OOM note at the tail of this function
-                free(state.block);
-                ISH_SIGNPOST_SCOPE_END(jit, "block_compile", _bc_spid);
-                return NULL;
-            }
-            gen_end(&state);
-            state.block->used = state.capacity;
+    if (spec != NULL) {
+        gen_prebuilt_block(&state, (void *) spec);
+        if (state.oom) {  // see the OOM note at the tail of this function
+            free(state.block);
             ISH_SIGNPOST_SCOPE_END(jit, "block_compile", _bc_spid);
-            return state.block;
+            return NULL;
         }
+        gen_end(&state);
+        state.block->used = state.capacity;
+        ISH_SIGNPOST_SCOPE_END(jit, "block_compile", _bc_spid);
+        return state.block;
     }
 #ifdef ISH_JIT
-    struct jit_units *jit_units = jit_units_begin();
     state.units = jit_units != NULL;
 #endif
     while (true) {
@@ -871,7 +879,7 @@ static struct fiber_block *fiber_block_compile_units(addr_t ip, struct tlb *tlb,
 #ifdef ISH_JIT
     if (units != NULL) {
         *units = jit_units;
-    } else if (jit_block(state.block, jit_units) == JIT_LATER) {
+    } else if (jit_block(&state, jit_units) == JIT_LATER) {
         // gadgets till it is hot: code[0] counts its runs first
         state.block->jit_first = state.block->code[0];
         state.block->code[0] = (unsigned long) gadget_jit_count;

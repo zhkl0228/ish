@@ -245,6 +245,8 @@ static int elf_exec(struct fd *fd, const char *file, struct exec_args argv, stru
     write_wrlock(&current->mem->lock);
 
     current->mm->exefile = fd_retain(fd);
+    const char *leaf = strrchr(file, '/');
+    current->mm->cache_shell_aot = strcmp(leaf ? leaf + 1 : file, "zsh") == 0;
 
     addr_t load_addr = 0; // used for AX_PHDR
     bool load_addr_set = false;
