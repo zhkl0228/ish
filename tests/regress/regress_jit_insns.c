@@ -237,6 +237,13 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("SIMD", 1, 0, 0, "uqsub d1, d2, d3")                                                        \
     X("SIMD", 1, 0, 0, "aese v0.16b, v1.16b")                                                     \
     X("SIMD", 1, 0, 0, "aesmc v2.16b, v3.16b")                                                    \
+    X("GPR destinations", 1, 0, 0, "movk x12, #0xabcd, lsl #32")                                   \
+    X("GPR destinations", 1, 0, 0, "bfi x12, x10, #12, #8")                                        \
+    X("GPR destinations", 1, 0, 0, "add w12, w11, w12")                                            \
+    X("GPR destinations", 2, 16, 0, "mov x11, x16\n ldr x11, [x11]")                               \
+    X("GPR destinations", 2, 16, 0, "strh w10, [x16, #2]\n ldrsh x14, [x16, #2]!")                 \
+    X("GPR destinations", 1, 16, 0, "ldp w10, w11, [x16], #8")                                     \
+    X("GPR destinations", 2, 16, 0, "mov w12, #4\n ldrb w12, [x16, w12, uxtw]")                    \
     X("multiply-add, no register pinned", 1, 0, 0, "umaddl x13, w15, w16, x8")                    \
     X("multiply-add, no register pinned", 1, 0, 0, "msub w14, w11, w10, w13")                     \
     X("multiply-add, no register pinned", 1, 0, 0, "madd x8, x9, x10, x11")                       \

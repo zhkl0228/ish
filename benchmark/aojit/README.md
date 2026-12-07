@@ -38,16 +38,15 @@ Inputs (JSON, logs, images, certificates, the 10 MB scp file) are generated in t
 
 What the app's users run most has a list of its own: Java and Maven (`libjvm.so`), Kimi Code
 (`/usr/bin/node`), Claude Code (`claude.exe`, a Bun executable) and musl under all of them, and
-what their sessions run most, bash, python3 (`libpython3`), busybox, ssh and libcrypto. Their workloads are `guest/java`,
-`guest/kimi`, `guest/claude` and `guest/app` (musl, bash, python3); the agent CLIs answer through a
+the default login shell zsh, python3 (`libpython3`), busybox, ssh and libcrypto. Their workloads
+are `guest/java`, `guest/kimi`, `guest/claude` and `guest/app` (musl, zsh, python3). The agent CLIs answer through a
 model API of their own in the guest (`guest/llm/mock_llm.py`, OpenAI's chat completions and
 Anthropic's messages), so no account or network is needed for them. A `[session]` prompt has it
 call tools, as a coding session does (`guest/claude/claude_session.sh`: git, grep, find, sed and
-unittest through Bash, and Claude Code's own Glob and Grep). What a session starts besides
-claude.exe chose the extra images: by translations (ISH_JIT_MAP), python3, git and bash; recorded
-and timed, bash's and python3's workloads were 2.3 and 4.2 times faster with their images and git's
-no faster (its time is its processes' start and the file system), so git has none. Claude Code's
-workload (`guest/claude/claude_image.sh`) is print mode (`claude_train.sh`), the session, and a long
+unittest through Bash, and Claude Code's own Glob and Grep). The zsh workload runs login shells,
+shell scripts and an interactive session with command history and filename completion. Earlier
+measurements of the Bash and Python images sped up their workloads by 2.3 and 4.2 times.
+Claude Code's workload (`guest/claude/claude_image.sh`) is print mode (`claude_train.sh`), the session, and a long
 session (`claude_long.sh`): resumed on the interactive screen, which `guest/claude/screen.py` drives in
 a pseudo-terminal (tools with the screen asking to allow an edit, a subagent, thinking, a long
 markdown answer, `/compact`), and a fresh screen's prompt. The app runs with no executable memory,

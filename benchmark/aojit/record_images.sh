@@ -22,26 +22,36 @@ names=${*:-$(python3 -c "import json; print(' '.join(json.load(open('$list'))['i
 rec() {
     name=$1
     set -- $(python3 -c "import json; i = json.load(open('$list'))['images']['$name']; print(i['module'], i['workload'])")
-    RECORDING="$out/rec/$name.jsonl" sh "$record" "$ish" "$rootfs" "/tmp/aojit/$2" "$out/aot_$name.S" "$1" 2>&1 |
-        grep -E "✅|❌|⚠️|^   " | sed "s/^/[$name] /" | cut -c1-230
+    log="$out/rec/$name.gen.log"
+    status=0
+    RECORDING="$out/rec/$name.jsonl" sh "$record" "$ish" "$rootfs" "/tmp/aojit/$2" "$out/aot_$name.S" "$1" > "$log" 2>&1 || status=$?
+    grep -E "✅|❌|⚠️|^   " "$log" | sed "s/^/[$name] /" | cut -c1-230
+    [ "$status" -eq 0 ] || return "$status"
     [ "$IOS" = 1 ] || return 0
-    # not when record.sh made no image (its status is lost in the pipe)
-    [ "$out/aot_$name.S" -nt "$out/rec/$name.jsonl" ] || return 0
     if [ "$(uname -s)" = Darwin ]; then
-        xcrun -sdk iphoneos clang -target arm64-apple-ios16.0 -c -o "$out/aot_${name}_ios.o" "$out/aot_$name.S" &&
-            echo "📱 $out/aot_${name}_ios.o"
-        return 0
+        xcrun -sdk iphoneos clang -target arm64-apple-ios16.0 -c -o "$out/aot_${name}_ios.o" "$out/aot_$name.S" || return 1
+    else
+        python3 "$here/../../tools/jit_aot/gen.py" "$out/rec/$name.jsonl" "$ish" "$rootfs" "$out/aot_${name}_ios.S" \
+                --name "$(echo "$name" | tr '.-' '__')" --format macho > "$out/rec/$name.ios.log" 2>&1 ||
+            { echo "[$name] ❌ the Mach-O image failed (gen.py exited $?): $out/rec/$name.ios.log"; return 1; }
+        ${IOS_CC:-clang-20} -target arm64-apple-ios16.0 -c -o "$out/aot_${name}_ios.o" "$out/aot_${name}_ios.S" || return 1
     fi
-    python3 "$here/../../tools/jit_aot/gen.py" "$out/rec/$name.jsonl" "$ish" "$rootfs" "$out/aot_${name}_ios.S" \
-            --name "$(echo "$name" | tr '.-' '__')" --format macho > "$out/rec/$name.ios.log" 2>&1 ||
-        { echo "[$name] ❌ the Mach-O image failed (gen.py exited $?): $out/rec/$name.ios.log"; return 0; }
-    ${IOS_CC:-clang-20} -target arm64-apple-ios16.0 -c -o "$out/aot_${name}_ios.o" "$out/aot_${name}_ios.S" &&
-        echo "📱 $out/aot_${name}_ios.o"
+    echo "📱 $out/aot_${name}_ios.o"
+}
+wait_recordings() {
+    for pid in $pids; do
+        wait "$pid" || failed=1
+    done
+    pids=
 }
 n=0
+failed=0
+pids=
 for name in $names; do
     rec "$name" &
-    n=$((n + 1)); [ $((n % ${JOBS:-3})) -ne 0 ] || wait
+    pids="$pids $!"
+    n=$((n + 1)); [ $((n % ${JOBS:-3})) -ne 0 ] || wait_recordings
 done
-wait
+wait_recordings
+[ "$failed" -eq 0 ] || exit 1
 ls -la "$out"/aot_*
