@@ -1240,6 +1240,11 @@ static bool gen_peek_next_insn(struct gen_state *state, uint32_t *next_insn) {
     return tlb_read(state->tlb, state->ip, next_insn, sizeof(*next_insn));
 }
 
+static void gen_consume_next_insn(struct gen_state *state, uint32_t insn) {
+    state->fused_insn = insn;
+    state->ip += 4;
+}
+
 /*
  * Fused CMP/SUBS + B.cond gadget tables (initialized lazily)
  */
@@ -1387,7 +1392,7 @@ static int try_fuse_subs_bcond(struct gen_state *state, uint32_t sf, uint32_t rd
     init_fused_bcond_tables();
 
     // Consume the B.cond instruction
-    state->ip += 4;
+    gen_consume_next_insn(state, next_insn);
 
     int64_t offset = arm64_branch_imm19(next_insn);
     addr_t target = (state->ip - 4) + offset;
@@ -1427,7 +1432,7 @@ static int try_fuse_subs_reg_bcond(struct gen_state *state, uint32_t rd, uint32_
 
     init_fused_bcond_tables();
 
-    state->ip += 4;
+    gen_consume_next_insn(state, next_insn);
 
     int64_t offset = arm64_branch_imm19(next_insn);
     addr_t target = (state->ip - 4) + offset;
@@ -1483,7 +1488,7 @@ static int gen_dp_imm(struct gen_state *state, uint32_t insn) {
                         // Fuse: emit single gadget, consume the LDR
                         // Param 1: ldr_rt[0:4] | rd[5:9] | ldr_offset[16:31]
                         // Param 2: adrp_target (32-bit, zero-extended)
-                        state->ip += 4;
+                        gen_consume_next_insn(state, next);
                         gen(state, (unsigned long) gadget_fused_adrp_ldr64);
                         gen(state, ldr_rt | ((uint64_t)rd << 5) | ((uint64_t)ldr_offset << 16));
                         gen(state, target & 0xffffffffffffULL);
@@ -1497,7 +1502,7 @@ static int gen_dp_imm(struct gen_state *state, uint32_t insn) {
                     uint32_t add_rn = (next >> 5) & 0x1f;
                     uint32_t add_imm12 = (next >> 10) & 0xfff;
                     if (add_rn == rd && add_rd == rd) {
-                        state->ip += 4;
+                        gen_consume_next_insn(state, next);
                         gen(state, (unsigned long) gadget_fused_adrp_add);
                         gen(state, rd | ((uint64_t)add_imm12 << 8));
                         gen(state, target & 0xffffffffffffULL);

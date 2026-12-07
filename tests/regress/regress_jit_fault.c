@@ -104,6 +104,46 @@ __attribute__((noinline)) static uint64_t probe_reused(volatile uint64_t *after)
     return a + b;
 }
 
+// Both accesses write back their base only after a successful 128-bit transfer.
+__attribute__((noinline)) static volatile uint64_t *probe_vector_load(volatile uint64_t *p, uint64_t data[2]) {
+    __asm__ volatile("ldr q17, [%0], #16\n\t"
+                     "str q17, [%1]"
+                     : "+&r"(p) : "r"(data) : "v17", "memory");
+    return p;
+}
+
+__attribute__((noinline)) static volatile uint64_t *probe_vector_store(volatile uint64_t *p, uint64_t data[2]) {
+    __asm__ volatile("ldr q17, [%1]\n\t"
+                     "str q17, [%0], #16"
+                     : "+&r"(p) : "r"(data) : "v17", "memory");
+    return p;
+}
+
+static void check_vector_fault(volatile uint64_t *trap, int store) {
+    uint64_t data[2] = {0x1122334455667788, 0x123456789abcdef0};
+    volatile uint64_t *(*probe_vec)(volatile uint64_t *, uint64_t *) = store ? probe_vector_store : probe_vector_load;
+    trap[0] = data[0];
+    trap[1] = data[1];
+    for (int i = 0; i < 100; i++)
+        probe_vec(trap, data);
+    unsigned long long before = resumed, unknown = elsewhere;
+    // Change the second lane so the check also detects a lost store or load.
+    if (store)
+        data[1]++;
+    else
+        trap[1]++;
+    int armed = madvise((void *) trap, TRAP_SIZE, HOST_FAULT_TEST_ADVICE) == 0;
+    volatile uint64_t *end = probe_vec(trap, data);
+    read_jit();
+    char detail[160];
+    snprintf(detail, sizeof(detail), "armed %d, base advanced %td words, faults resumed %llu, elsewhere %llu",
+             armed, end - trap, resumed - before, elsewhere - unknown);
+    check(store ? "SIMD store resumes with both lanes and one base update" :
+                  "SIMD load resumes with both lanes and one base update",
+          armed && end == trap + 2 && data[0] == trap[0] && data[1] == trap[1] &&
+              resumed - before == (native ? 1u : 0u) && elsewhere == unknown, detail);
+}
+
 static uint64_t src[2] = {0x100, 0x200};
 
 // iSH ends the process itself, which no handler sees: this one runs only if
@@ -178,6 +218,8 @@ int main(int argc, char **argv) {
                   sum == 0x1000 + 0x0102030405060708 && resumed - resumed0 == (native ? 1u : 0u) &&
                       elsewhere == elsewhere0, detail);
         }
+        check_vector_fault(trap, 0);
+        check_vector_fault(trap, 1);
     } else {
         if (!native) {
             printf("SKIP unknown needs native code (ish -Djit=true translating: \"mode: JIT\" in /proc/ish/jit)\n");

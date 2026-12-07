@@ -683,12 +683,13 @@ static void jit_segment_installed(struct fiber_block *b, const struct jit_units 
 // The hottest guest registers live in fixed host registers across all native
 // code (ISH_JIT_PIN=0 turns this off). Native code is entered "cold" from the
 // gadget world (a prologue loads them) or "hot" from other native code (they
-// are already in place: entry + 4*n_pinned); every exit to gadgets or the run
+// are already in place at the hot entry); every exit to gadgets or the run
 // loop stores them back first. Other guest registers are loaded on first use
 // into the lazy pool and written through. x8-x12 are scratch, x28 = stream
 // pointer at exits, x1 = cpu, x2 = tlb, x18 platform, x29/x30/sp untouched.
-static const int8_t pin_guest[] = {0, G_SP, 1, 2, 19, 3, 4, 21, 20, 22, 23, 30, 29, 24, 6, 5};
-static const int8_t pin_host[]  = {19, 20, 21, 22, 23, 24, 25, 26, 27, 3, 4, 5, 6, 7, 13, 14};
+// In cpu_state order so adjacent slots can share a load or store.
+static const int8_t pin_guest[] = { 0,  1,  2,  3,  4,  5,  6, 19, 20, 21, 22, 23, 24, 29, 30, G_SP};
+static const int8_t pin_host[]  = {19, 21, 22, 24, 25, 14, 13, 23, 27, 26,  3,  4,  7,  6,  5,   20};
 static const uint8_t lazy_pool[] = {16, 17, 0};
 #define H_CYC 15   // pinned mode: cpu->cycle lives in w15 between cold entry and exit
 static const uint8_t pool_nopin[] = {0, 3, 4, 5, 6, 7, 13, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27};
@@ -720,15 +721,34 @@ static struct rec_seg *stub_rec[NSTUBS];
 static unsigned exit_stub_words;
 static int8_t pin_of[33];          // guest -> host register, -1 if not pinned
 
+static uint32_t pinned_loads[sizeof(pin_guest) + 1];   // GPRs and cycle
+static unsigned n_pinned_loads;
+
+static unsigned greg_off(int g) {
+    return g == G_SP ? offsetof(struct cpu_state, sp) : offsetof(struct cpu_state, regs) + 8 * g;
+}
+
 static void pin_init(bool on) {
     n_pinned = on ? (int) sizeof(pin_guest) : 0;
-    // load_pinned(); PIC adds x9 = &code[0] before it and the link entry
-    // (x29 = x9 - code) as its last word
-    // x9 = &code[0] (2 words), load_pinned(), cross-module entry (1 word)
-    prologue_words = n_pinned + (n_pinned ? 1 : 0) + (pic_on ? 3 : 0);
     memset(pin_of, -1, sizeof(pin_of));
     for (int i = 0; i < n_pinned; i++)
         pin_of[pin_guest[i]] = pin_host[i];
+
+    n_pinned_loads = 0;
+    for (int i = 0; i < n_pinned; i++) {
+        unsigned offset = greg_off(pin_guest[i]);
+        uint32_t rt = pin_host[i];
+        if (i + 1 < n_pinned && greg_off(pin_guest[i + 1]) == offset + 8 && offset / 8 <= 63) {
+            uint32_t rt2 = pin_host[++i];
+            pinned_loads[n_pinned_loads++] = 0xA9400000u | ((offset / 8) << 15) | (rt2 << 10) | (1u << 5) | rt;
+        } else {
+            pinned_loads[n_pinned_loads++] = 0xF9400000u | ((offset / 8) << 10) | (1u << 5) | rt;
+        }
+    }
+    if (n_pinned)
+        pinned_loads[n_pinned_loads++] = 0xB9400000u | ((CPU_cycle / 4) << 10) | (1u << 5) | H_CYC;
+    // PIC adds two words for &code[0] and one for the cross-module entry.
+    prologue_words = n_pinned_loads + (pic_on ? 3 : 0);
 }
 enum { T_P = 8, T_A = 9, T_I = 10, T_E = 11, T_Q = 12 };
 
@@ -802,10 +822,6 @@ static void put(struct em *e, uint32_t x) {
     e->buf[e->n++] = x;
 }
 
-static unsigned greg_off(int g) {
-    return g == G_SP ? offsetof(struct cpu_state, sp) : offsetof(struct cpu_state, regs) + 8 * g;
-}
-
 // Map g (0..30 or G_SP) to a host register. A complete overwrite only
 // needs a register. The write-through pool keeps cpu_state valid across
 // eviction and on a fault before the instruction writes its result.
@@ -858,10 +874,8 @@ static void writeback(struct em *e, int g) {
 }
 
 static void load_pinned(struct em *e) {
-    for (int i = 0; i < n_pinned; i++)
-        put(e, 0xF9400000u | ((greg_off(pin_guest[i]) / 8) << 10) | (1u << 5) | (uint32_t) pin_host[i]);
-    if (n_pinned)
-        put(e, 0xB9400000u | ((CPU_cycle / 4) << 10) | (1u << 5) | H_CYC);   // ldr w15, [x1, #cycle]
+    for (unsigned i = 0; i < n_pinned_loads; i++)
+        put(e, pinned_loads[i]);
 }
 
 // loop block: promoted registers <-> canonical pinned state
@@ -1115,12 +1129,11 @@ static void enter_native(struct em *e) {
 // Arena k's shared exit stub, at its start (make_arena_stubs()): store the
 // pinned guest registers, then br x8.
 static void make_exit_stub(unsigned k) {
-    uint32_t stub[40];
+    uint32_t stub[sizeof(pinned_loads) / sizeof(pinned_loads[0]) + 1];
     unsigned n = 0;
-    for (int i = 0; i < n_pinned; i++)
-        stub[n++] = 0xF9000000u | ((greg_off(pin_guest[i]) / 8) << 10) | (1u << 5) | (uint32_t) pin_host[i];
-    if (n_pinned)
-        stub[n++] = 0xB9000000u | ((CPU_cycle / 4) << 10) | (1u << 5) | H_CYC;   // str w15, [x1, #cycle]
+    // LDR/LDP and STR/STP differ only in the load bit.
+    for (unsigned i = 0; i < n_pinned_loads; i++)
+        stub[n++] = pinned_loads[i] & ~(1u << 22);
     stub[n++] = 0xD61F0100u;   // br x8
     uint8_t *dst = region_alloc(n * 4);
     install_code(dst, stub, n);
@@ -1366,8 +1379,9 @@ static void tlb_lookup(struct em *e, unsigned bytes, bool write, unsigned spos, 
     put(e, 0x8B000000u | (T_A << 16) | (T_E << 5) | T_A);      // add x9, x11, x9
 }
 
-// Integer load/store [x11, x9]. The access supplies size, opc and Rt.
+// Load/store [x11, x9]. The access supplies size, opc, V and Rt.
 #define LDST_INDEXED (0x38206800u | (T_A << 16) | (T_E << 5))
+#define LDST_SIMD (1u << 26)
 #define LDST_SIZE_OPC 0xC0C00000u
 
 // Load/store translation. Returns false if the form is unsupported.
@@ -1867,9 +1881,9 @@ static bool emit_ldst_fp(struct em *e, uint32_t x, unsigned spos) {
     } else {
         return false;
     }
-    tlb_lookup(e, 1u << scale, !load, spos, (x & 0x3B200C00u) == 0x38200800u ? -1 : gn);
+    tlb_lookup_offset(e, 1u << scale, !load, spos, (x & 0x3B200C00u) == 0x38200800u ? -1 : gn);
     int vt = load ? vdst(e, rt) : vsrc(e, rt);   // a store's: loaded here if not held, as a pair's
-    put(e, (x & 0xC0C00000u) | 0x3D000000u | (T_A << 5) | (uint32_t) vt);    // ldr/str vt, [x9]
+    put(e, (x & LDST_SIZE_OPC) | LDST_SIMD | LDST_INDEXED | (uint32_t) vt);
     if (load) vdone(e, vt, rt);   // the host load zeroed the rest of the register
     if (wbmode) ldst_wb(e, gn, hn, imm);
     return true;
@@ -2139,10 +2153,10 @@ static bool emit_ldr_literal(struct em *e, uint32_t x, uint64_t pc, unsigned spo
     int64_t off = sext((x >> 5) & 0x7ffff, 19) * 4;
     mov_guest(e, T_A, pc + (uint64_t) off, T_Q);
     if (v) {
-        static const uint32_t ldr_v[3] = {0xBD400000u, 0xFD400000u, 0x3DC00000u};   // ldr s/d/q, [x9]
-        tlb_lookup(e, 4u << opc, false, spos, -1);
+        static const uint32_t ldr_v[3] = {0x80400000u, 0xC0400000u, 0x00C00000u};   // size/opc of ldr s/d/q
+        tlb_lookup_offset(e, 4u << opc, false, spos, -1);
         int vt = vdst(e, rt);
-        put(e, ldr_v[opc] | (T_A << 5) | (uint32_t) vt);
+        put(e, ldr_v[opc] | LDST_SIMD | LDST_INDEXED | (uint32_t) vt);
         vdone(e, vt, rt);   // the host load zeroed the rest of the register
         return true;
     }
@@ -3841,16 +3855,16 @@ void ish_aot_register(const struct aot_module *m) {
 
 // Bump whenever the code emitted for some guest instruction, stub or exit
 // changes: images made before would still pass every other check.
-#define JIT_CODE_VERSION 25
+#define JIT_CODE_VERSION 26
 
 // Everything the emitted code bakes in besides the gadgets it names: the
 // conventions, the struct layouts it loads from and the TLB / block cache
 // hashing. An image made by an ish that differs in any of these would run
 // with stale offsets, so it is rejected (never 0: images from before this
 // check carry 0 there).
-static uint32_t abi_for_code_version(unsigned version) {
+uint32_t jit_abi(void) {
     const uint64_t v[] = {
-        version, (uint64_t) prologue_words, entry_off(), (uint64_t) n_pinned, CTX_BLK, CTX_SLOT, CTX_CHAIN,
+        JIT_CODE_VERSION, (uint64_t) prologue_words, entry_off(), (uint64_t) n_pinned, CTX_BLK, CTX_SLOT, CTX_CHAIN,
         CTX_FAR,
         FIBER_BLOCK_code, FIBER_BLOCK_addr, offsetof(struct fiber_block, native_entry),
         offsetof(struct fiber_block, jit_ctx), offsetof(struct fiber_block, is_jetsam),
@@ -3872,10 +3886,6 @@ static uint32_t abi_for_code_version(unsigned version) {
     return h ? h : 1;
 }
 
-uint32_t jit_abi(void) {
-    return abi_for_code_version(JIT_CODE_VERSION);
-}
-
 unsigned jit_code_version(void) {
     return JIT_CODE_VERSION;
 }
@@ -3884,12 +3894,9 @@ static void aot_init(void) {
     unsigned n = aot_nregistered;
     aot_images = n ? malloc(n * sizeof(*aot_images)) : NULL;
     uint32_t abi = jit_abi();
-    // Version 25 can also recover a fault at the base-only accesses in a v24
-    // image. Limit this compatibility to this pair of code versions.
-    uint32_t base_only_abi = JIT_CODE_VERSION == 25 ? abi_for_code_version(24) : abi;
     for (unsigned i = 0; aot_images && i < n; i++) {
         const struct aot_module *m = aot_registered[i];
-        if ((m->abi != abi && m->abi != base_only_abi) || m->prologue_words != prologue_words || (uintptr_t) m->entry_off != entry_off() ||
+        if (m->abi != abi || m->prologue_words != prologue_words || (uintptr_t) m->entry_off != entry_off() ||
             m->n_pinned != n_pinned) {
             fprintf(stderr, "⚠️  AOT image of %s was made by an ish with other conventions or layouts "
                     "(abi %08x, this ish %08x), not used\n", m->path, m->abi, abi);
@@ -4598,7 +4605,7 @@ static _Atomic uint64_t st_fault_resumed, st_fault_unknown;
 // [lo, hi); 0 if pc is not one.
 static uintptr_t access_exit(uintptr_t pc, uintptr_t lo, uintptr_t hi) {
     const uint32_t *p = (const uint32_t *) pc;
-    bool indexed = (p[0] & ~(LDST_SIZE_OPC | 31u)) == LDST_INDEXED;
+    bool indexed = (p[0] & ~(LDST_SIZE_OPC | LDST_SIMD | 31u)) == LDST_INDEXED;
     if (!indexed && ((p[0] & 0x0A000000u) != 0x08000000u || ((p[0] >> 5) & 31) != T_A))
         return 0;
     unsigned k = 1;
@@ -5832,9 +5839,8 @@ void jit_step_end(struct jit_units *U, const struct jit_step *step,
     u->last = !more;
     addr_t consumed = u->follow ? 4 : state->ip - step->ip;
     u->n = consumed == 4 ? 1 : consumed == 8 ? 2 : 0;
-    u->w[0] = u->w[1] = 0;
-    for (unsigned k = 0; k < u->n; k++)
-        tlb_read(tlb, step->ip + 4 * k, &u->w[k], 4);
+    u->w[0] = u->n ? state->last_insn : 0;
+    u->w[1] = u->n == 2 ? state->fused_insn : 0;
 }
 
 void jit_block_init(struct fiber_block *b) {

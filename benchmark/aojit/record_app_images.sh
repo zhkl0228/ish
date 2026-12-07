@@ -113,10 +113,12 @@ if [ -n "$need_sshd" ]; then
     fi
     tar -C benchmark/aojit/guest -cf - ssh | server /bin/sh -c 'rm -rf /tmp/aojit && mkdir -p /tmp/aojit && tar -xf - -C /tmp/aojit'
     keys=$(guest /bin/sh /tmp/aojit/ssh/keys.sh)
-    printf '%s\n' "$keys" | server /bin/sh /tmp/aojit/ssh/server.sh "$port" > "$sroot.log" 2>&1 &
+    # Keep the PID of ish itself, and wait for this sshd to bind its port.
+    : > "$sroot.log"
+    printf '%s\n' "$keys" | "$jit/ish" -f "$sroot" /bin/sh /tmp/aojit/ssh/server.sh "$port" >> "$sroot.log" 2>&1 &
     sshd=$!
-    trap 'kill $sshd 2> /dev/null' EXIT
-    until python3 -c "import socket; socket.create_connection(('127.0.0.1', $port))" 2> /dev/null; do
+    trap 'kill "$sshd" 2>/dev/null || :; wait "$sshd" 2>/dev/null || :' EXIT
+    until grep -Fq "Server listening on 127.0.0.1 port $port." "$sroot.log"; do
         kill -0 $sshd 2> /dev/null || { echo "❌ the sshd ended: $sroot.log"; exit 1; }
         sleep 1
     done

@@ -16,7 +16,7 @@ struct gen_state {
     unsigned capacity;
     unsigned jump_ip[2];
     unsigned block_patch_ip; // for call/call_indir gadgets
-    uint32_t last_insn;
+    uint32_t last_insn, fused_insn; // words consumed by the current ARM64 decode step
     struct tlb *tlb; // for peephole optimization (peek at next instruction)
     unsigned b_follow_depth; // how many unconditional B's we've followed inline
     // Set when growing the gadget buffer ran out of memory. gen() cannot report
