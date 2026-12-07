@@ -5,127 +5,127 @@
     "them in the app's build (base_url/set/<file>, objects xz-compressed) and checks",
     "each sha256. Written by publish_app_images.py; do not edit."
   ],
-  "abi": "cbbe1d87",
+  "abi": "bbfceac6",
   "base_url": "https://hk.gzmtx.cn/ish-aot",
   "images": {
     "busybox": {
       "module": "/bin/busybox",
       "object": "aot_busybox_ios.o",
-      "sha256": "42bfca4768a484406a07de2880b407388d77c819b1d9ef86da81dea45b64e6e0",
-      "size": 2289640,
-      "xz_size": 365796
+      "sha256": "42e678009fd8262294eb2127e15e8b718c1e0d16659bb4acbf2ed0b064561286",
+      "size": 2252568,
+      "xz_size": 367924
     },
     "claude": {
       "module": "claude.exe",
       "object": "aot_claude_ios.o",
-      "sha256": "299f3a60339411073a66ed0386ea8efa0b7616da1070df6aec8a1bf73a4d1456",
-      "size": 182625664,
-      "xz_size": 23612716
+      "sha256": "e649818eacff0b9cb02101131e4f854eea2bb59af6f52925224850aa52839363",
+      "size": 180250696,
+      "xz_size": 23423580
     },
     "coreutils": {
       "module": "/bin/coreutils",
       "object": "aot_coreutils_ios.o",
-      "sha256": "c198634eb0322d91eb852d10ddfabc27de583b110261557d8e4634199c631768",
-      "size": 3844664,
-      "xz_size": 594504
+      "sha256": "3e5ea34dd4709170ce501c41df2684920c4c37aaa2d768349916df27a1f0e5e5",
+      "size": 3789744,
+      "xz_size": 592624
     },
     "crypto": {
       "module": "libcrypto.so",
       "object": "aot_crypto_ios.o",
-      "sha256": "f350487b4a786d1357e7074e03f4e01995b192e3c86d19d71804eaea7e727fc3",
-      "size": 18783704,
-      "xz_size": 2610548
+      "sha256": "530987a2eb2c894e2d24b36950e0c1fe36604e41b0ca9634fc8aef7d320a0d44",
+      "size": 18547248,
+      "xz_size": 2606352
     },
     "env": {
       "module": "/usr/bin/env",
       "object": "aot_env_ios.o",
-      "sha256": "a2bafcbd4b0b7f23add2f4d0e4f729f2a771a620c1f9def148da2bd281a666eb",
-      "size": 222728,
-      "xz_size": 37704
+      "sha256": "13e222d9b947ab8c49bd9b054cf8855eb8e1e31bc25f1b0a52262dd41a3ab136",
+      "size": 219360,
+      "xz_size": 37464
     },
     "find": {
       "module": "/usr/bin/find",
       "object": "aot_find_ios.o",
-      "sha256": "b24de231b37da8881c5c03795d8cf140fab6eaf2df6a4f3b4b7917a2f536a4c3",
-      "size": 1240504,
-      "xz_size": 200584
+      "sha256": "c8c360b8d7f2f7cf8ccdfb9360e5b9247c5937d5fea2632a3a80c32e23b11bef",
+      "size": 1220960,
+      "xz_size": 198024
     },
     "gawk": {
       "module": "/usr/bin/gawk",
       "object": "aot_gawk_ios.o",
-      "sha256": "fff88f32682c7e37ca1b8aeb6dece79d6970be33979c6a6ff6b9249018efb28e",
-      "size": 2083280,
-      "xz_size": 336100
+      "sha256": "f38715545a89cc38f6b34e2f055c66c8df895c178bee05f3312dc476313e3d2e",
+      "size": 2048744,
+      "xz_size": 334348
     },
     "gh": {
       "module": "/usr/bin/gh",
       "object": "aot_gh_ios.o",
-      "sha256": "b1bfb77880187b1581e7b6098394048ed6b247f25df58fbf5450b0e2420f4896",
-      "size": 75448968,
-      "xz_size": 9349540
+      "sha256": "f3ca7bd1ea824eb3667b935089224889be5517536df79156a70176f18ee9be40",
+      "size": 77196896,
+      "xz_size": 9732464
     },
     "git": {
       "module": "/usr/bin/git",
       "object": "aot_git_ios.o",
-      "sha256": "86e0ec50bc187c0f9c557c84ed51034e167f8e41f079e849d6d4599f35ee26c5",
-      "size": 27510784,
-      "xz_size": 3948672
+      "sha256": "0ad653afb9faf0026422aca412464f83abe5fc4fa80cbafaf745ca123f253714",
+      "size": 27132232,
+      "xz_size": 3877652
     },
     "grep": {
       "module": "/bin/grep",
       "object": "aot_grep_ios.o",
-      "sha256": "37dbaecbde07bdb8eedaf8ac3e311929e9af8a20651e2bd04733996be57c8963",
-      "size": 3075696,
-      "xz_size": 486756
+      "sha256": "4aba71093d2e5b0996798f1c831ca4b9d7e091dd00e476d65c582a2f670810a3",
+      "size": 3026432,
+      "xz_size": 487464
     },
     "jvm": {
       "module": "libjvm.so",
       "object": "aot_jvm_ios.o",
-      "sha256": "4bce10ae1be2d5712714d74608c1532410f5cf24979ccef65fc0a81d8061f615",
-      "size": 168784696,
-      "xz_size": 21807320
+      "sha256": "0f9d5dff4625fd3ba53b2bc33f501afe0425767d8392a0aabd2069d22e322d64",
+      "size": 165868832,
+      "xz_size": 21193464
     },
     "musl": {
       "module": "ld-musl",
       "object": "aot_musl_ios.o",
-      "sha256": "3336fc61e883aeeb09403d6b40a107cc74290c201df94295011e7afec788b85c",
-      "size": 4231744,
-      "xz_size": 673144
+      "sha256": "ac9eb56ea687677b42e22a7f2bd594214ebbae57b1b6a4a29f65fffbd6c9a711",
+      "size": 4172256,
+      "xz_size": 672376
     },
     "node": {
       "module": "/usr/bin/node",
       "object": "aot_node_ios.o",
-      "sha256": "374a2fdfb4733ccddf35b105c9567495400d4cfee3c0954271d10658dda71014",
-      "size": 218071232,
-      "xz_size": 27772464
+      "sha256": "f17208d8e8a8f64375b521c02bf5ddaec1a3fea21c8c2dc922fc703018345479",
+      "size": 214732056,
+      "xz_size": 28034052
     },
     "python": {
       "module": "libpython3",
       "object": "aot_python_ios.o",
-      "sha256": "df26b487e9b2f96ace573c5eef045972da394cab26c6036f11b40b1078fabf56",
-      "size": 38091440,
-      "xz_size": 5179396
+      "sha256": "656205ca0dadc3fe279785cb4c9dfdca33e5a822a6fe7d283ed0ddf94638d0aa",
+      "size": 37504088,
+      "xz_size": 5144516
     },
     "sed": {
       "module": "/bin/sed",
       "object": "aot_sed_ios.o",
-      "sha256": "3739c7ea14ef9c9075a61bf59d4c3e69aec0ad03b3d173ed9a38e5a34815ff34",
-      "size": 1686120,
-      "xz_size": 273848
+      "sha256": "57a674bc2a10a8cc7d134881790a735da92c202f390434fae7485cf7d0a2d92e",
+      "size": 1657224,
+      "xz_size": 274376
     },
     "ssh": {
       "module": "/usr/bin/ssh",
       "object": "aot_ssh_ios.o",
-      "sha256": "690da0acf83cfe043dca77ba7b7bf10d0dfaa2dba878b219659dfefe916f35a7",
-      "size": 6466272,
-      "xz_size": 927388
+      "sha256": "55bf2f1f2da62ddca32b87080e25a93d8608089719b46d9d63eb6c92f557f295",
+      "size": 6374744,
+      "xz_size": 928584
     },
     "zsh": {
       "module": "/bin/zsh",
       "object": "aot_zsh_ios.o",
-      "sha256": "f0903bf4ef89a655fda3f2cf405fbcc289433fdbaf961050d8b271c837a3da62",
-      "size": 6235088,
-      "xz_size": 932456
+      "sha256": "3261c343bdfdcc5feaf8e791d2cd5fe6c20ba547a3b628287994c13329100f46",
+      "size": 6126576,
+      "xz_size": 933464
     }
   },
   "recorded": {
@@ -160,5 +160,5 @@
     "sha256": "0b6d57d16e56b1ff04c6b4fe45e03bc2004868999c08b0fb68d3291514e9ffc8",
     "size": 34721933
   },
-  "set": "cbbe1d87-20261207-f560084e"
+  "set": "bbfceac6-20261207-a34afd15"
 }
