@@ -196,18 +196,18 @@ static void exit_current(int status, bool ran) {
         // cleanup handler must NOT release again.
         current->mm_release_deferred = false;
     }
-    // A /proc reader takes its reference under pids_lock. Detach the table
-    // before dropping our reference, then close its files outside the lock.
+    // /proc reads both pointers under pids_lock. Detach them before releasing
+    // their references so status can safely read the file count and umask.
     lock(&pids_lock);
     struct fdtable *files = current->files;
     current->files = NULL;
+    struct fs_info *fs = current->fs;
+    current->fs = NULL;
     unlock(&pids_lock);
     if (files != NULL)
         fdtable_release(files);
-    if (current->fs != NULL) {
-        fs_info_release(current->fs);
-        current->fs = NULL;
-    }
+    if (fs != NULL)
+        fs_info_release(fs);
     // Close per-thread futex wakeup pipe, out of a signal's kick's way
     futex_pipe_close();
 

@@ -3523,6 +3523,13 @@ struct reg_entry {
 static struct reg_entry **reg_table;
 static pthread_mutex_t reg_lock = PTHREAD_MUTEX_INITIALIZER;
 
+// Candidate hash buckets for arena eviction, protected by reg_lock. A shared
+// branch can be patched after registration, so keep its bucket in link_buckets
+// as long as any entry in it has a patchable site.
+#define REG_BUCKET_WORDS (REG_BUCKETS / 64)
+static uint64_t arena_buckets[JIT_MAX_ARENAS][REG_BUCKET_WORDS];
+static uint64_t link_buckets[REG_BUCKET_WORDS];
+
 // Everything the generated code depends on: the module and offset, page
 // offset of the block (adrp), stream layout, each unit's words, pc relative
 // to the block, and the gadget at each unit start (a segment's first gadget
@@ -4524,8 +4531,16 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
         r->seg[i].rec = e->inst[i].rec;
     }
     pthread_mutex_lock(&reg_lock);
-    r->next = reg_table[h & (REG_BUCKETS - 1)];
-    reg_table[h & (REG_BUCKETS - 1)] = r;
+    unsigned bucket = h & (REG_BUCKETS - 1);
+    r->next = reg_table[bucket];
+    reg_table[bucket] = r;
+    if (n_arenas > 1) {
+        uint64_t bit = UINT64_C(1) << (bucket % 64);
+        for (uint32_t arenas = b->jit_arenas; arenas; arenas &= arenas - 1)
+            arena_buckets[__builtin_ctz(arenas)][bucket / 64] |= bit;
+        if (r->link[0] || r->link[1])
+            link_buckets[bucket / 64] |= bit;
+    }
     pthread_mutex_unlock(&reg_lock);
     return native;
 }
@@ -5885,6 +5900,46 @@ int jit_flush_claim(void) {
     return JIT_FLUSH_NONE;
 }
 
+// Return whether surviving entries still have patchable links.
+static bool evict_registry_bucket(unsigned bucket, bool may_own_code, uintptr_t lo, uintptr_t hi) {
+    struct reg_entry **p = &reg_table[bucket];
+    bool has_links = false;
+    while (*p != NULL) {
+        struct reg_entry *r = *p;
+        bool in = false;
+        if (may_own_code) {
+            for (unsigned i = 0; i < r->nseg; i++) {
+                uintptr_t code = (uintptr_t) r->seg[i].code;
+                if (code >= lo && code < hi) {
+                    in = true;
+                    break;
+                }
+            }
+        }
+        if (in) {
+            *p = r->next;
+            idx_free(r->mod, r->idx);
+            free(r->seg);
+            free(r);
+            continue;
+        }
+        for (int i = 0; i < 2; i++) {
+            uint32_t *site = r->link[i];
+            if (site == NULL)
+                continue;
+            has_links = true;
+            uint64_t lit = __atomic_load_n((uint64_t *) (site + 1), __ATOMIC_ACQUIRE);
+            uintptr_t target = (uintptr_t) site + (uintptr_t) (int64_t) lit;
+            if (lit == LINK_UNSET || target < lo || target >= hi)
+                continue;
+            patch_insn(site, r->link_orig[i]);
+            claim_u64((uint64_t *) (site + 1), lit, LINK_UNSET);
+        }
+        p = &r->next;
+    }
+    return has_links;
+}
+
 // The translations in arena k leave the registry, their indices free for
 // others (idx_free()); those that stay have their direct links into it
 // undone, the branch back to the fall-through and the literal LINK_UNSET:
@@ -5895,32 +5950,16 @@ int jit_flush_claim(void) {
 // patched, and jit_chain_ok() claims it again from LINK_UNSET. reg_lock held.
 static void evict_arena(unsigned k) {
     uintptr_t lo = (uintptr_t) region + (uintptr_t) k * arena_size, hi = (uintptr_t) region + arena_end(k);
-    for (unsigned bucket = 0; reg_table != NULL && bucket < REG_BUCKETS; bucket++) {
-        struct reg_entry **p = &reg_table[bucket];
-        while (*p != NULL) {
-            struct reg_entry *r = *p;
-            bool in = false;
-            for (unsigned i = 0; i < r->nseg; i++)
-                in |= (uintptr_t) r->seg[i].code >= lo && (uintptr_t) r->seg[i].code < hi;
-            if (in) {
-                *p = r->next;
-                idx_free(r->mod, r->idx);
-                free(r->seg);
-                free(r);
-                continue;
-            }
-            for (int i = 0; i < 2; i++) {
-                uint32_t *site = r->link[i];
-                if (site == NULL)
-                    continue;
-                uint64_t lit = __atomic_load_n((uint64_t *) (site + 1), __ATOMIC_ACQUIRE);
-                uintptr_t target = (uintptr_t) site + (uintptr_t) (int64_t) lit;
-                if (lit == LINK_UNSET || target < lo || target >= hi)
-                    continue;
-                patch_insn(site, r->link_orig[i]);
-                claim_u64((uint64_t *) (site + 1), lit, LINK_UNSET);
-            }
-            p = &r->next;
+    for (unsigned word = 0; reg_table && word < REG_BUCKET_WORDS; word++) {
+        uint64_t owners = arena_buckets[k][word];
+        uint64_t candidates = owners | link_buckets[word];
+        arena_buckets[k][word] = 0;
+        while (candidates) {
+            unsigned bit = __builtin_ctzll(candidates);
+            uint64_t mask = UINT64_C(1) << bit;
+            candidates &= candidates - 1;
+            if (!evict_registry_bucket(word * 64 + bit, (owners & mask) != 0, lo, hi))
+                link_buckets[word] &= ~mask;
         }
     }
     // the loop blocks' ranges in it are other code's now: one of them would
@@ -5946,6 +5985,10 @@ void jit_flush_end(int what) {
                 r = next;
             }
             reg_table[bucket] = NULL;
+        }
+        if (n_arenas > 1) {
+            memset(arena_buckets, 0, n_arenas * sizeof(arena_buckets[0]));
+            memset(link_buckets, 0, sizeof(link_buckets));
         }
         // a module's indices from 0 again: a slot an invalidated block still
         // holds is taken over (slot_set), and its jit_block_free leaves it be

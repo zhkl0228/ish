@@ -159,6 +159,7 @@ struct mm {
     // unambiguous race signal.
     uint64_t seq;
 
+    // mm_copy inherits the image metadata from vdso to the end of the struct.
     addr_t vdso; // immutable
     addr_t start_brk; // immutable
     addr_t brk;
@@ -170,7 +171,7 @@ struct mm {
     addr_t env_end;
     addr_t auxv_start;
     addr_t auxv_end;
-    addr_t stack_start;
+    _Atomic addr_t stack_start; // published by exec and read by /proc/<pid>/stat
     struct fd *exefile;
     // ISH_PRIVATE_PROXY: keep this executable's proxy out of other programs.
     bool private_proxy;

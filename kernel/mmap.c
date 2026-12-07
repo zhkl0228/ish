@@ -382,6 +382,7 @@ struct mm *mm_new(void) {
     mm->seq = atomic_fetch_add(&g_mm_seq, 1);
     mem_init(&mm->mem);
     mm->start_brk = mm->brk = 0; // should get overwritten by exec
+    atomic_init(&mm->stack_start, 0);
     mm->exefile = NULL;
     mm->private_proxy = false;
     mm->refcount = 1;
@@ -389,20 +390,15 @@ struct mm *mm_new(void) {
 }
 
 struct mm *mm_copy(struct mm *mm) {
-    struct mm *new_mm = malloc(sizeof(struct mm));
+    struct mm *new_mm = mm_new();
     if (new_mm == NULL)
         return NULL;
-    *new_mm = *mm;
-    // Fix wrlock_init failing because it thinks it's reinitializing the same lock
-    memset(&new_mm->mem.lock, 0, sizeof(new_mm->mem.lock));
-    new_mm->refcount = 1;
-    // [T-ish-mm-diag] A COW clone is its own object: it must NOT inherit the
-    // parent's seq, or a fork would make two live mms share one identity and
-    // the "same seq twice" rule would fire on every fork+exit pair.
-    new_mm->seq = atomic_fetch_add(&g_mm_seq, 1);
-    mem_init(&new_mm->mem);
-    fd_retain(new_mm->exefile);
     write_wrlock(&mm->mem.lock);
+    // The child's page tables, locks and RSS sample are its own. Copy only
+    // the image metadata, while the parent's mappings and brk are stable.
+    size_t image = offsetof(struct mm, vdso);
+    memcpy((char *) new_mm + image, (const char *) mm + image, sizeof(*mm) - image);
+    fd_retain(new_mm->exefile);
     // The parent's translated blocks are the child's too, while their code
     // is the same (mem_asbestos_share; before the copy, which keeps P_CODE
     // where the asbestos is shared). The child's mem is no one else's yet.
