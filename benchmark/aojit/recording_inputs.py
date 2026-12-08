@@ -17,7 +17,7 @@ import subprocess
 
 PATHS = ['benchmark/aojit/guest', 'benchmark/aojit/images-app.json', 'benchmark/aojit/record_app_images.sh',
          'benchmark/aojit/record_images.sh', 'tools/jit_aot/record.sh', 'tools/jit_aot/gen.py',
-         'tools/jit_aot/compact.py']
+         'tools/jit_aot/compact.py', 'tools/jit_aot/file_hash.py']
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 
 

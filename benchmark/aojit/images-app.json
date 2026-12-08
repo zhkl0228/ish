@@ -39,6 +39,8 @@
     "claude": {"module": "claude.exe", "workload": "claude/claude_image.sh"},
     "zsh": {"module": "/bin/zsh", "workload": "app/zsh_train.sh"},
     "python": {"module": "libpython3", "workload": "app/python_train.sh"},
+    "pyhashlib": {"module": "lib-dynload/_hashlib.", "workload": "app/hash_train.sh"},
+    "pyblake2": {"module": "lib-dynload/_blake2.", "workload": "app/hash_train.sh"},
     "busybox": {"module": "/bin/busybox", "workload": "busybox/busybox_train.sh"},
     "coreutils": {"module": "/bin/coreutils", "workload": "busybox/busybox_train.sh"},
     "grep": {"module": "/bin/grep", "workload": "busybox/busybox_train.sh"},

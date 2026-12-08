@@ -40,10 +40,12 @@ import shutil
 import subprocess
 import sys
 
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, 'tools', 'jit_aot'))
+from file_hash import sha256_file  # noqa: E402
 from recording_inputs import recording_inputs  # noqa: E402
 
-REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 LIST = os.path.join(REPO, 'benchmark', 'aojit', 'images-app.json')
 LOCK = os.path.join(REPO, 'benchmark', 'aojit', 'app-images.lock.json')
 XCCONFIG = os.path.join(REPO, 'app', 'AOTImages.xcconfig')
@@ -63,14 +65,6 @@ APK = ['musl', 'nodejs', 'openjdk25-jdk', 'maven', 'zsh', 'python3', 'busybox', 
 # Of them, those of whose code an image is: maven is Java's, which the JVM runs (openjdk25-jdk's
 # libjvm, whose image it is)
 APK_SERVED = [p for p in APK if p != 'maven']
-
-
-def sha256(path):
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for chunk in iter(lambda: f.read(1 << 20), b''):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def guest(ish, root, script):
@@ -105,7 +99,7 @@ def recorded_versions(ish, root, packages):
 def build_rootfs_hash():
     """What a root is built from: tools/build-rootfs.sh (its packages, the Alpine release), as
     ci_app_images.sh hashes it (sha256sum's first 16 digits)."""
-    return sha256(os.path.join(REPO, 'tools', 'build-rootfs.sh'))[:16]
+    return sha256_file(os.path.join(REPO, 'tools', 'build-rootfs.sh')).hexdigest()[:16]
 
 
 def root_built_from(root_sha):
@@ -184,13 +178,13 @@ def main():
     abi = abi_of(ish, root)
     apk, npm = recorded_versions(ish, root, listing['packages'])
 
-    root_sha = sha256(ROOTFS)
+    root_sha = sha256_file(ROOTFS).hexdigest()
     files = {'rootfs': {'file': 'arm64-root.tar.gz', 'sha256': root_sha, 'size': os.path.getsize(ROOTFS),
                         'built_from': root_built_from(root_sha)}}
     images = {}
     for name, path in objects.items():
         images[name] = {'module': listing['images'][name]['module'], 'object': os.path.basename(path),
-                        'sha256': sha256(path), 'size': os.path.getsize(path)}
+                        'sha256': sha256_file(path).hexdigest(), 'size': os.path.getsize(path)}
     content = hashlib.sha256(json.dumps([files, images], sort_keys=True).encode()).hexdigest()[:8]
     set_name = '%s-%s-%s' % (abi, datetime.date.today().strftime('%Y%m%d'), content)
 

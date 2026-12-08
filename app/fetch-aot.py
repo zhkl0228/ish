@@ -16,7 +16,6 @@ Python 3.9 (Xcode's), the standard library only.
 """
 
 import concurrent.futures
-import hashlib
 import json
 import lzma
 import os
@@ -24,7 +23,11 @@ import shutil
 import subprocess
 import sys
 
-SRCROOT = os.environ.get('SRCROOT') or os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.join(REPO, 'tools', 'jit_aot'))
+from file_hash import sha256_file  # noqa: E402
+
+SRCROOT = os.environ.get('SRCROOT') or REPO
 LOCK = os.path.join(SRCROOT, 'benchmark', 'aojit', 'app-images.lock.json')
 XCCONFIG = os.path.join(SRCROOT, 'app', 'AOTImages.xcconfig')
 CACHE = os.path.join(SRCROOT, 'build', 'aot')
@@ -38,14 +41,6 @@ def fail(message):
 
 class FetchError(Exception):
     """A download that failed, or did not match the lock: raised in download's thread."""
-
-
-def sha256(path):
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for chunk in iter(lambda: f.read(1 << 20), b''):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def download(url, path, sha, xz):
@@ -69,7 +64,7 @@ def download(url, path, sha, xz):
         except lzma.LZMAError as e:
             raise FetchError('%s: %s' % (url, e))
         os.remove(fetched)
-    got = sha256(tmp)
+    got = sha256_file(tmp).hexdigest()
     if got != sha:
         os.remove(tmp)
         raise FetchError('%s has sha256 %s, the lock says %s' % (url, got, sha))
@@ -105,7 +100,7 @@ def main():
             st = os.stat(path)
             if stamp.get(image['object']) == [image['sha256'], st.st_size, st.st_mtime_ns]:
                 continue
-            if sha256(path) != image['sha256']:
+            if sha256_file(path).hexdigest() != image['sha256']:
                 os.remove(path)
         if os.path.exists(path):
             verified(image)
@@ -139,7 +134,7 @@ def main():
             download(base + rootfs['file'], ROOTFS, rootfs['sha256'], xz=False)
         except FetchError as e:
             fail(str(e))
-    elif os.path.getsize(ROOTFS) != rootfs['size'] or sha256(ROOTFS) != rootfs['sha256']:
+    elif os.path.getsize(ROOTFS) != rootfs['size'] or sha256_file(ROOTFS).hexdigest() != rootfs['sha256']:
         print('warning: fetch-aot: deps/rootfs/arm64-root.tar.gz is not the root the AOT images were '
               'recorded on (set %s): the images of its modules that differ serve only the blocks that '
               'did not change. Remove it to have that root fetched.' % set_name, file=sys.stderr)

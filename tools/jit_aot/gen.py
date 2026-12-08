@@ -30,7 +30,6 @@ own target), and ish must be built with -Djit=true.
 usage: gen.py <recording> <ish binary> <rootfs> aot_<name>.S [--name <name>]
 """
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -42,6 +41,7 @@ from tqdm import tqdm
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from compact import compact_lines   # noqa: E402
+from file_hash import sha256_file   # noqa: E402
 
 # Recorders from before the compact table layout: their images need compact.py and the
 # abi of the ish that loads them, not the one in the recording.
@@ -292,14 +292,6 @@ def elf_lines(lines):
     return out
 
 
-def sha256_of(path):
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for chunk in iter(lambda: f.read(1 << 20), b''):
-            h.update(chunk)
-    return h.digest()
-
-
 # A linker-private symbol (l...) every ANCHOR_EVERY translations, in the code and in the tables: a
 # table's 32-bit pointer into the code (target - field) is relocated against the nearest ones before the
 # target and the field, with small addends, not against the two sections with offsets into them. ld
@@ -461,7 +453,7 @@ def main():
         lines.append(f'    .quad Lk{ti}, Lg{ti}, Ls{ti}')
         lines.append(f'    .long {len(t["segs"])}, {t["key"][4]}')
         lines.append(f'    .quad {links[0]}, {links[1]}, {f"Ll{ti}" if t["_loop"] else "0"}')
-    digest = sha256_of(mod_file)
+    digest = sha256_file(mod_file).digest()
     build_id = build_id_of(mod_file)
     family = default_family(mod) if args.family is None else args.family
     lines.append('    .p2align 3')

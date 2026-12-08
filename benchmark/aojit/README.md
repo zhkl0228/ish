@@ -38,8 +38,10 @@ Inputs (JSON, logs, images, certificates, the 10 MB scp file) are generated in t
 
 What the app's users run most has a list of its own: Java and Maven (`libjvm.so`), Kimi Code
 (`/usr/bin/node`), Claude Code (`claude.exe`, a Bun executable) and musl under all of them, and
-the default login shell zsh, python3 (`libpython3`), busybox, ssh and libcrypto. Their workloads
-are `guest/java`, `guest/kimi`, `guest/claude` and `guest/app` (musl, zsh, python3). The agent CLIs answer through a
+the default login shell zsh, python3 (`libpython3`, `_hashlib`, and `_blake2`), busybox, ssh and
+libcrypto. The two Python hash extensions are recorded with short messages, incremental updates,
+and `hashlib.file_digest` on regular files. The workloads are in `guest/java`, `guest/kimi`,
+`guest/claude` and `guest/app` (musl, zsh, python3). The agent CLIs answer through a
 model API of their own in the guest (`guest/llm/mock_llm.py`, OpenAI's chat completions and
 Anthropic's messages), so no account or network is needed for them. A `[session]` prompt has it
 call tools, as a coding session does (`guest/claude/claude_session.sh`: git, grep, find, sed and
