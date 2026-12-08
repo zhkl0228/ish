@@ -263,12 +263,16 @@ static void cache_store(struct fakefs_db *fs, uint64_t version, const char *path
     slot->inode = inode;
 }
 
-uint64_t path_cache_version(struct fakefs_db *fs) {
-    return wal_version(fs);
+// fs->lock held; version belongs to the snapshot the caller is reading.
+static struct cache_slot *cache_lookup(struct fakefs_db *fs, uint64_t version, const char *path, size_t len) {
+    if (!version || !fs->cache || len > CACHE_PATH)
+        return NULL;
+    struct cache_slot *slot = cache_slot(fs, path, len);
+    return slot->version == version && slot->len == len && !memcmp(slot->path, path, len) ? slot : NULL;
 }
 
-bool path_read_stat_keep(struct fakefs_db *fs, uint64_t version, const char *path, struct ish_stat *stat,
-                         inode_t *inode) {
+static bool path_read_stat_keep(struct fakefs_db *fs, uint64_t version, const char *path, struct ish_stat *stat,
+                                inode_t *inode) {
     struct ish_stat s = {0};
     inode_t i = 0;
     bool exists = path_read_stat(fs, path, &s, &i);
@@ -280,13 +284,31 @@ bool path_read_stat_keep(struct fakefs_db *fs, uint64_t version, const char *pat
     return exists;
 }
 
+inode_t path_read_inode_in_batch(struct fakefs_db *fs, const char *path, bool first, uint64_t *version) {
+    inode_t inode = 0;
+    if (first) {
+        // BEGIN DEFERRED pins its snapshot on the first SQL read. Trust
+        // cached entries only if that read did not race a WAL commit.
+        *version = wal_version(fs);
+        path_read_stat_keep(fs, *version, path, NULL, &inode);
+        if (*version && wal_version(fs) != *version)
+            *version = 0;
+    } else {
+        struct cache_slot *slot = cache_lookup(fs, *version, path, strlen(path));
+        if (slot)
+            return slot->inode;
+        path_read_stat_keep(fs, *version, path, NULL, &inode);
+    }
+    return inode;
+}
+
 bool path_read_stat_cached(struct fakefs_db *fs, const char *path, struct ish_stat *stat, inode_t *inode) {
     size_t len = strlen(path);
     uint64_t version = len <= CACHE_PATH ? wal_version(fs) : 0;
     if (version != 0) {
         sqlite3_mutex_enter(fs->lock);
-        struct cache_slot *slot = fs->cache != NULL ? cache_slot(fs, path, len) : NULL;
-        if (slot != NULL && slot->version == version && slot->len == len && memcmp(slot->path, path, len) == 0) {
+        struct cache_slot *slot = cache_lookup(fs, version, path, len);
+        if (slot) {
             bool exists = slot->exists;
             if (stat)
                 *stat = slot->stat;

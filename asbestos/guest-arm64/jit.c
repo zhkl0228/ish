@@ -3648,12 +3648,21 @@ struct ctx_node {
 static pthread_mutex_t ctx_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct ctx_node *all_ctxs;   // ctx_lock
 
-static struct jit_ctx *ctx_get(struct asbestos *a, int mod, uint64_t base, const struct aot_module *owner) {
-    pthread_mutex_lock(&ctx_lock);
-    struct ctx_node *n;
-    for (n = a->jit_ctxs; n; n = n->next)
+// The list only grows while a caller holds a reference to the address space.
+static struct ctx_node *ctx_find(struct asbestos *a, int mod, uint64_t base, const struct aot_module *owner) {
+    struct ctx_node *head = atomic_load_explicit(&a->jit_ctxs, memory_order_acquire);
+    for (struct ctx_node *n = head; n; n = n->next)
         if (n->mod == mod && n->base == base && n->owner == owner)
-            break;
+            return n;
+    return NULL;
+}
+
+static struct jit_ctx *ctx_get(struct asbestos *a, int mod, uint64_t base, const struct aot_module *owner) {
+    struct ctx_node *n = ctx_find(a, mod, base, owner);
+    if (n)
+        return n->ctx;
+    pthread_mutex_lock(&ctx_lock);
+    n = ctx_find(a, mod, base, owner);
     if (!n && (n = malloc(sizeof(*n)))) {
         // Address space only: pages are touched as translations get indices.
         // An image knows how many it uses.
@@ -3671,11 +3680,11 @@ static struct jit_ctx *ctx_get(struct asbestos *a, int mod, uint64_t base, const
             n->map = p;
             n->ctx = (struct jit_ctx *) ((char *) p + far);
             n->ctx->base = base;
-            n->next = a->jit_ctxs;
-            a->jit_ctxs = n;
+            n->next = atomic_load_explicit(&a->jit_ctxs, memory_order_relaxed);
             n->asbestos = a;
             n->all_next = all_ctxs;
             all_ctxs = n;
+            atomic_store_explicit(&a->jit_ctxs, n, memory_order_release);
         }
     }
     pthread_mutex_unlock(&ctx_lock);
@@ -3684,8 +3693,7 @@ static struct jit_ctx *ctx_get(struct asbestos *a, int mod, uint64_t base, const
 
 void jit_asbestos_free(struct asbestos *a) {
     pthread_mutex_lock(&ctx_lock);
-    struct ctx_node *n = a->jit_ctxs;
-    a->jit_ctxs = NULL;
+    struct ctx_node *n = atomic_exchange_explicit(&a->jit_ctxs, NULL, memory_order_relaxed);
     for (struct ctx_node **p = &all_ctxs; *p != NULL;) {
         if ((*p)->asbestos == a)
             *p = (*p)->all_next;
@@ -3728,7 +3736,7 @@ static bool one_mapping(const struct jit_units *U, int mod, uint64_t base) {
 // go (jit_take_unknown_fault)
 enum { SLOT_CLAIMED, SLOT_RELEASED, SLOT_NOT_OWNED };
 struct slot_event {
-    uint64_t ms;
+    uint64_t ticks;
     const struct jit_ctx *ctx;
     const struct fiber_block *b;
     uint64_t addr;
@@ -3738,15 +3746,13 @@ struct slot_event {
 static struct slot_event slot_events[SLOT_EVENTS];
 static _Atomic uint64_t slot_events_n;
 
-static uint64_t mono_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t) ts.tv_sec * 1000 + (uint64_t) ts.tv_nsec / 1000000;
+static unsigned long long slot_age_ms(uint64_t now, uint64_t then) {
+    return now > then ? (unsigned long long) jit_ticks_ms(now - then) : 0;
 }
 
 static void slot_note(const struct jit_ctx *ctx, unsigned idx, const struct fiber_block *b, unsigned kind) {
     uint64_t i = atomic_fetch_add_explicit(&slot_events_n, 1, memory_order_relaxed);
-    slot_events[i % SLOT_EVENTS] = (struct slot_event) {mono_ms(), ctx, b, b->addr, idx, kind};
+    slot_events[i % SLOT_EVENTS] = (struct slot_event) {jit_ticks(), ctx, b, b->addr, idx, kind};
 }
 
 void jit_block_free(struct fiber_block *b) {
@@ -4347,11 +4353,11 @@ static bool aot_install(struct fiber_block *b, struct jit_ctx *ctx, const struct
     return true;
 }
 
-// Repeated zsh execs install thousands of identical blocks from zsh and its
-// interpreter. Cache only contiguous, single-page blocks from an exact image.
+// Short-lived commands repeatedly install the same blocks from exact images.
+// Cache only contiguous, single-page blocks that end in a branch.
 // The stream contains guest addresses, so its key includes the absolute PC.
 // Published entries are immutable and contain no per-address-space pointers.
-struct shell_block {
+struct aot_block_template {
     addr_t pc;
     const struct aot_module *image;
     const struct aot_trans *trans;
@@ -4360,38 +4366,49 @@ struct shell_block {
     unsigned long code[];   // followed by the decoded guest bytes
 };
 
-struct shell_slot {
-    _Atomic(struct shell_block *) block;
+struct template_slot {
+    _Atomic(struct aot_block_template *) block;
+    int seen_mod;
     addr_t seen_pc;
     uint64_t seen_mm;
 };
-static struct shell_slot shell_slots[1 << 14];
-#define SHELL_CACHE_BYTES (4u * 1024 * 1024)
-static size_t shell_bytes;   // reg_lock, including variable-length streams
-static _Atomic uint64_t st_shell_reused;
+#define TEMPLATE_SLOT_BITS 16
+#define TEMPLATE_IMAGE_BYTES (4u * 1024 * 1024)
+#define TEMPLATE_CACHE_BYTES (12u * 1024 * 1024)
+static struct template_slot template_slots[1u << TEMPLATE_SLOT_BITS];
+static size_t template_image_bytes[AOT_MAX];   // reg_lock
+static size_t template_bytes;   // reg_lock, including variable-length streams
+static _Atomic uint64_t st_template_reused;
 
-static struct shell_slot *shell_slot(addr_t pc) {
-    uint64_t hash = ((pc >> 2) ^ (pc >> 29)) * UINT64_C(0x9e3779b97f4a7c15);
-    return &shell_slots[hash >> 50];
+static struct template_slot *template_slot(addr_t pc, int mod) {
+    uint64_t hash = ((pc >> 2) ^ (pc >> 29) ^ ((uint64_t) mod * UINT64_C(0x85ebca6b))) * UINT64_C(0x9e3779b97f4a7c15);
+    return &template_slots[hash >> (64 - TEMPLATE_SLOT_BITS)];
 }
 
-static bool shell_code_page(struct mem *mem, addr_t ip) {
-    struct pt_entry *pt = mem_pt(mem, PAGE(ip));
-    return pt && pt->data->fd && (pt->flags & (P_EXEC | P_WRITE | P_SHARED | P_ANONYMOUS)) == P_EXEC;
+static bool template_code_page(const struct pt_entry *pt) {
+    return pt && pt->data->fd && (__atomic_load_n(&pt->flags, __ATOMIC_RELAXED) &
+            (P_EXEC | P_WRITE | P_SHARED | P_ANONYMOUS)) == P_EXEC;
+}
+
+static uint64_t mapped_file_offset(const struct pt_entry *pt, addr_t pc) {
+    return pt->data->file_offset - pt->data->file_offset % real_page_size + pt->offset + PGOFFSET(pc);
 }
 
 // reg_lock held. The AOT segments are installed, but this new block has
 // never run or been chained. gen_end() will bind its self pointer and exits
 // to each new block. Save exactly the guest words that the decoder consumed.
-static void remember_shell_block(const struct gen_state *s, const struct jit_units *U, struct mm *mm, int mod,
-                                 const struct aot_module *img, const struct aot_trans *t) {
+static void remember_aot_block(const struct gen_state *s, const struct jit_units *U, struct mm *mm, int mod,
+                               const struct aot_module *img, const struct aot_trans *t) {
     addr_t pc = s->block->addr;
-    struct shell_slot *slot = shell_slot(pc);
-    if (atomic_load_explicit(&slot->block, memory_order_relaxed) || shell_bytes >= SHELL_CACHE_BYTES ||
-            rec_file || cm_on || g_trace_highbits || img != mod_aot[mod] || !mod_same[mod] ||
-            (strcmp(img->path, "/bin/zsh") && strcmp(img->path, "/lib/ld-musl-aarch64.so.1")))
+    if (rec_file || cm_on || g_trace_highbits || img != mod_aot[mod] || !mod_same[mod])
         return;
-    if (slot->seen_pc != pc || !slot->seen_mm) {
+    unsigned image = (unsigned) __builtin_ctzll(mod_same[mod]);
+    struct template_slot *slot = template_slot(pc, mod);
+    if (atomic_load_explicit(&slot->block, memory_order_relaxed) ||
+            template_bytes >= TEMPLATE_CACHE_BYTES || template_image_bytes[image] >= TEMPLATE_IMAGE_BYTES)
+        return;
+    if (slot->seen_mod != mod || slot->seen_pc != pc || !slot->seen_mm) {
+        slot->seen_mod = mod;
         slot->seen_pc = pc;
         slot->seen_mm = mm->seq;
         return;
@@ -4399,7 +4416,7 @@ static void remember_shell_block(const struct gen_state *s, const struct jit_uni
     uint32_t words[40];
     size_t bytes = s->ip - pc;
     if (slot->seen_mm == mm->seq || !bytes || bytes > sizeof(words) || PGOFFSET(pc) + bytes > PAGE_SIZE ||
-            s->b_follow_depth || !shell_code_page(&mm->mem, pc))
+            s->b_follow_depth || !template_code_page(mem_pt(&mm->mem, PAGE(pc))))
         return;
     unsigned n = 0;
     for (unsigned i = 0; i < U->n; i++) {
@@ -4413,34 +4430,40 @@ static void remember_shell_block(const struct gen_state *s, const struct jit_uni
     if (4 * n != bytes || !U->u[U->n - 1].last || arm64_classify_insn(words[n - 1]) != INSN_BRANCH)
         return;
     size_t code_bytes = s->size * sizeof(unsigned long);
-    size_t total = sizeof(struct shell_block) + code_bytes + bytes;
-    if (total > SHELL_CACHE_BYTES - shell_bytes)
+    size_t total = sizeof(struct aot_block_template) + code_bytes + bytes;
+    if (total > TEMPLATE_CACHE_BYTES - template_bytes || total > TEMPLATE_IMAGE_BYTES - template_image_bytes[image])
         return;
-    struct shell_block *entry = malloc(total);
+    struct aot_block_template *entry = malloc(total);
     if (!entry)
         return;
-    *entry = (struct shell_block) { .pc = pc, .image = img, .trans = t, .mod = mod, .size = s->size,
+    *entry = (struct aot_block_template) { .pc = pc, .image = img, .trans = t, .mod = mod, .size = s->size,
         .guest_bytes = bytes, .jump = {s->jump_ip[0], s->jump_ip[1]}, .self = s->block_patch_ip };
     memcpy(entry->code, s->block->code, code_bytes);
     if (entry->self)
         entry->code[entry->self] = 0;
     memcpy(entry->code + entry->size, words, bytes);
-    shell_bytes += total;
+    template_bytes += total;
+    template_image_bytes[image] += total;
     atomic_store_explicit(&slot->block, entry, memory_order_release);
 }
 
 static void count_decided(enum jit_outcome outcome);
 
-struct fiber_block *jit_restore_shell_block(addr_t ip, struct tlb *tlb) {
+struct fiber_block *jit_restore_aot_block(addr_t ip, struct tlb *tlb) {
     if (!pic_on || !aot_nimages || aot_off || cm_on || rec_file || g_trace_highbits)
         return NULL;
-    struct shell_block *entry = atomic_load_explicit(&shell_slot(ip)->block, memory_order_acquire);
-    if (!entry || entry->pc != ip || !shell_code_page(container_of(tlb->mmu, struct mem, mmu), ip))
+    struct mem *mem = container_of(tlb->mmu, struct mem, mmu);
+    struct pt_entry *pt = mem_pt(mem, PAGE(ip));
+    if (!template_code_page(pt))
         return NULL;
-    uint64_t off, base;
+    int mod = atomic_load_explicit(&pt->data->jit_mod, memory_order_acquire) - 1;
+    if (mod < 0)
+        return NULL;
+    struct aot_block_template *entry = atomic_load_explicit(&template_slot(ip, mod)->block, memory_order_acquire);
+    if (!entry || entry->pc != ip || entry->mod != mod || entry->trans->off != mapped_file_offset(pt, ip))
+        return NULL;
+    uint64_t base = ip - entry->trans->off;
     cm_tlb = tlb;
-    if (jit_locate(ip, &off, &base) != entry->mod || off != entry->trans->off)
-        return NULL;
     const void *bytes = __tlb_read_ptr(tlb, ip);
     if (!bytes || memcmp(bytes, entry->code + entry->size, entry->guest_bytes))
         return NULL;
@@ -4469,7 +4492,7 @@ struct fiber_block *jit_restore_shell_block(addr_t ip, struct tlb *tlb) {
     pthread_mutex_unlock(&reg_lock);
     atomic_fetch_add_explicit(&st_blocks, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&st_aot, 1, memory_order_relaxed);
-    atomic_fetch_add_explicit(&st_shell_reused, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&st_template_reused, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&st_ticks, jit_ticks() - t0, memory_order_relaxed);
     count_decided(JIT_NATIVE);
     return b;
@@ -4615,8 +4638,8 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
             mod_hits[mod]++;
             mod_moved[mod] += moved;
             struct mm *mm = MM_OF_MEM(container_of(cm_tlb->mmu, struct mem, mmu));
-            if (decoded && mm->cache_shell_aot && !moved && !fixed && dbase == base)
-                remember_shell_block(decoded, U, mm, mod, img, at);
+            if (decoded && !moved && !fixed && dbase == base)
+                remember_aot_block(decoded, U, mm, mod, img, at);
         }
         pthread_mutex_unlock(&reg_lock);
         return JIT_NATIVE;
@@ -4994,7 +5017,7 @@ static size_t fault_ctx_report(char *buf, size_t size, const struct cpu_state *c
         }
         // what became of the two blocks: their claims and releases of slots
         uint64_t total = atomic_load_explicit(&slot_events_n, memory_order_relaxed);
-        uint64_t span = total < SLOT_EVENTS ? total : SLOT_EVENTS, now = mono_ms();
+        uint64_t span = total < SLOT_EVENTS ? total : SLOT_EVENTS, now = jit_ticks();
         const struct fiber_block *who[2] = {owner, to};
         for (int w = 0; w < 2; w++) {
             if (who[w] == NULL || (w == 1 && who[1] == who[0]))
@@ -5006,7 +5029,7 @@ static size_t fault_ctx_report(char *buf, size_t size, const struct cpu_state *c
                 if (ev->b != who[w])
                     continue;
                 shown++;
-                OUT("\n    %llu ms ago: %s slot %u of context %p, as guest %#llx", (unsigned long long) (now - ev->ms),
+                OUT("\n    %llu ms ago: %s slot %u of context %p, as guest %#llx", slot_age_ms(now, ev->ticks),
                     ev->kind == SLOT_CLAIMED ? "claimed" : ev->kind == SLOT_RELEASED ? "released" : "released (not its)",
                     ev->idx, (void *) ev->ctx, (unsigned long long) ev->addr);
             }
@@ -5058,7 +5081,7 @@ static size_t fault_ctx_report(char *buf, size_t size, const struct cpu_state *c
     if (idx < 0)
         return n;
     uint64_t total = atomic_load_explicit(&slot_events_n, memory_order_relaxed);
-    uint64_t span = total < SLOT_EVENTS ? total : SLOT_EVENTS, now = mono_ms();
+    uint64_t span = total < SLOT_EVENTS ? total : SLOT_EVENTS, now = jit_ticks();
     static const char *const kinds[] = {"claimed", "released", "released, not its own (another's)"};
     unsigned shown = 0, for_ctx = 0;
     OUT("  slot %ld, newest first, of the last %llu claims and releases:", idx, (unsigned long long) span);
@@ -5070,7 +5093,7 @@ static size_t fault_ctx_report(char *buf, size_t size, const struct cpu_state *c
         if (ev->idx != (uint32_t) idx || shown >= 8)
             continue;
         shown++;
-        OUT("\n    %llu ms ago: %s by block %p (guest %#llx)", (unsigned long long) (now - ev->ms),
+        OUT("\n    %llu ms ago: %s by block %p (guest %#llx)", slot_age_ms(now, ev->ticks),
             ev->kind < 3 ? kinds[ev->kind] : "?", (void *) ev->b, (unsigned long long) ev->addr);
     }
     OUT("%s\n  (%u of them of this context)\n", shown == 0 ? " none" : "", for_ctx);
@@ -5096,7 +5119,7 @@ static size_t fault_ctx_report(char *buf, size_t size, const struct cpu_state *c
         }
         pthread_mutex_unlock(&ctx_lock);
         OUT("\n    %llu ms ago: %s by block %p (guest %#llx), context %p: module %d at %#llx, address space %p%s",
-            (unsigned long long) (now - ev->ms), ev->kind < 3 ? kinds[ev->kind] : "?", (void *) ev->b,
+            slot_age_ms(now, ev->ticks), ev->kind < 3 ? kinds[ev->kind] : "?", (void *) ev->b,
             (unsigned long long) ev->addr, (void *) ev->ctx, emod, (unsigned long long) ebase, (void *) eof,
             eof == own ? " (the faulting thread's)" : "");
     }
@@ -5238,10 +5261,11 @@ static int cm_locate(addr_t pc, uint64_t *off, struct data **datap) {
     // realfs maps the file from file_offset rounded down to a host page, and
     // pt->offset counts from there.
     if (data->fd)
-        *off = data->file_offset - data->file_offset % real_page_size + pt->offset + PGOFFSET(pc);
+        *off = mapped_file_offset(pt, pc);
     // Looked up once per mapping (shared by forked address spaces).
-    if (data->jit_mod)
-        return data->jit_mod - 1;
+    int cached = atomic_load_explicit(&data->jit_mod, memory_order_relaxed);
+    if (cached)
+        return cached - 1;
     char path[MAX_PATH] = "[anon]";
     uint8_t id[20];
     unsigned id_len = 0;
@@ -5254,7 +5278,7 @@ static int cm_locate(addr_t pc, uint64_t *off, struct data **datap) {
     }
     int mod = cm_module_of(path, id, id_len);
     if (mod >= 0)
-        data->jit_mod = mod + 1;
+        atomic_store_explicit(&data->jit_mod, mod + 1, memory_order_release);
     return mod;
 }
 
@@ -5627,7 +5651,7 @@ size_t jit_describe(char *buf, size_t size) {
     // Modules that have an image: hits tell whether the module file is the
     // one the image was recorded from (no hits at all: a different version).
     pthread_mutex_lock(&reg_lock);
-    OUT("zsh AOT blocks restored: %llu, template bytes: %zu\n", (unsigned long long) st_shell_reused, shell_bytes);
+    OUT("AOT blocks restored across execs: %llu, template bytes: %zu\n", (unsigned long long) st_template_reused, template_bytes);
     OUT("modules with an image (blocks / AOT hits / of which moved):\n");
     for (unsigned m = 0; m < mod_next_cap; m++) {
         if (!mod_aot[m])

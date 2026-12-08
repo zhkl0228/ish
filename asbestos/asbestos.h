@@ -59,7 +59,7 @@ struct asbestos {
     lock_t lock;
     wrlock_t jetsam_lock;
 #ifdef ISH_JIT
-    void *jit_ctxs;             // guest-arm64/jit.c: per-module contexts of this address space
+    _Atomic(struct ctx_node *) jit_ctxs; // per-module contexts, freed with this address space
     struct list jit_all;        // in asbestos.c's list of every asbestos, for a flush of the code region
     struct list arena_blocks[JIT_MAX_ARENAS + 1]; // last list: blocks spanning multiple arenas
 #endif

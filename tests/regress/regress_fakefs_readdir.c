@@ -187,6 +187,19 @@ int main(void) {
     check("lseek to an entry's d_off: the entry after it next", r > 0 && strcmp(d->d_name, names[at + 1]) == 0, detail);
     close(fd);
 
+    // Replace a previously cached name with a different existing inode.
+    struct stat replacement;
+    int moved = stat("/tmp/d/f198", &replacement) == 0 && rename("/tmp/d/f198", "/tmp/d/f199") == 0;
+    dir = opendir("/tmp/d");
+    int old_name = 0, new_inode = 0;
+    while ((e = readdir(dir)) != NULL) {
+        old_name += strcmp(e->d_name, "f198") == 0;
+        if (moved && strcmp(e->d_name, "f199") == 0 && e->d_ino == replacement.st_ino)
+            new_inode++;
+    }
+    closedir(dir);
+    check("readdir after rename sees the replacement inode", moved && !old_name && new_inode == 1, "stale entry");
+
     // files deleted while the directory is read
     dir = opendir("/tmp/d");
     k = 0;

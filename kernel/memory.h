@@ -113,7 +113,7 @@ struct data {
     const char *name;
     // Guest module id + 1 for the ARM64 JIT (asbestos/guest-arm64/jit.c), 0
     // until looked up. Not under ISH_JIT: app code sees this struct too.
-    int jit_mod;
+    _Atomic int jit_mod;
     // Frees it when the last reference goes, instead of munmap and free: a
     // System V shared memory segment's (kernel/shm.c). NULL for the others.
     void (*release)(struct data *data);

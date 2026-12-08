@@ -498,6 +498,7 @@ struct asbestos *asbestos_new(struct mmu *mmu) {
     asbestos->invalidate_gen = asbestos_next_gen();
     asbestos->free_gen = asbestos_next_gen();
 #ifdef ISH_JIT
+    atomic_init(&asbestos->jit_ctxs, NULL);
     lock(&all_lock);
     list_add(&all_asbestos, &asbestos->jit_all);
     unlock(&all_lock);
@@ -809,8 +810,8 @@ static struct fiber_block *fiber_block_compile_units(addr_t ip, struct tlb *tlb,
     prebuilt_fn spec = native_offload_prebuilt_active() ? native_offload_prebuilt_lookup(ip) : NULL;
 #ifdef ISH_JIT
     struct jit_units *jit_units = spec ? NULL : jit_units_begin();
-    if (jit_units && !units && MM_OF_MEM(container_of(tlb->mmu, struct mem, mmu))->cache_shell_aot) {
-        struct fiber_block *cached = jit_restore_shell_block(ip, tlb);
+    if (jit_units && !units) {
+        struct fiber_block *cached = jit_restore_aot_block(ip, tlb);
         if (cached) {
             ISH_SIGNPOST_SCOPE_END(jit, "block_compile", _bc_spid);
             return cached;

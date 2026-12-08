@@ -385,7 +385,6 @@ struct mm *mm_new(void) {
     atomic_init(&mm->stack_start, 0);
     mm->exefile = NULL;
     mm->private_proxy = false;
-    mm->cache_shell_aot = false;
     mm->refcount = 1;
     return mm;
 }

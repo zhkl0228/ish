@@ -1241,9 +1241,8 @@ static void dir_read_ahead(struct fd *fd, struct fakefs_dir_ahead *a) {
             a->e[a->n].pos = realfs_telldir(fd);
             a->n++;
         }
-        uint64_t version = path_cache_version(fs);
+        uint64_t version = 0;
         bool begun = false;
-        unsigned kept = 0;
         for (unsigned i = 0; i < a->n; i++) {
             struct dir_entry *entry = &a->e[i].entry;
             entry_path(path, dir_path, dir_len, entry->name);
@@ -1258,20 +1257,16 @@ static void dir_read_ahead(struct fd *fd, struct fakefs_dir_ahead *a) {
             bool via_hook = false;
             bind_mount_translate_path_ex(path, host_check, sizeof(host_check), &via_hook);
             if (!via_hook) {
-                if (!begun) {
+                if (!begun)
                     db_begin_read(fs);
-                    begun = true;
-                }
-                inode_t inode = 0;
-                entry->inode = path_read_stat_keep(fs, version, path, NULL, &inode) ? inode : 0;
+                entry->inode = path_read_inode_in_batch(fs, path, !begun, &version);
+                begun = true;
             }
-            a->e[kept++] = a->e[i];
         }
         if (begun)
             db_commit(fs);
-        a->n = kept;
         // none in meta.db: a bind mount's made; still none, skipped
-        kept = 0;
+        unsigned kept = 0;
         for (unsigned i = 0; i < a->n; i++) {
             struct dir_entry *entry = &a->e[i].entry;
             if (entry->inode == 0) {
@@ -1281,7 +1276,9 @@ static void dir_read_ahead(struct fd *fd, struct fakefs_dir_ahead *a) {
                 if (entry->inode == 0)
                     continue;
             }
-            a->e[kept++] = a->e[i];
+            if (kept != i)
+                a->e[kept] = a->e[i];
+            kept++;
         }
         a->n = kept;
     }
