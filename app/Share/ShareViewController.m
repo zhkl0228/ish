@@ -130,9 +130,21 @@ static NSURL *GroupContainer(NSString **problem) {
 // any queue
 - (void)save:(NSItemProvider *)provider into:(NSURL *)staging
         done:(void (^)(NSString *name, NSString *problem))done {
-    // A web page's link (a file's URL is a file's, below)
-    if ([provider hasItemConformingToTypeIdentifier:UTTypeURL.identifier] &&
-        ![provider hasItemConformingToTypeIdentifier:UTTypeFileURL.identifier]) {
+    if ([provider hasItemConformingToTypeIdentifier:UTTypeFileURL.identifier]) {
+        [provider loadItemForTypeIdentifier:UTTypeFileURL.identifier options:nil completionHandler:^(NSURL *url, NSError *error) {
+            if (!url.isFileURL) {
+                done(nil, [NSString stringWithFormat:@"File URL: %@", error.localizedDescription ?: url.absoluteString]);
+                return;
+            }
+            BOOL scoped = [url startAccessingSecurityScopedResource];
+            [self copyFile:url name:url.lastPathComponent into:staging done:done];
+            if (scoped)
+                [url stopAccessingSecurityScopedResource];
+        }];
+        return;
+    }
+    // A web page's link
+    if ([provider hasItemConformingToTypeIdentifier:UTTypeURL.identifier]) {
         [provider loadObjectOfClass:NSURL.class completionHandler:^(NSURL *url, NSError *error) {
             if (url == nil) {
                 done(nil, [NSString stringWithFormat:@"a link: %@", error.localizedDescription]);
@@ -144,8 +156,9 @@ static NSURL *GroupContainer(NSString **problem) {
         }];
         return;
     }
-    // Text
-    if ([provider hasItemConformingToTypeIdentifier:UTTypePlainText.identifier]) {
+    // Unnamed text shared without a file URL.
+    NSString *suggestedName = provider.suggestedName;
+    if (suggestedName.length == 0 && [provider hasItemConformingToTypeIdentifier:UTTypePlainText.identifier]) {
         [provider loadObjectOfClass:NSString.class completionHandler:^(NSString *string, NSError *error) {
             if (string == nil) {
                 done(nil, [NSString stringWithFormat:@"text: %@", error.localizedDescription]);
@@ -165,21 +178,24 @@ static NSURL *GroupContainer(NSString **problem) {
                 done(nil, [NSString stringWithFormat:@"%@: %@", type, error.localizedDescription]);
                 return;
             }
-            // the file is there till this returns
-            NSString *name = provider.suggestedName.length > 0 && url.pathExtension.length > 0
-                ? [provider.suggestedName stringByAppendingPathExtension:url.pathExtension]
-                : url.lastPathComponent;
-            NSURL *part = [staging URLByAppendingPathComponent:[@".part-" stringByAppendingString:NSUUID.UUID.UUIDString]];
-            NSError *copyError;
-            if (![NSFileManager.defaultManager copyItemAtURL:url toURL:part error:&copyError]) {
-                done(nil, [NSString stringWithFormat:@"%@: %@", name, copyError.localizedDescription]);
-                return;
-            }
-            [self rename:part name:name into:staging done:done];
+            // The temporary file is available until this callback returns.
+            NSString *name = suggestedName.length > 0 ? suggestedName : url.lastPathComponent;
+            [self copyFile:url name:name into:staging done:done];
         }];
         return;
     }
     done(nil, [NSString stringWithFormat:@"nothing it saves (%@)", [provider.registeredTypeIdentifiers componentsJoinedByString:@", "]]);
+}
+
+- (void)copyFile:(NSURL *)url name:(NSString *)name into:(NSURL *)staging
+            done:(void (^)(NSString *name, NSString *problem))done {
+    NSURL *part = [staging URLByAppendingPathComponent:[@".part-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    NSError *error;
+    if (![NSFileManager.defaultManager copyItemAtURL:url toURL:part error:&error]) {
+        done(nil, [NSString stringWithFormat:@"%@: %@", name, error.localizedDescription]);
+        return;
+    }
+    [self rename:part name:name into:staging done:done];
 }
 
 - (void)write:(NSData *)data name:(NSString *)name into:(NSURL *)staging
