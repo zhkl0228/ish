@@ -89,7 +89,7 @@ struct rowcol {
 
     ScrollbarView *scrollbarView = self.scrollbarView = [[ScrollbarView alloc] initWithFrame:self.bounds];
     scrollbarView.delegate = self;
-    scrollbarView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    scrollbarView.showsVerticalScrollIndicator = NO;
     // Dragging the terminal down into the keyboard pulls the keyboard down with
     // the finger, as in Messages. That needs the drag to start even with nothing
     // to scroll (no scrollback, or a full-screen program like tmux), which takes
@@ -244,7 +244,6 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollRange", 
     webView.frame = (CGRect) {.size = self.scrollbarView.bounds.size};
     self.opaque = webView.opaque = NO;
     webView.backgroundColor = UIColor.clearColor;
-    webView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 
     self.scrollbarView.contentView = webView;
     [self.scrollbarView addSubview:webView];
@@ -454,7 +453,8 @@ static const int kMaxFontSize = 72;
         // without the software keyboard.
         NSDictionary *tap = message.body;
         BOOL fresh = [tap[@"fresh"] boolValue];
-        BOOL inputOnly = self.agentInput || ![tap[@"alternate"] boolValue];
+        BOOL alternate = [tap[@"alternate"] boolValue];
+        BOOL inputOnly = self.limitKeyboardTapToInput ? self.limitKeyboardTapToInput(alternate) : !alternate;
         NSInteger line = [tap[@"line"] integerValue];
         if (inputOnly && !fresh && (line < [tap[@"input"] integerValue] - 1 || line > [tap[@"inputEnd"] integerValue] + 1))
             return;
@@ -677,9 +677,10 @@ static const int kMaxFontSize = 72;
     if (self.scrollbarView.contentSize.height == height)
         return;
     // Changing the size can clamp the offset, which must not be echoed back as a scroll.
+    BOOL wasSyncing = self.syncingScroll;
     self.syncingScroll = YES;
     self.scrollbarView.contentSize = CGSizeMake(0, height);
-    self.syncingScroll = NO;
+    self.syncingScroll = wasSyncing;
 }
 
 // The scroll view as high as the terminal shows (the keyboard up or down, a
@@ -690,6 +691,12 @@ static const int kMaxFontSize = 72;
 // 30 again, the tab half empty with its keyboard down.
 - (void)layoutSubviews {
     [super layoutSubviews];
+    // Changing the viewport can clamp UIKit's offset before xterm has
+    // resized. Let xterm report its new position instead of feeding that
+    // temporary offset back as a user scroll.
+    CGPoint offset = self.scrollbarView.contentOffset;
+    self.syncingScroll = YES;
+    self.scrollbarView.frame = self.bounds;
     UIView *page = self.scrollbarView.contentView;
     CGSize size = self.scrollbarView.bounds.size;
     if (page != nil && !CGSizeEqualToSize(page.frame.size, size)) {
@@ -700,6 +707,9 @@ static const int kMaxFontSize = 72;
         page.frame = frame;
     }
     [self applyScrollRange];
+    if (!CGPointEqualToPoint(self.scrollbarView.contentOffset, offset))
+        [self.scrollbarView setContentOffset:offset animated:NO];
+    self.syncingScroll = NO;
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
@@ -782,11 +792,6 @@ static const int kMaxFontSize = 72;
     _keyboardAppearance = keyboardAppearance;
     if (needsFirstResponderDance) {
         [self becomeFirstResponder];
-    }
-    if (keyboardAppearance == UIKeyboardAppearanceLight) {
-        self.scrollbarView.indicatorStyle = UIScrollViewIndicatorStyleBlack;
-    } else {
-        self.scrollbarView.indicatorStyle = UIScrollViewIndicatorStyleWhite;
     }
 }
 

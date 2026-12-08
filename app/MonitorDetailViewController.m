@@ -105,15 +105,24 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 4;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:stack];
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [self.view addSubview:scroll];
+    [scroll addSubview:stack];
     self.stack = stack;
-    // the safe area leaves out the arrow
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    UILayoutGuide *content = scroll.contentLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [stack.topAnchor constraintEqualToAnchor:safe.topAnchor constant:kInset],
-        [stack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:kInset],
-        [stack.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-kInset],
-        [stack.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-kInset],
+        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:kInset],
+        [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:kInset],
+        [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-kInset],
+        [stack.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-kInset],
+        [content.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
     ]];
 
     // The CPUs: all of them, user and system, each one, the device's load

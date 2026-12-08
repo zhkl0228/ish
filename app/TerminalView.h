@@ -40,17 +40,10 @@ enum OverrideAppearance {
 // still scrolls, a long press still selects). Set with marginView.
 @property (copy, nullable) void (^marginTapped)(void);
 
-// A tap brings the keyboard up in the input only, not on what was written
-// above it (2026-11-28: asked for; a tap on Claude Code's conversation, or on
-// a shell's output, brought it up): the cursor's logical line, the one above
-// it (Claude Code's box's top edge) and those under it. A new or cleared
-// screen, its input alone at the top, takes a tap anywhere. A hardware
-// keyboard gets input focus without the software keyboard, as elsewhere. So
-// on the normal screen, whatever runs (a shell, a REPL), and on the alternate
-// screen where an AI agent owns the terminal
-// (agentInput: Claude Code draws its input there, and puts the cursor in it);
-// a full-screen program's taps (vi, less) are its input anywhere.
-@property BOOL agentInput;
+// Whether a tap must be near the input line to show the keyboard. The
+// foreground program decides at tap time: top takes input anywhere even on
+// the normal screen, while an agent has a prompt on either screen.
+@property (copy, nullable) BOOL (^limitKeyboardTapToInput)(BOOL alternate);
 // A tap brings the keyboard up nowhere: the column's letter pad is shown
 // (TerminalViewController's padShown), what is typed is typed on it
 @property BOOL keyboardWithheld;

@@ -158,6 +158,12 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // above the keyboard and the keys over it (the paste key's row), or the home
 // indicator (aboveKeys: applyBottomPad)
 @property NSLayoutConstraint *monitorColumnTop;
+@property (weak, nonatomic) IBOutlet NSLayoutConstraint *terminalTrailing;
+@property NSLayoutConstraint *monitorColumnTrailing;
+@property NSLayoutConstraint *keysUnderMeters;
+@property NSLayoutConstraint *keysUnderTabs;
+@property BOOL addedKeyColumn;
+@property BOOL softwareKeyboardVisible;
 // Keys in the column, right under its meters, while it is shown
 // (updateColumnKeys, addColumnKeys): with the keyboard down, what a program's
 // menus take (claude's: / for its commands, esc to leave one) without the
@@ -463,15 +469,20 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
     column.hidden = YES;
     [self.view addSubview:column];
     self.monitorColumn = column;
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     self.monitorColumnTop = [column.topAnchor constraintEqualToAnchor:self.view.topAnchor];
+    self.monitorColumnTrailing = [column.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor];
     [NSLayoutConstraint activateConstraints:@[
-        [column.leadingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [column.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [column.leadingAnchor constraintEqualToAnchor:self.termView.trailingAnchor],
+        self.monitorColumnTrailing,
         self.monitorColumnTop,
     ]];
     [self addColumnKeys];
     __weak typeof(self) weakSelf = self;
+    self.termView.limitKeyboardTapToInput = ^BOOL(BOOL alternate) {
+        TerminalViewController *controller = weakSelf;
+        ColumnKeyProfile profile = [controller programProfileForSession:controller.selectedSession];
+        return profile == ColumnKeyProfileAgent || (!alternate && profile != ColumnKeyProfileTop);
+    };
     self.termView.marginTapped = self.monitorStrip.activated = ^{
         [weakSelf showMeterDetailsFrom:weakSelf.monitorStrip];
     };
@@ -1207,17 +1218,13 @@ static NSURL *SavedTabsDirectory(void) {
            extraKeys.window != nil ? "" : " (not in a window)");
     self.keyboardNoticeKept = NO;
     self.keyboardPad = pad;
-    // The on-screen keyboard up (100 points of it or more over the terminal,
-    // excluding the extra keys alone and the floating keyboard): the column
-    // keeps the CPU and the memory only, and
-    // of its keys esc and tab, under the memory where it leaves them the
-    // room over the keyboard (columnKeysUp)
     self.keyboardUp = pad >= 100;
-    self.monitorColumn.keyboardUp = self.keyboardUp;
-    // and the meters' details, open, the CPUs and the memory only then
+    self.softwareKeyboardVisible = keyboardFrame.size.height >= 100;
+    BOOL compactMeters = [self compactMetersForKeyboard];
+    self.monitorColumn.keyboardUp = compactMeters;
     if ([self.presentedViewController isKindOfClass:MonitorDetailViewController.class])
-        ((MonitorDetailViewController *) self.presentedViewController).keyboardUp = self.keyboardUp;
-    [self updateColumnKeys];
+        ((MonitorDetailViewController *) self.presentedViewController).keyboardUp = compactMeters;
+    [self updateMonitorColumn];
     // Nothing to move: no layout, which would lay out the keyboard's window
     if (![self applyBottomPad])
         return;
@@ -1664,6 +1671,9 @@ static const CGFloat kColumnKeysBottom = 24;
     NSLayoutConstraint *underMeters = [glass.topAnchor constraintEqualToAnchor:self.monitorColumn.rowsBottomAnchor
                                                                       constant:8];
     underMeters.priority = UILayoutPriorityRequired - 1;
+    self.keysUnderMeters = underMeters;
+    self.keysUnderTabs = [glass.topAnchor constraintEqualToAnchor:self.tabBar.bottomAnchor constant:8];
+    self.keysUnderTabs.priority = UILayoutPriorityRequired - 1;
     [NSLayoutConstraint activateConstraints:@[
         [glass.widthAnchor constraintEqualToConstant:kColumnKeysWidth],
         [glass.centerXAnchor constraintEqualToAnchor:self.monitorColumn.metersCenterXAnchor],
@@ -1762,11 +1772,6 @@ static const CGFloat kColumnKeysBottom = 24;
 }
 
 - (void)updateColumnProfile {
-    // A tap on an agent's conversation is not for the keyboard; on its
-    // editor's (its prompt in vi), as on any full-screen program's, it is
-    BOOL agentInput = [self programProfileForSession:self.selectedSession] == ColumnKeyProfileAgent;
-    if (self.termView.agentInput != agentInput)
-        self.termView.agentInput = agentInput;
     // Claude Code's wheel reports scroll 2 lines (claude-wrapper), and the
     // first after a turn none
     BOOL claude = [self.selectedSession.foregroundJobPrograms containsObject:@"claude"];
@@ -1903,11 +1908,11 @@ static const CGFloat kColumnKeysBottom = 24;
 // are their only place. Folded, the column has not the room for two from the
 // status bar's region (174) to the bar (371): it squashed the memory.
 - (void)updateColumnKeys {
-    BOOL shown = !self.monitorColumn.hidden;
+    BOOL shown = self.addedKeyColumn || !self.monitorColumn.hidden;
     BOOL up = self.keyboardUp;
     BOOL hardwareKeyboard = GCKeyboard.coalescedKeyboard != nil;
     // Close the letter pad when its key leaves the column.
-    if (self.padShown && (!shown || up || hardwareKeyboard))
+    if (self.padShown && (!shown || up || (hardwareKeyboard && !self.addedKeyColumn)))
         self.padShown = NO;
     if (self.columnKeys.hidden == shown)
         self.columnKeys.hidden = !shown;
@@ -1915,7 +1920,7 @@ static const CGFloat kColumnKeysBottom = 24;
     NSArray<UIView *> *upKeys = self.columnKeysUp[@(self.columnProfile)];
     BOOL upKeysFit = up && [self columnHasRoomForKeys:upKeys];
     NSArray<UIView *> *alwaysKeys = self.columnKeysAlways[@(self.columnProfile)];
-    UIView *firstKey = hardwareKeyboard ? self.columnPasteKey : self.padKey;
+    UIView *firstKey = hardwareKeyboard && !self.addedKeyColumn ? self.columnPasteKey : self.padKey;
     NSArray<UIView *> *middle = self.columnProfileKeys[@(self.columnProfile)];
     NSArray<UIView *> *padKeys = self.padShown ? self.columnPadKeys[@(self.columnProfile)] : nil;
     NSMutableArray<UIView *> *wantedKeys = [NSMutableArray array];
@@ -1940,6 +1945,11 @@ static const CGFloat kColumnKeysBottom = 24;
             [wantedKeys removeObject:key];
         }
     }
+    // In a short window keep the pad launcher ahead of secondary keys.
+    if (self.addedKeyColumn) {
+        while (wantedKeys.count > 1 && ![self columnHasRoomForKeys:wantedKeys])
+            [wantedKeys removeLastObject];
+    }
     BOOL anyKey = NO;
     for (UIView *key in self.columnKeys.arrangedSubviews) {
         BOOL wanted = [wantedKeys containsObject:key];
@@ -1959,7 +1969,7 @@ static const CGFloat kColumnKeysBottom = 24;
     // bar of an external keyboard's is: the bar keeps to the safe area.
     // Narrower or wider, the bar's keys are sized again (resizeBar, from
     // BarView's layoutSubviews).
-    BOOL underColumn = shown && up;
+    BOOL underColumn = !self.addedKeyColumn && shown && up;
     if (self.barUnderColumn.active != underColumn) {
         NSLayoutConstraint *barOn = underColumn ? self.barUnderColumn : self.barTrailing;
         NSLayoutConstraint *barOff = underColumn ? self.barTrailing : self.barUnderColumn;
@@ -1985,11 +1995,12 @@ static const CGFloat kColumnKeysBottom = 24;
 // (columnKeysAtBottom); 8 between the meters and the keys' capsule, the keys
 // kColumnKeysInset from its ends (addColumnKeys)
 - (BOOL)columnHasRoomForKeys:(NSArray<UIView *> *)keys {
-    CGFloat height = self.monitorColumn.leastHeight + 8 + 2 * kColumnKeysInset - self.columnKeys.spacing;
+    CGFloat meterHeight = self.monitorColumn.hidden ? 0 : self.monitorColumn.leastHeight + 8;
+    CGFloat height = meterHeight + 2 * kColumnKeysInset - self.columnKeys.spacing;
     for (UIView *key in keys)
         height += self.columnKeys.spacing + [key systemLayoutSizeFittingSize:UILayoutFittingCompressedSize].height;
     CGFloat bottom = self.keyboardUp ? self.view.bounds.size.height - MAX(self.keyboardPad, self.view.safeAreaInsets.bottom) - 8
-                                     : self.view.bounds.size.height - kColumnKeysBottom;
+                                     : self.view.bounds.size.height + self.columnKeysAtBottom.constant;
     return self.monitorColumnTop.constant + height <= bottom;
 }
 
@@ -2324,7 +2335,25 @@ static NSString *ShellQuoted(NSString *string) {
     UIView *view = self.view;
     UIEdgeInsets insets = view.safeAreaInsets;
     CGSize size = view.bounds.size;
-    BOOL column = UserPreferences.shared.showMeters && insets.right >= 44 && insets.left < insets.right / 2;
+    BOOL nativeColumn = insets.right >= 44 && insets.left < insets.right / 2;
+    self.addedKeyColumn = !nativeColumn && !self.softwareKeyboardVisible && !self.keyboardUp;
+    BOOL column = UserPreferences.shared.showMeters && (nativeColumn || self.addedKeyColumn);
+    // Leave the terminal cells entirely to the left of the keys. The native
+    // column already lies outside the safe area.
+    CGFloat trailing = self.addedKeyColumn ? -(kColumnKeysWidth + 12) : 0;
+    if (self.terminalTrailing.constant != trailing)
+        self.terminalTrailing.constant = trailing;
+    CGFloat columnEdge = self.addedKeyColumn ? -insets.right : 0;
+    if (self.monitorColumnTrailing.constant != columnEdge)
+        self.monitorColumnTrailing.constant = columnEdge;
+    BOOL keysUnderTabs = self.addedKeyColumn && !column;
+    if (self.keysUnderMeters.active == keysUnderTabs)
+        self.keysUnderMeters.active = !keysUnderTabs;
+    if (self.keysUnderTabs.active != keysUnderTabs)
+        self.keysUnderTabs.active = keysUnderTabs;
+    CGFloat bottomInset = self.addedKeyColumn ? MAX(insets.bottom, kColumnKeysBottom) : kColumnKeysBottom;
+    if (self.columnKeysAtBottom.constant != -bottomInset)
+        self.columnKeysAtBottom.constant = -bottomInset;
 
     UIStatusBarManager *statusBar = view.window.windowScene.statusBarManager;
     BOOL statusHidden = statusBar == nil || statusBar.statusBarHidden;
@@ -2364,7 +2393,7 @@ static NSString *ShellQuoted(NSString *string) {
         }
 #endif
     }
-    if (top == 0) {
+    if (top == 0 || self.addedKeyColumn) {
         top = MAX(insets.top, CGRectGetMaxY(self.tabBar.frame)) + 8;
         [by addObject:statusHidden ? @"the status bar hidden: under the tab bar"
                                    : @"nothing said of where the status bar ends: under the tab bar"];
@@ -2393,7 +2422,7 @@ static NSString *ShellQuoted(NSString *string) {
     if (self.termView.marginView != margin)
         self.termView.marginView = margin;
     // before the keys, which go by it
-    if (column && self.monitorColumnTop.constant != top)
+    if ((column || self.addedKeyColumn) && self.monitorColumnTop.constant != top)
         self.monitorColumnTop.constant = top;
     [self updateColumnKeys];
 }
@@ -2405,12 +2434,16 @@ static NSString *ShellQuoted(NSString *string) {
     [super updateViewConstraints];
 }
 
+- (BOOL)compactMetersForKeyboard {
+    return self.keyboardUp && self.traitCollection.userInterfaceIdiom != UIUserInterfaceIdiomPad;
+}
+
 // In a popover pointing at the meters it was asked from, as they read
 - (void)showMeterDetailsFrom:(MonitorView *)meters {
     MonitorDetailViewController *details = [[MonitorDetailViewController alloc] initWithSampler:self.monitorSampler
                                                                                      sourceView:meters
                                                                                      sourceRect:meters.metersFrame];
-    details.keyboardUp = self.keyboardUp;
+    details.keyboardUp = [self compactMetersForKeyboard];
     [self presentViewController:details animated:YES completion:nil];
 }
 

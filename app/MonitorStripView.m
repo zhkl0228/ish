@@ -295,6 +295,8 @@ NSString *MonitorDetailsHint(void) {
     self.cpuBar.backgroundColor = self.memoryBar.backgroundColor = [foreground colorWithAlphaComponent:0.12];
     self.cpuBar.fill.backgroundColor = fill;
     self.memoryBar.fill.backgroundColor = MonitorMemoryColor(reading.memoryFraction, fill);
+    self.heatIcon.hidden = self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad &&
+                           reading.thermalState == NSProcessInfoThermalStateNominal;
     self.heatIcon.tintColor = MonitorThermalColor(reading.thermalState, [foreground colorWithAlphaComponent:0.35]);
 }
 
