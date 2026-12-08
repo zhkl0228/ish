@@ -14,9 +14,9 @@ body {
     left: 4px; right: 4px;
 }
 
-/* The app's scroll view stands for xterm.js's, and shows the scroll bar */
-.xterm .xterm-scrollable-element > .scrollbar,
-.xterm .xterm-scrollable-element > .shadow {
+/* UIKit handles scrolling; leave the gutter available for the meters. */
+.xterm .xterm-scrollable-element > .xterm-scrollbar,
+.xterm .xterm-scrollable-element > .xterm-shadow {
     display: none !important;
 }
 
