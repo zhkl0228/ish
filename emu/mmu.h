@@ -51,15 +51,17 @@ struct mmu {
 #define MEM_WRITE 1
 #define MEM_WRITE_PTRACE 2
 
-struct mmu_ops {
-    // type is MEM_READ or MEM_WRITE
-    void *(*translate)(struct mmu *mmu, addr_t addr, int type);
-    // Like translate(MEM_WRITE) but returns NULL instead of triggering CoW/GROWSDOWN.
-    // Used by TLB to speculatively populate write permission on read miss.
-    void *(*translate_write_nofault)(struct mmu *mmu, addr_t addr);
+struct mmu_translation {
+    void *ptr;
+    // A write through ptr can bypass the write fault handler.
+    bool writable;
 };
 
-static inline void *mmu_translate(struct mmu *mmu, addr_t addr, int type) {
+struct mmu_ops {
+    struct mmu_translation (*translate)(struct mmu *mmu, addr_t addr, int type);
+};
+
+static inline struct mmu_translation mmu_translate(struct mmu *mmu, addr_t addr, int type) {
     return mmu->ops->translate(mmu, addr, type);
 }
 

@@ -122,24 +122,9 @@ _addr   .req x7    // Changed from x3/x4 to x7 to avoid conflict with guest low 
 9:
     .endif
 #endif
-    // Cross-page check: if page offset > (0x1000 - access_size), need special handling
-    and w8, w7, #0xfff
-    cmp x8, #(0x1000-(\size/8))
-    .ifc \type,read
-        b.hi crosspage_load_\id
-    .else
-        b.hi crosspage_write_prep_\id
-    .endif
-
-    // Extract page-aligned address (48-bit address space, clear low 12 bits)
-    and x8, x7, #0xfffffffffffff000
-    .ifc \type,write
-        str x8, [_tlb, #(-TLB_entries+TLB_dirty_page)]
-    .endif
-    // (An entry of a page whose mapping another thread changed is gone:
-    // mmu_tlbs_invalidate. Nothing else is checked.)
-
-    // TLB_INDEX with the final mask and shift folded into the extract.
+    // Subtracting a matching page base leaves just the offset. One unsigned
+    // comparison catches a miss, a denied write and a cross-page access.
+lookup_\id:
     eor x9, x7, x7, lsr #13
     ubfx x9, x9, #12, #13
     add x9, _tlb, x9, lsl #5
@@ -148,8 +133,11 @@ _addr   .req x7    // Changed from x3/x4 to x7 to avoid conflict with guest low 
     .else
         ldp x10, x9, [x9, #TLB_ENTRY_data_minus_addr]
     .endif
-    cmp x8, x9
-    b.ne handle_miss_\id
+    // The hash uses only bits 12..37, so it can start before stripping the tag.
+    and x7, x7, #0xffffffffffff
+    sub x8, x7, x9
+    cmp x8, #(0x1000-(\size/8))
+    b.hi handle_miss_\id
 
     // NOTE: segfault_addr is NOT stored here for performance.
     // On JIT crash (stale TLB SIGSEGV), crash_handler reconstructs
@@ -160,6 +148,15 @@ back_\id:
 
 .macro \type\()_bullshit size, id
 handle_miss_\id :
+    .if \size > 8
+        and w8, w7, #0xfff
+        cmp x8, #(0x1000-(\size/8))
+        .ifc \type,read
+            b.hi crosspage_load_\id
+        .else
+            b.hi crosspage_write_prep_\id
+        .endif
+    .endif
     bl NAME(handle_\type\()_miss)
     cbz x0, segfault_\type\()_\id
     mov _addr, x0
@@ -219,20 +216,7 @@ watch_hit_\id :
     ldp x23, x24, [sp, #0x20]
     ldp x21, x22, [sp, #0x10]
     ldp x19, x20, [sp], #0x60
-    // Fall through to the normal write_prep path (re-do the cross-page check)
-    and w8, w7, #0xfff
-    cmp x8, #(0x1000-(\size/8))
-    b.hi crosspage_write_prep_\id
-    and x8, x7, #0xfffffffffffff000
-    str x8, [_tlb, #(-TLB_entries+TLB_dirty_page)]
-    eor x9, x7, x7, lsr #13
-    ubfx x9, x9, #12, #13
-    add x9, _tlb, x9, lsl #5
-    ldp x10, x9, [x9, #TLB_ENTRY_data_minus_addr]
-    cmp x8, x9
-    b.ne handle_miss_\id
-    add x7, x10, x7
-    b back_\id
+    b lookup_\id
 .endif
 #endif
 .endm
@@ -240,9 +224,11 @@ watch_hit_\id :
 .endr
 
 .macro write_done size, id
-    add x8, _cpu, #LOCAL_value
-    cmp x8, x7
-    b.eq crosspage_store_\id
+    .if \size > 8
+        add x8, _cpu, #LOCAL_value
+        cmp x8, x7
+        b.eq crosspage_store_\id
+    .endif
 back_write_done_\id :
 .endm
 

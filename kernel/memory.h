@@ -148,9 +148,8 @@ struct pt_entry {
 // mapping was created with MAP_SHARED, should not CoW
 #define P_SHARED (1 << 7)
 // W^X for the JIT: the page contains guest code that has been compiled into
-// fiber blocks. While set, no TLB entry may be stamped writable for the page
-// (translate_write_nofault refuses), so every guest store to it takes the
-// mem_ptr write-miss path, which invalidates the page's compiled blocks and
+// fiber blocks. While set, no TLB entry may be stamped writable for the page,
+// so a guest store takes the mem_ptr write-miss path, invalidates its blocks and
 // clears this flag (bumping mmu->changes) before the store is allowed to
 // land. Set by mmu_mark_code_page when a block is compiled from the page.
 #define P_CODE (1 << 8)

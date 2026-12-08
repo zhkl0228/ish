@@ -17,9 +17,8 @@
 // - accesses across the end of a page: the check fails, and so does the
 //   full lookup;
 // - a post-index load, then the base's new address, and the next page;
-// - a store after a load of a page made read-only: a write's check takes
-//   the entry's page_if_writable, and the guest gets SIGSEGV at the store,
-//   the memory as it was;
+// - a store to a page made read-only faults without changing its contents,
+//   including through a tagged pointer;
 // - the next page made PROT_NONE: SIGSEGV at the access there;
 // and that the JIT made such checks (/proc/ish/jit).
 //
@@ -226,12 +225,21 @@ int main(void) {
     }
     for (int i = 0; i < 64; i++)
         probe_store(ro + 128);
+    void *tagged = (void *) ((uintptr_t) (ro + 128) | (UINT64_C(0x80) << 56));
+    uint64_t expected = at(ro + 128) + 1;
+    check("tagged address reads and writes the mapped page",
+          probe_store(tagged) == expected && at(ro + 136) == expected, "");
     uint64_t kept = at(ro + 136);
     mprotect(ro, PAGE, PROT_READ);
     void *addr = faulting(probe_store, ro + 128, 3);
     snprintf(wrong, sizeof(wrong), "fault at %p (want %p), the word there %#llx (was %#llx)", addr,
              (void *) (ro + 136), (unsigned long long) at(ro + 136), (unsigned long long) kept);
     check("a store after a load of a read-only page: SIGSEGV at the store, nothing written",
+          addr == ro + 136 && at(ro + 136) == kept, wrong);
+
+    addr = faulting(probe_store, tagged, 3);
+    snprintf(wrong, sizeof(wrong), "fault at %p, want %p", addr, (void *) (ro + 136));
+    check("tagged address observes the new read-only permission at the store",
           addr == ro + 136 && at(ro + 136) == kept, wrong);
 
     // The next page PROT_NONE once hot
@@ -247,6 +255,13 @@ int main(void) {
     addr = faulting(probe_next, two + 256, 3);
     snprintf(wrong, sizeof(wrong), "fault at %p, want %p", addr, (void *) (two + 256 + PAGE));
     check("the next page PROT_NONE: SIGSEGV at the access there", addr == two + 256 + PAGE, wrong);
+
+    volatile uint8_t *last_byte = two + PAGE - 1;
+    *last_byte = 0x5a;
+    check("byte load and store at the end of the accessible page", *last_byte == 0x5a, "");
+    addr = faulting(probe_store, two + PAGE - 4, 3);
+    snprintf(wrong, sizeof(wrong), "fault at %p, want %p", addr, (void *) (two + PAGE));
+    check("an eight-byte read crossing into PROT_NONE faults at the second page", addr == two + PAGE, wrong);
 
     long long after = reused_checks();
     if (after == -2)

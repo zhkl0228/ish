@@ -1181,14 +1181,14 @@ static pages_t cow_cluster(struct mem *mem, page_t page, unsigned flags, page_t 
     return cluster;
 }
 
-// This version will return NULL instead of making necessary pagetable changes.
-// Used by the emulator to avoid deadlocks.
-static void *mem_ptr_nofault(struct mem *mem, addr_t addr, int type) {
-    struct pt_entry *entry = mem_pt(mem, PAGE(addr));
+// Decode both permissions from the same PTE as the host pointer. A read of
+// a CoW or code page must leave its first write on the fault path.
+static struct mmu_translation mem_entry_translation(struct pt_entry *entry, addr_t addr, int type) {
     if (entry == NULL)
-        return NULL;
-    if (type == MEM_WRITE && !P_WRITABLE(entry->flags))
-        return NULL;
+        return (struct mmu_translation) {0};
+    unsigned flags = __atomic_load_n(&entry->flags, __ATOMIC_ACQUIRE);
+    if (type == MEM_WRITE && !P_WRITABLE(flags))
+        return (struct mmu_translation) {0};
     // A page the guest made unreachable (PROT_NONE) is no more read than
     // written. Its host memory was PROT_NONE only if it was mapped so
     // (pt_map_nothing): the read faulted on the host, and the run loop took
@@ -1199,14 +1199,21 @@ static void *mem_ptr_nofault(struct mem *mem, addr_t addr, int type) {
     // page made PROT_NONE by mprotect kept its host memory readable, and the
     // read went through. Writable or executable counts as readable, as on
     // Linux.
-    if (type == MEM_READ && !(entry->flags & (P_READ | P_WRITE | P_EXEC)))
-        return NULL;
-    return entry->data->data + entry->offset + PGOFFSET(addr);
+    if (type == MEM_READ && !(flags & P_RWX))
+        return (struct mmu_translation) {0};
+    return (struct mmu_translation) {
+        .ptr = entry->data->data + entry->offset + PGOFFSET(addr),
+        .writable = P_WRITABLE(flags) && !(flags & P_CODE),
+    };
 }
 
-void *mem_ptr(struct mem *mem, addr_t addr, int type) {
+static struct mmu_translation mem_translate(struct mem *mem, addr_t addr, int type) {
+    page_t page = PAGE(addr);
+    struct pt_entry *entry = mem_pt(mem, page);
+    if (entry != NULL && type == MEM_READ)
+        return mem_entry_translation(entry, addr, type);
 #ifndef NDEBUG
-    void *old_ptr = mem_ptr_nofault(mem, addr, type); // just for an assert
+    void *old_ptr = mem_entry_translation(entry, addr, type).ptr; // just for an assert
     // Set once we drop mem->lock below. While the lock is released the page
     // table is fair game for other threads, and the CoW path deliberately
     // installs a freshly mmap'd page, so `old_ptr` stops being a valid
@@ -1221,8 +1228,6 @@ void *mem_ptr(struct mem *mem, addr_t addr, int type) {
     bool remapped = false;
 #endif
 
-    page_t page = PAGE(addr);
-    struct pt_entry *entry = mem_pt(mem, page);
     extern __thread volatile sig_atomic_t in_jit;
 
     if (entry == NULL) {
@@ -1254,7 +1259,7 @@ void *mem_ptr(struct mem *mem, addr_t addr, int type) {
             // deterministic SIGSEGV at stack_top - RLIMIT_STACK (bun/claude).
             uint64_t slack = 131072;
             if ((uint64_t)stack_pages * PAGE_SIZE > stack_limit + slack)
-                return NULL;
+                return (struct mmu_translation) {0};
         }
 
         // Lock upgrade: release read, acquire write.
@@ -1376,7 +1381,7 @@ void *mem_ptr(struct mem *mem, addr_t addr, int type) {
 check_reservation: ;
         struct mem_reservation *res = mem_find_reservation(mem, page);
         if (res == NULL)
-            return NULL;
+            return (struct mmu_translation) {0};
         read_wrunlock(&mem->lock);
 #ifndef NDEBUG
         // Lock dropped — see `remapped` at the top of the function.
@@ -1467,7 +1472,7 @@ have_entry:
     if (entry != NULL && (type == MEM_WRITE || type == MEM_WRITE_PTRACE)) {
         // if page is unwritable, well tough luck
         if (type != MEM_WRITE_PTRACE && !(entry->flags & P_WRITE))
-            return NULL;
+            return (struct mmu_translation) {0};
         if (type == MEM_WRITE_PTRACE) {
             // TODO: Is P_WRITE really correct? The page shouldn't be writable without ptrace.
             entry->flags |= P_WRITE | P_COW;
@@ -1552,7 +1557,7 @@ have_entry:
                 } else {
                     // Not mapped (pt_map let the copy go), and the old pages
                     // not unmapped: what was counted for them is not. The page
-                    // stays copy on write, so the store faults (mem_ptr_nofault
+                    // stays copy on write, so the store faults (mem_entry_translation
                     // gives no pointer to write a P_COW page through).
 #if ANON_MMAP_LIMIT_PAGES > 0
                     if (anonymous)
@@ -1568,14 +1573,18 @@ have_entry:
         }
     }
 
-    void *ptr = mem_ptr_nofault(mem, addr, type);
+    struct mmu_translation result = mem_entry_translation(mem_pt(mem, page), addr, type);
 #ifndef NDEBUG
     // `remapped` covers all three paths that drop mem->lock (growsdown,
     // reservation, CoW); each installs new page-table state on purpose, so a
     // changed pointer there is correct behavior, not a bug.
-    assert(remapped || old_ptr == NULL || old_ptr == ptr || type == MEM_WRITE_PTRACE);
+    assert(remapped || old_ptr == NULL || old_ptr == result.ptr || type == MEM_WRITE_PTRACE);
 #endif
-    return ptr;
+    return result;
+}
+
+void *mem_ptr(struct mem *mem, addr_t addr, int type) {
+    return mem_translate(mem, addr, type).ptr;
 }
 
 // Diagnostic: racy unlocked peek of a guest u32 for the write watchpoint.
@@ -1804,27 +1813,12 @@ bool mmu_code_page_intact(struct mmu *mmu, page_t page) {
     return entry != NULL && (__atomic_load_n(&entry->flags, __ATOMIC_ACQUIRE) & P_CODE);
 }
 
-static void *mem_mmu_translate(struct mmu *mmu, addr_t addr, int type) {
-    // Use mem_ptr instead of mem_ptr_nofault to properly handle:
-    // 1. Copy-on-write (COW) pages - need to copy before write
-    // 2. Growing stack pages (P_GROWSDOWN)
-    return mem_ptr(container_of(mmu, struct mem, mmu), addr, type);
-}
-
-static void *mem_mmu_translate_write_nofault(struct mmu *mmu, addr_t addr) {
-    struct mem *mem = container_of(mmu, struct mem, mmu);
-    // W^X: never stamp a writable TLB entry for a page holding compiled code.
-    // Stores must take the write-miss path (mem_ptr), which invalidates the
-    // page's blocks and clears P_CODE first.
-    struct pt_entry *entry = mem_pt(mem, PAGE(addr));
-    if (entry != NULL && (__atomic_load_n(&entry->flags, __ATOMIC_ACQUIRE) & P_CODE))
-        return NULL;
-    return mem_ptr_nofault(mem, addr, MEM_WRITE);
+static struct mmu_translation mem_mmu_translate(struct mmu *mmu, addr_t addr, int type) {
+    return mem_translate(container_of(mmu, struct mem, mmu), addr, type);
 }
 
 static struct mmu_ops mem_mmu_ops = {
     .translate = mem_mmu_translate,
-    .translate_write_nofault = mem_mmu_translate_write_nofault,
 };
 
 int mem_segv_reason(struct mem *mem, addr_t addr) {

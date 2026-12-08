@@ -23,13 +23,12 @@ struct fiber_frame;
 
 struct tlb {
     struct mmu *mmu;
-    page_t dirty_page;
-    unsigned mem_changes;
+    uint64_t mem_changes;
     // this is basically one of the return values of tlb_handle_miss, tlb_{read,write}, and __tlb_{read,write}_cross_page
     // yes, this sucks
     addr_t segfault_addr;
 
-    struct tlb_entry entries[TLB_SIZE];
+    _Alignas(16) struct tlb_entry entries[TLB_SIZE];
 
     // Persistent block cache across syscalls (avoids re-lookup after every interrupt)
     // Size defined by FIBER_CACHE_SIZE in asbestos.h
@@ -114,7 +113,6 @@ forceinline __no_instrument void *__tlb_write_ptr(struct tlb *tlb, addr_t addr) 
     if (entry.page_if_writable == TLB_PAGE(addr)
         && entry.gen == (uintptr_t) __atomic_load_n(&tlb->mmu->changes, __ATOMIC_ACQUIRE)
     ) {
-        tlb->dirty_page = TLB_PAGE(addr);
         void *address = (void *) (entry.data_minus_addr + addr);
         return address;
     }

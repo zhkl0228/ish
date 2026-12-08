@@ -24,7 +24,6 @@ void tlb_refresh(struct tlb *tlb, struct mmu *mmu) {
         }
     }
     tlb->mmu = mmu;
-    tlb->dirty_page = TLB_PAGE_EMPTY;
     tlb->mem_changes = mmu->changes;
     tlb_flush(tlb);
 }
@@ -149,7 +148,7 @@ static bool tlb_catch_up(struct tlb *tlb, struct mmu *mmu) {
             return false;
         tlb_drop_pages(tlb, start, pages);
     }
-    tlb->mem_changes = (unsigned) to;
+    tlb->mem_changes = to;
     return true;
 }
 
@@ -196,19 +195,16 @@ bool __tlb_write_cross_page(struct tlb *tlb, addr_t addr, const char *value, uns
 __no_instrument void *tlb_handle_miss(struct tlb *tlb, addr_t addr, int type) {
     // Seqlock-style translate: snapshot mmu->changes BEFORE translating, then
     // verify it did not advance across the translation. If it did, another
-    // thread remapped a page concurrently and `ptr` may reference the stale
+    // thread remapped a page concurrently and the pointer may reference stale
     // host backing (a partial munmap / CoW leaves the old page readable via
     // its lingering refcount, so the stale ptr silently reads wrong data).
     // Loop until we get a ptr and a generation that are mutually consistent,
     // so the gen we stamp on the entry truly matches the backing it points at.
     uint64_t gen;
-    char *ptr;
-    // A write miss on a CoW page performs the copy inside mmu_translate, which
-    // itself bumps mmu->changes; the retry then sees a stable generation once
-    // the page is resolved. Bound the loop so a thread continuously remapping
-    // can't livelock us — after the cap we accept the latest consistent-enough
-    // translation (the per-block coherence check will still catch a later
-    // change).
+    bool stable;
+    struct mmu_translation translation;
+    // A write that resolves CoW advances the generation inside the lookup.
+    // Under continuous remapping, finish this access but leave it uncached.
     for (int attempt = 0; ; attempt++) {
         gen = __atomic_load_n(&tlb->mmu->changes, __ATOMIC_SEQ_CST);
         // Attached, the TLB has lost its entries of every page changed since
@@ -222,46 +218,30 @@ __no_instrument void *tlb_handle_miss(struct tlb *tlb, addr_t addr, int type) {
         if (gen != tlb->mem_changes && tlb->attached == NULL)
             tlb_flush(tlb);
         tlb->mem_changes = gen;
-        ptr = mmu_translate(tlb->mmu, TLB_PAGE(addr), type);
-        // Re-read after translate; if unchanged, ptr is consistent with `gen`.
-        if (__atomic_load_n(&tlb->mmu->changes, __ATOMIC_ACQUIRE) == gen)
+        translation = mmu_translate(tlb->mmu, TLB_PAGE(addr), type);
+        stable = __atomic_load_n(&tlb->mmu->changes, __ATOMIC_ACQUIRE) == gen;
+        if (stable || attempt == 8)
             break;
-        if (attempt >= 8) {
-            // Refresh gen to the post-translate value so the entry we stamp is
-            // at least self-consistent with this last translation.
-            gen = __atomic_load_n(&tlb->mmu->changes, __ATOMIC_ACQUIRE);
-            tlb->mem_changes = gen;
-            break;
-        }
-        // Raced with a concurrent remap — retry with the fresh generation.
     }
-    if (ptr == NULL) {
+    if (translation.ptr == NULL) {
         tlb->segfault_addr = addr;
         return NULL;
     }
 
-    tlb->dirty_page = TLB_PAGE(addr);
+    char *result = (char *) translation.ptr + PGOFFSET(addr);
+    if (!stable)
+        return result;
 
     struct tlb_entry *tlb_ent = &tlb->entries[TLB_INDEX(addr)];
     tlb_ent->page = TLB_PAGE(addr);
-    tlb_ent->data_minus_addr = (uintptr_t) ptr - TLB_PAGE(addr);
+    tlb_ent->data_minus_addr = (uintptr_t) translation.ptr - TLB_PAGE(addr);
     // Record the coherence generation this host pointer is valid for. A hit on
     // this entry is only trustworthy while mmu->changes still equals this; if
     // another thread remapped the page (CoW/mmap/munmap) mmu->changes advances
     // and the cached data_minus_addr points at the stale host backing.
     tlb_ent->gen = (uintptr_t) gen;
 
-    if (type == MEM_WRITE) {
-        tlb_ent->page_if_writable = TLB_PAGE(addr);
-    } else {
-        // On read miss, speculatively check if the page is also writable.
-        if (tlb->mmu->ops->translate_write_nofault) {
-            char *wptr = tlb->mmu->ops->translate_write_nofault(tlb->mmu, TLB_PAGE(addr));
-            tlb_ent->page_if_writable = wptr ? TLB_PAGE(addr) : TLB_PAGE_EMPTY;
-        } else {
-            tlb_ent->page_if_writable = TLB_PAGE_EMPTY;
-        }
-    }
+    tlb_ent->page_if_writable = translation.writable ? TLB_PAGE(addr) : TLB_PAGE_EMPTY;
     // Another thread that changed the page's mapping since gen may have taken
     // the entry out before it was written (mmu_tlbs_invalidate): read after
     // it, mmu->changes says so, and the entry goes (this access is done with
@@ -272,7 +252,7 @@ __no_instrument void *tlb_handle_miss(struct tlb *tlb, addr_t addr, int type) {
         __atomic_store_n(&tlb_ent->page_if_writable, TLB_PAGE_EMPTY, __ATOMIC_RELAXED);
     }
 
-    return (void *) ((uintptr_t) ptr - TLB_PAGE(addr) + addr);
+    return result;
 }
 
 /*
