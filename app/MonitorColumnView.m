@@ -169,6 +169,7 @@ static UIColor *GaugeColor(double fraction) {
 // kStatusInset left of the column's middle, its width less twice that: where
 // the rows are centered, and what goes under them in the column lines up with
 @property UILayoutGuide *meters;
+@property NSLayoutConstraint *metersTrailing;
 // The line, the CPU, the memory, the JIT, the heat: top to bottom
 @property NSArray<UIView *> *rows;
 @property MonitorGaugeView *cpuGauge;
@@ -208,11 +209,12 @@ static UIColor *GaugeColor(double fraction) {
         // middle as the status bar is
         UILayoutGuide *meters = [UILayoutGuide new];
         [self addLayoutGuide:meters];
+        self.metersTrailing = [meters.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-2 * kStatusInset];
         [NSLayoutConstraint activateConstraints:@[
             [meters.topAnchor constraintEqualToAnchor:self.topAnchor],
             [meters.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
             [meters.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
-            [meters.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-2 * kStatusInset],
+            self.metersTrailing,
         ]];
         self.meters = meters;
         UILayoutGuide *shownRows = [UILayoutGuide new];
@@ -265,10 +267,25 @@ static UIColor *GaugeColor(double fraction) {
     return self;
 }
 
+- (void)setFloating:(BOOL)floating {
+    _floating = floating;
+    self.metersTrailing.constant = floating ? 0 : -2 * kStatusInset;
+    self.backgroundColor = floating ? UIColor.secondarySystemBackgroundColor : UIColor.clearColor;
+    self.layer.cornerRadius = floating ? 12 : 0;
+    [self invalidateIntrinsicContentSize];
+}
+
+- (CGSize)intrinsicContentSize {
+    if (!self.floating)
+        return [super intrinsicContentSize];
+    return CGSizeMake(UIViewNoIntrinsicMetric, [self heightOfRows:[self rowsForRoom:CGFLOAT_MAX]]);
+}
+
 - (void)setKeyboardUp:(BOOL)keyboardUp {
     if (keyboardUp == _keyboardUp)
         return;
     _keyboardUp = keyboardUp;
+    [self invalidateIntrinsicContentSize];
     // the rows chosen now, as the keyboard starts to move: those it hides go
     // at once (the room it leaves is the next layout's)
     [self chooseRows];
@@ -279,6 +296,7 @@ static UIColor *GaugeColor(double fraction) {
     if (hot == _hot)
         return;
     _hot = hot;
+    [self invalidateIntrinsicContentSize];
     [self setNeedsLayout];
 }
 
@@ -286,6 +304,7 @@ static UIColor *GaugeColor(double fraction) {
     if (showsJIT == _showsJIT)
         return;
     _showsJIT = showsJIT;
+    [self invalidateIntrinsicContentSize];
     [self setNeedsLayout];
 }
 
@@ -481,6 +500,7 @@ static UIColor *GaugeColor(double fraction) {
     NSString *heat = MonitorThermalName(reading.thermalState);
     if (![heat isEqualToString:self.heatLabel.text]) {
         self.heatLabel.text = heat;
+        [self invalidateIntrinsicContentSize];
         [self setNeedsLayout];
     }
     [UIView animateWithDuration:0.3 animations:^{

@@ -311,7 +311,7 @@ void poll_dump_members(struct poll *poll) {
     unlock(&poll->lock);
 }
 
-void poll_wakeup(struct fd *fd, int events) {
+static void poll_notify(struct fd *fd, int events, bool rearm) {
     struct poll_fd *poll_fd;
     lock(&fd->poll_lock);
     list_for_each_entry(&fd->poll_fds, poll_fd, polls) {
@@ -321,6 +321,8 @@ void poll_wakeup(struct fd *fd, int events) {
             unlock(&poll->lock);
             continue;
         }
+        if (rearm)
+            poll_real_refresh(poll, fd);
         if (poll_fd->types & POLL_EDGETRIGGERED)
             poll_fd->triggered_types &= ~events;
         if (poll->notify_pipe[1] != -1)
@@ -329,6 +331,15 @@ void poll_wakeup(struct fd *fd, int events) {
         // oneshot?
     }
     unlock(&fd->poll_lock);
+}
+
+void poll_wakeup(struct fd *fd, int events) {
+    poll_notify(fd, events, false);
+}
+
+// dup2 removed the filters for the old open file from every kqueue.
+void poll_rearm_fd(struct fd *fd) {
+    poll_notify(fd, ~0, true);
 }
 
 // [T-ish-poll-spin-guard] A wait that keeps waking without anything becoming
@@ -492,6 +503,12 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
                 poll_types = fd->ops->poll(fd);
             else if (S_ISREG(fd->type) || S_ISDIR(fd->type))
                 poll_types = POLL_READ | POLL_WRITE;
+            if ((poll_types & POLL_HUP) && sockrestart_handle_hangup(fd)) {
+                // This poll holds its lock until the stale filter is gone.
+                // The repair worker then reinstalls it and wakes the waiter.
+                real_poll_update(&poll_->real, fd->real_fd, 0, poll_fd);
+                continue;
+            }
             poll_types &= poll_fd->types | POLL_HUP | POLL_ERR;
             if (poll_fd->types & POLL_EDGETRIGGERED) {
                 poll_types &= ~poll_fd->triggered_types;
@@ -558,25 +575,9 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
             }
         }
 
-        // wait for a ready notification. Whether it waits on a socket is
-        // decided once: the fds can change while it sleeps (epoll_ctl from
-        // another thread), and marking each fd at the start and again at the
-        // end left the task on sockrestart's list of waiting tasks after it
-        // was freed (heap corruption in git's curl, found by ASan).
-        bool wait_socket = false;
-        list_for_each_entry(&poll_->poll_fds, poll_fd, fds) {
-            if (sockrestart_is_socket(poll_fd->fd)) {
-                wait_socket = true;
-                break;
-            }
-        }
-        if (wait_socket)
-            sockrestart_begin_task_wait();
         unlock(&poll_->lock);
         if (spurious >= POLL_SPIN_GRACE)
             poll_spin_backoff(spurious);
-        int err;
-        int saved_errno;
         struct real_poll_event e[4];
         // Use a bounded timeout to avoid indefinite blocks. Guest signal
         // delivery via SIGUSR1 wakes kevent, but if the signal arrives
@@ -595,10 +596,8 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
             wait_timeout = timeout; // Short/zero timeouts pass through
         }
         current->blocking = true;
-        do {
-            err = real_poll_wait(&poll_->real, e, sizeof(e)/sizeof(e[0]), wait_timeout);
-            saved_errno = errno;  // save immediately before anything clobbers it
-        } while (saved_errno == EINTR && sockrestart_should_restart_listen_wait());
+        int err = real_poll_wait(&poll_->real, e, sizeof(e)/sizeof(e[0]), wait_timeout);
+        int saved_errno = errno;
         current->blocking = false;
         // [T-ish-leaked-thread-poll] If do_exit_group's safety valve leaked
         // this thread while it slept, its group is torn down (NULL, or freed
@@ -609,8 +608,6 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
         // post-syscall guard ends the thread.
         if (task_orphaned(current)) {
             lock(&poll_->lock);
-            if (wait_socket)
-                sockrestart_end_task_wait();
             res = _EINTR;
             break;
         }
@@ -631,8 +628,6 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
         if (err == 0 && wait_timeout == &bounded_timeout) {
             spurious = 0;
             lock(&poll_->lock);
-            if (wait_socket)
-                sockrestart_end_task_wait();
             // Check for group exit so blocking threads unblock promptly
             if (current->group->doing_group_exit) {
                 res = _EINTR;
@@ -663,8 +658,6 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
             continue;
         }
         lock(&poll_->lock);
-        if (wait_socket)
-            sockrestart_end_task_wait();
 
         if (err < 0) {
             errno = saved_errno;

@@ -145,9 +145,6 @@ struct task *task_create_(struct task *parent, struct fdtable *files) {
     task->did_exec = false;
     lock_init(&task->general_lock);
 
-    task->sockrestart = (struct task_sockrestart) {};
-    list_init(&task->sockrestart.listen);
-
     task->waiting_cond = NULL;
     task->waiting_lock = NULL;
     lock_init(&task->waiting_cond_lock);

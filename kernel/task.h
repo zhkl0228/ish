@@ -7,7 +7,6 @@
 #include "kernel/fs.h"
 #include "kernel/signal.h"
 #include "kernel/resource.h"
-#include "fs/sockrestart.h"
 #include "util/list.h"
 #include "util/timer.h"
 #include "util/sync.h"
@@ -171,8 +170,6 @@ struct task {
     // fork-rate governor; the looping shells of a fork storm do not.
     uint64_t fork_rate_last_ns;
     double fork_rate_ewma;
-
-    struct task_sockrestart sockrestart;
 
     // Native offload: when is_native_proxy is true, this task is waiting
     // for a host-native process instead of running emulated code.

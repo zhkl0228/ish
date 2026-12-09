@@ -154,7 +154,6 @@ static void exit_current(int status, bool ran) {
     // process held with SEM_UNDO is free once wait returns
     if (last)
         sem_exit(current->group);
-    sockrestart_task_exit(current);
 
     // has to happen before mm_release
     addr_t clear_tid = current->clear_tid;

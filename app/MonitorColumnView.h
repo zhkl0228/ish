@@ -51,6 +51,8 @@ NS_ASSUME_NONNULL_BEGIN
 // The keyboard up (TerminalViewController's keyboardMoved:): the CPU, its
 // line and the memory only, what is under them hidden
 @property (nonatomic) BOOL keyboardUp;
+// Center all available rows in the floating tools' scrollable stack.
+@property (nonatomic) BOOL floating;
 // The meters' middle, which is kStatusInset left of the column's: what is put
 // under them in the column lines up with it (TerminalViewController's keys)
 @property (readonly) NSLayoutXAxisAnchor *metersCenterXAnchor;

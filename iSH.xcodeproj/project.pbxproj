@@ -173,6 +173,7 @@
 		AD73F38C646D985744D94F5B /* MonitorDetailViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 9B33E330436B7DAFF9CB4C2A /* MonitorDetailViewController.m */; };
 		91B2EE7834408CB02B4097F1 /* MonitorSampler.m in Sources */ = {isa = PBXBuildFile; fileRef = FC16CCE0F1BA542252CD40CC /* MonitorSampler.m */; };
 		DED412D316F6978118C14682 /* MonitorColumnView.m in Sources */ = {isa = PBXBuildFile; fileRef = EE2BB9D646014739B7043C22 /* MonitorColumnView.m */; };
+		2AD0EA27CEF84347B6DA2CF0 /* FloatingToolsView.m in Sources */ = {isa = PBXBuildFile; fileRef = 8EFE2AC813804ABEA23D0517 /* FloatingToolsView.m */; };
 		81C52A3089E4BCC299788CC0 /* FlickPadView.m in Sources */ = {isa = PBXBuildFile; fileRef = 4296B47DDBDDD137B26B1F6C /* FlickPadView.m */; };
 		6E1A3C5D9B2F47E08C1D2A3B /* KeyboardMenuFix.m in Sources */ = {isa = PBXBuildFile; fileRef = 9B4D6F802E5C7AB31F405D6E /* KeyboardMenuFix.m */; };
 		AA00010CAF96D90D00FFB7A4 /* DelayedUITask.m in Sources */ = {isa = PBXBuildFile; fileRef = BB455E101FB37F6600AFB48B /* DelayedUITask.m */; };
@@ -220,6 +221,7 @@
 		C60A8E83C3D4A43E185DDBD6 /* MonitorDetailViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 9B33E330436B7DAFF9CB4C2A /* MonitorDetailViewController.m */; };
 		DEFCE7A73F25F7ED9B991522 /* MonitorSampler.m in Sources */ = {isa = PBXBuildFile; fileRef = FC16CCE0F1BA542252CD40CC /* MonitorSampler.m */; };
 		F40628B47D5394EEAD548D4F /* MonitorColumnView.m in Sources */ = {isa = PBXBuildFile; fileRef = EE2BB9D646014739B7043C22 /* MonitorColumnView.m */; };
+		4FB8911FDF574F03A2335021 /* FloatingToolsView.m in Sources */ = {isa = PBXBuildFile; fileRef = 8EFE2AC813804ABEA23D0517 /* FloatingToolsView.m */; };
 		3258EFC979CBE11FD1A06A83 /* FlickPadView.m in Sources */ = {isa = PBXBuildFile; fileRef = 4296B47DDBDDD137B26B1F6C /* FlickPadView.m */; };
 		7F2B4D6E0C3A58F19D2E3B4C /* KeyboardMenuFix.m in Sources */ = {isa = PBXBuildFile; fileRef = 9B4D6F802E5C7AB31F405D6E /* KeyboardMenuFix.m */; };
 		BB28C79926896B1F00BDC834 /* DelayedUITask.m in Sources */ = {isa = PBXBuildFile; fileRef = BB455E101FB37F6600AFB48B /* DelayedUITask.m */; };
@@ -623,7 +625,9 @@
 		39D7AD2FC5FFC645E2347106 /* MonitorSampler.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MonitorSampler.h; sourceTree = "<group>"; };
 		FC16CCE0F1BA542252CD40CC /* MonitorSampler.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MonitorSampler.m; sourceTree = "<group>"; };
 		B8EF8ACD8DF1B96D45A7A7A6 /* MonitorColumnView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MonitorColumnView.h; sourceTree = "<group>"; };
+		38EDBB6C0FCD4784BA48A644 /* FloatingToolsView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = FloatingToolsView.h; sourceTree = "<group>"; };
 		EE2BB9D646014739B7043C22 /* MonitorColumnView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MonitorColumnView.m; sourceTree = "<group>"; };
+		8EFE2AC813804ABEA23D0517 /* FloatingToolsView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = FloatingToolsView.m; sourceTree = "<group>"; };
 		B4267E3E573C350F4C3B3A6D /* FlickPadView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = FlickPadView.h; sourceTree = "<group>"; };
 		4296B47DDBDDD137B26B1F6C /* FlickPadView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = FlickPadView.m; sourceTree = "<group>"; };
 		8A3C5E7F1D4B69A20E3F4C5D /* KeyboardMenuFix.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KeyboardMenuFix.h; sourceTree = "<group>"; };
@@ -1061,7 +1065,9 @@
 				FC16CCE0F1BA542252CD40CC /* MonitorSampler.m */,
 				7F1101FEA94662783BD33327 /* Localizable.xcstrings */,
 				B8EF8ACD8DF1B96D45A7A7A6 /* MonitorColumnView.h */,
+				38EDBB6C0FCD4784BA48A644 /* FloatingToolsView.h */,
 				EE2BB9D646014739B7043C22 /* MonitorColumnView.m */,
+				8EFE2AC813804ABEA23D0517 /* FloatingToolsView.m */,
 				B4267E3E573C350F4C3B3A6D /* FlickPadView.h */,
 				4296B47DDBDDD137B26B1F6C /* FlickPadView.m */,
 				8A3C5E7F1D4B69A20E3F4C5D /* KeyboardMenuFix.h */,
@@ -2079,6 +2085,7 @@
 				AD73F38C646D985744D94F5B /* MonitorDetailViewController.m in Sources */,
 				91B2EE7834408CB02B4097F1 /* MonitorSampler.m in Sources */,
 				DED412D316F6978118C14682 /* MonitorColumnView.m in Sources */,
+				2AD0EA27CEF84347B6DA2CF0 /* FloatingToolsView.m in Sources */,
 				81C52A3089E4BCC299788CC0 /* FlickPadView.m in Sources */,
 				6E1A3C5D9B2F47E08C1D2A3B /* KeyboardMenuFix.m in Sources */,
 				AA00010CAF96D90D00FFB7A4 /* DelayedUITask.m in Sources */,
@@ -2153,6 +2160,7 @@
 				C60A8E83C3D4A43E185DDBD6 /* MonitorDetailViewController.m in Sources */,
 				DEFCE7A73F25F7ED9B991522 /* MonitorSampler.m in Sources */,
 				F40628B47D5394EEAD548D4F /* MonitorColumnView.m in Sources */,
+				4FB8911FDF574F03A2335021 /* FloatingToolsView.m in Sources */,
 				3258EFC979CBE11FD1A06A83 /* FlickPadView.m in Sources */,
 				7F2B4D6E0C3A58F19D2E3B4C /* KeyboardMenuFix.m in Sources */,
 				BB28C79926896B1F00BDC834 /* DelayedUITask.m in Sources */,

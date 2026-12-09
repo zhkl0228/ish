@@ -886,17 +886,11 @@ int_t sys_listen(fd_t sock_fd, int_t backlog) {
             list_add(&unix_listeners, &sock->socket.unix_listening);
     }
     unlock(&peer_lock);
-    sockrestart_begin_listen(sock);
+    sockrestart_begin_listen(sock, backlog);
     return 0;
 }
 
-int_t sys_accept(fd_t sock_fd, addr_t sockaddr_addr, addr_t sockaddr_len_addr) {
-    if (fd_is_packet(f_get(sock_fd)))
-        return packet_unsupported(f_get(sock_fd), "accept");
-    STRACE("accept(%d, 0x%x, 0x%x)", sock_fd, sockaddr_addr, sockaddr_len_addr);
-    struct fd *sock = sock_getfd(sock_fd);
-    if (sock == NULL)
-        return sock_fd_error(sock_fd);
+static int_t sock_accept(struct fd *sock, addr_t sockaddr_addr, addr_t sockaddr_len_addr) {
     dword_t sockaddr_len = 0;
     if (sockaddr_addr != 0) {
         if (user_get(sockaddr_len_addr, sockaddr_len))
@@ -904,15 +898,8 @@ int_t sys_accept(fd_t sock_fd, addr_t sockaddr_addr, addr_t sockaddr_len_addr) {
     }
 
     char sockaddr[sockaddr_len];
-    int client;
-    do {
-        sockrestart_begin_listen_wait(sock);
-        errno = 0;
-        client = accept(sock->real_fd,
-                sockaddr_addr != 0 ? (void *) sockaddr : NULL,
-                sockaddr_addr != 0 ? &sockaddr_len : NULL);
-        sockrestart_end_listen_wait(sock);
-    } while (sockrestart_should_restart_listen_wait() && errno == EINTR);
+    int client = sockrestart_accept(sock, sockaddr_addr != 0 ? (void *) sockaddr : NULL,
+                                    sockaddr_addr != 0 ? &sockaddr_len : NULL);
     if (client < 0)
         return errno_map();
 
@@ -1010,6 +997,22 @@ int_t sys_accept(fd_t sock_fd, addr_t sockaddr_addr, addr_t sockaddr_len_addr) {
     }
 
     return client_f;
+}
+
+int_t sys_accept(fd_t sock_fd, addr_t sockaddr_addr, addr_t sockaddr_len_addr) {
+    STRACE("accept(%d, 0x%x, 0x%x)", sock_fd, sockaddr_addr, sockaddr_len_addr);
+    struct fd *sock = f_get_retained(sock_fd);
+    if (sock == NULL)
+        return _EBADF;
+    int_t result;
+    if (fd_is_packet(sock))
+        result = packet_unsupported(sock, "accept");
+    else if (sock->ops != &socket_fdops)
+        result = _ENOTSOCK;
+    else
+        result = sock_accept(sock, sockaddr_addr, sockaddr_len_addr);
+    fd_close(sock);
+    return result;
 }
 
 int_t sys_accept4(fd_t sock_fd, addr_t sockaddr_addr, addr_t sockaddr_len_addr, int_t flags) {
@@ -1495,7 +1498,7 @@ int_t sys_shutdown(fd_t sock_fd, dword_t how) {
     struct fd *sock = sock_getfd(sock_fd);
     if (sock == NULL)
         return sock_fd_error(sock_fd);
-    int err = shutdown(sock->real_fd, how);
+    int err = sockrestart_shutdown(sock, how);
     if (err < 0)
         return errno_map();
     if (netcap_on())
@@ -1647,7 +1650,7 @@ int_t sys_setsockopt(fd_t sock_fd, dword_t level, dword_t option, addr_t value_a
         if (ms < 0)
             return _EINVAL;
         int seconds = ms / 1000 + (ms % 1000 != 0);
-        if (setsockopt(sock->real_fd, IPPROTO_TCP, TCP_RXT_CONNDROPTIME, &seconds, sizeof(seconds)) < 0)
+        if (sockrestart_setsockopt(sock, IPPROTO_TCP, TCP_RXT_CONNDROPTIME, &seconds, sizeof(seconds)) < 0)
             return errno_map();
         return 0;
     }
@@ -1667,7 +1670,7 @@ int_t sys_setsockopt(fd_t sock_fd, dword_t level, dword_t option, addr_t value_a
     if (real_opt == 0)
         return 0;
 
-    int err = setsockopt(sock->real_fd, real_level, real_opt, value, value_len);
+    int err = sockrestart_setsockopt(sock, real_level, real_opt, value, value_len);
     if (err < 0)
         return errno_map();
     return 0;
@@ -3097,7 +3100,7 @@ const struct fd_ops socket_fdops = {
     .close = sock_close,
     .poll = realfs_poll,
     .getflags = realfs_getflags,
-    .setflags = realfs_setflags,
+    .setflags = sockrestart_setflags,
     .ioctl_size = sock_ioctl_size,
     .ioctl = sock_ioctl,
 };

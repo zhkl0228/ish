@@ -10,6 +10,7 @@
 #import "AboutViewController.h"
 #import "TerminalSession.h"
 #include "debug.h"
+#include "fs/sockrestart.h"
 
 TerminalViewController *currentTerminalViewController = NULL;
 
@@ -100,6 +101,7 @@ NSArray<NSUUID *> *SceneTerminalUUIDs(NSUserActivity *activity) {
 
 - (void)sceneWillEnterForeground:(UIScene *)scene {
     printk("scene: to the foreground\n");
+    sockrestart_on_resume();
 }
 
 - (void)sceneDidBecomeActive:(UIScene *)scene {
