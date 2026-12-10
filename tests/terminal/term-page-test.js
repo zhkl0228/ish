@@ -68,7 +68,8 @@ const utf8 = (s) => Buffer.from(s, 'utf8').toString('latin1');
                           colorPaletteOverrides: null, blinkCursor: false, cursorShape: 'BEAM', minimumContrastRatio: 1 };
         const big = exports.updateStyle({ ...options, fontSize: 28 });
         const back = exports.updateStyle({ ...options, fontSize: 14 });
-        return { big, back, now: exports.getSize() };
+        const [cols, rows] = exports.getSize();
+        return { big, back, now: [cols, rows] };
     });
     const contrast = await page.evaluate(() => {
         exports.updateStyle({ foregroundColor: '#fff', backgroundColor: '#000', fontFamily: 'monospace', fontSize: 14,

@@ -52,10 +52,8 @@ NSString *const TerminalSessionNotificationUUIDKey = @"session";
 - (NSString *)displayTitle {
     if (self.title.length > 0)
         return self.title;
-    NSString *running = self.runningTitle;
-    if (running != nil)
-        return running;
-    return [NSString stringWithFormat:@"Shell %lu", (unsigned long) self.number];
+    TerminalSessionAgent agent;
+    return [self displayTitleForProgram:self.foregroundProgram agent:&agent];
 }
 
 // Claude Code's titles' glyphs (TerminalSessionAgent), each with the space
@@ -91,15 +89,15 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 // An agent's state, as it reports it (Terminal's programStatus: recorded
 // working, idle, and done, its turn over, and Claude Code's blocked, waiting
 // to be allowed), while the job that reported it owns the terminal
-- (TerminalSessionAgent)reportedAgent {
+- (TerminalSessionAgent)reportedAgentForGroup:(int)group {
     NSString *status = self.terminal.programStatus;
-    if (status == nil || self.terminal.programStatusGroup != self.terminal.foregroundProcessGroup)
+    if (status == nil || self.terminal.programStatusGroup != group)
         return TerminalSessionAgentNone;
     return [status isEqualToString:@"working"] ? TerminalSessionAgentWorking : TerminalSessionAgentWaiting;
 }
 
 // The title the job owning the terminal set, nil if none, and the agent's
-// state: Kimi Code's and Codex's by their OSC 7501 reports (reportedAgent);
+// state: Kimi Code's and Codex's by their OSC 7501 reports;
 // Claude Code's by its reports too, which it makes once the terminal answers
 // its query (iSH's does since 851), its title then without a glyph (2026-11-28:
 // "Claude Code", its session's summary), else by its title's glyph, which the
@@ -110,18 +108,30 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 // A title of either not reporting begins with a glyph of those recorded; one it
 // begins otherwise is said in the kernel log (the first of each), and is shown
 // as it is, telling no state.
-- (nullable NSString *)jobTitleWithAgent:(TerminalSessionAgent *)agent {
+- (nullable NSString *)jobTitleForProgram:(NSString *)program agent:(TerminalSessionAgent *)agent {
     *agent = TerminalSessionAgentNone;
     if (self.state != TerminalSessionStateRunning)
         return nil;
-    NSString *program = self.foregroundProgram;
+    int fg_group = self.terminal.foregroundProcessGroup;
     if ([program isEqualToString:@"kimi-code"] || [program isEqualToString:@"claude"] ||
         [program isEqualToString:@"codex"] || [program isEqualToString:@"agy"])
-        *agent = [self reportedAgent];
-    int fg_group = self.terminal.foregroundProcessGroup;
+        *agent = [self reportedAgentForGroup:fg_group];
     NSString *title = self.terminal.windowTitle;
     if (title.length == 0 || self.terminal.windowTitleGroup != fg_group)
         return nil;
+    // Codex 0.174.0 cycles through these ten OSC title prefixes while
+    // working. Keep the tab and Live Activity titles stable between frames.
+    if ([program isEqualToString:@"codex"]) {
+        static NSCharacterSet *spinnerFrames;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            spinnerFrames = [NSCharacterSet characterSetWithCharactersInString:@"⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"];
+        });
+        if (title.length > 2 && [spinnerFrames characterIsMember:[title characterAtIndex:0]] &&
+            [title characterAtIndex:1] == ' ')
+            return [title substringFromIndex:2];
+        return title;
+    }
     NSDictionary<NSString *, NSNumber *> *glyphs;
     if ([program isEqualToString:@"claude"]) {
         glyphs = ClaudeTitleGlyphs();
@@ -164,14 +174,16 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 
 - (TerminalSessionAgent)agent {
     TerminalSessionAgent agent;
-    [self jobTitleWithAgent:&agent];
+    [self jobTitleForProgram:self.foregroundProgram agent:&agent];
     return agent;
 }
 
 - (nullable NSString *)agentName {
-    if (self.agent == TerminalSessionAgentNone)
-        return nil;
     NSString *program = self.foregroundProgram;
+    TerminalSessionAgent agent;
+    [self jobTitleForProgram:program agent:&agent];
+    if (agent == TerminalSessionAgentNone)
+        return nil;
     if ([program isEqualToString:@"kimi-code"])
         return @"Kimi";
     if ([program isEqualToString:@"codex"])
@@ -185,18 +197,16 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 // else, while a job rather than the shell owns it, the job's program and
 // the directory, else the directory. A title set by a job that has since
 // given the terminal back is that job's, not the shell's.
-- (nullable NSString *)runningTitle {
-    if (self.state != TerminalSessionStateRunning)
-        return nil;
-    TerminalSessionAgent agent;
-    NSString *jobTitle = [self jobTitleWithAgent:&agent];
+- (NSString *)displayTitleForProgram:(NSString *)program agent:(TerminalSessionAgent *)agent {
+    NSString *jobTitle = [self jobTitleForProgram:program agent:agent];
+    if (self.title.length > 0)
+        return self.title;
     if (jobTitle != nil)
         return jobTitle;
-    NSString *program = self.foregroundProgram;
     NSString *place = self.placeName;
     if (program != nil && place != nil)
         return [NSString stringWithFormat:@"%@ · %@", program, place];
-    return program ?: place;
+    return program ?: place ?: [NSString stringWithFormat:@"Shell %lu", (unsigned long) self.number];
 }
 
 - (nullable NSString *)foregroundProgram {
@@ -243,7 +253,7 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
     self.seenAttentionCount = self.terminal.attentionCount;
     self.finishedUnseen = NO;
     self.agentStoppedUnseen = NO;
-    [self announceChanges];
+    [self announceChangesForProgram:self.foregroundProgram];
 }
 
 // Checks what runs (TerminalSessionStore): a job that owned the terminal and
@@ -252,23 +262,24 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 - (void)refreshState {
     if (self.state != TerminalSessionStateRunning)
         return;
-    BOOL jobRuns = self.foregroundProgram != nil;
+    NSString *program = self.foregroundProgram;
+    BOOL jobRuns = program != nil;
     if (self.jobRan && !jobRuns)
         self.finishedUnseen = YES;
     self.jobRan = jobRuns;
-    [self announceChanges];
+    [self announceChangesForProgram:program];
 }
 
 // Announces displayTitle, activity, agent or agentStoppedUnseen if one
 // changed. Only while it runs: a session that exited announced that already,
 // and another change of one would read as its exit again (a tab kept for a
 // shell that died at once would close).
-- (void)announceChanges {
+- (void)announceChangesForProgram:(NSString *)program {
     if (self.state != TerminalSessionStateRunning)
         return;
-    NSString *title = self.displayTitle;
+    TerminalSessionAgent agent;
+    NSString *title = [self displayTitleForProgram:program agent:&agent];
     TerminalSessionActivity activity = self.activity;
-    TerminalSessionAgent agent = self.agent;
     if (agent == TerminalSessionAgentWorking)
         self.agentStoppedUnseen = NO;
     else if (self.shownAgent == TerminalSessionAgentWorking)

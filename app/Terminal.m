@@ -30,16 +30,17 @@ typedef struct tty *tty_t;
 @interface Terminal () <WKScriptMessageHandler, WKNavigationDelegate> {
     lock_t _dataLock;
     cond_t _dataConsumed;
-    // under dataLock: the page's loads since its web content process first
-    // ended; a write's answer from a page that ended is not this one's
+    // Main thread: a write's answer from a page that ended is not this one's.
     unsigned _pageGeneration;
+    // Main thread: the next batch's timer fired before WebKit finished the last write.
+    BOOL _refreshDue;
 }
 
 @property BOOL loaded;
 @property (nonatomic) tty_t tty;
 // lock with dataLock for !linux and @synchronized(self) for linux
 @property (nonatomic) NSMutableData *pendingData;
-// sending output is an asynchronous thing due to javascript, this is used to ensure it doesn't happen twice at once
+// Main thread: WebKit is still parsing a write or replay for the current page.
 @property (nonatomic) BOOL outputInProgress;
 // set by destroy (under dataLock for !linux); output is discarded from then on
 @property (nonatomic) BOOL destroyed;
@@ -333,6 +334,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
             generation = _pageGeneration;
             notify(&self->_dataConsumed);
         }
+        BOOL needsRefresh = _pendingData.length > 0;
         unlock(&_dataLock);
         // The preferences' style, before the size is taken: a page no view
         // shows has no other (TerminalView's, as it shows it), xterm.js's own
@@ -355,21 +357,14 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
                                       inFrame:nil
                                inContentWorld:WKContentWorld.pageWorld
                             completionHandler:^(id _, NSError *error) {
-                lock(&self->_dataLock);
-                BOOL current = self->_pageGeneration == generation;
-                if (current)
-                    self->_outputInProgress = NO;
-                BOOL more = current && self->_pendingData.length > 0;
-                unlock(&self->_dataLock);
                 if (error != nil)
                     NSLog(@"replayOutput: %@", error);
-                if (!current)
+                if (self->_pageGeneration != generation)
                     return;
                 [self syncWindowSize];
                 if (reloaded)
                     [self redrawProgram];
-                if (more)
-                    [self.refreshTask schedule];
+                [self finishOutput];
             }];
         } else {
             NSString *json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:style options:0 error:nil] encoding:NSUTF8StringEncoding];
@@ -381,7 +376,8 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
             }];
         }
         self.loaded = YES;
-        [self.refreshTask schedule];
+        if (needsRefresh)
+            [self.refreshTask schedule];
         // make sure this setting works if it's set before loading
         self.enableVoiceOverAnnounce = self.enableVoiceOverAnnounce;
     } else if ([message.name isEqualToString:@"log"]) {
@@ -525,6 +521,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
     lock(&_dataLock);
     _pageGeneration++;
+    _refreshDue = NO;
     // the write it was given as it ended has no answer to wait for
     _outputInProgress = NO;
     NSUInteger waiting = _pendingData.length;
@@ -751,19 +748,29 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     return [NSString stringWithFormat:@"\x1b[1;%d%c", m, direction];
 }
 
+- (void)finishOutput {
+    _outputInProgress = NO;
+    if (_refreshDue) {
+        _refreshDue = NO;
+        [self refresh];
+    }
+}
+
 - (void)refresh {
+    lock(&_dataLock);
+    BOOL hasOutput = _pendingData.length > 0;
+    if (!hasOutput || _outputInProgress) {
+        _refreshDue = hasOutput;
+        unlock(&_dataLock);
+        return;
+    }
     if (!self.loaded) {
+        unlock(&_dataLock);
         // output for a page not loaded yet, or one waiting to load again
         [self loadWaitingPage:"output for it"];
         return;
     }
 
-    lock(&_dataLock);
-    if (_outputInProgress) {
-        [self.refreshTask schedule];
-        unlock(&_dataLock);
-        return;
-    }
     NSData *data = _pendingData;
     _pendingData = [[NSMutableData alloc] initWithCapacity:BUF_SIZE];
     _outputInProgress = YES;
@@ -771,8 +778,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     notify(&self->_dataConsumed);
     unlock(&_dataLock);
 
-    if (data.length > 0)
-        _outputCount++;
+    _outputCount++;
     // The bytes, one to a character, as an argument: no escaping. The page
     // answers once xterm.js has parsed them, and only then is more sent.
     NSString *dataString = [[NSString alloc] initWithBytes:data.bytes length:data.length encoding:NSISOLatin1StringEncoding];
@@ -781,14 +787,10 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
                               inFrame:nil
                        inContentWorld:WKContentWorld.pageWorld
                     completionHandler:^(id result, NSError *error) {
-        lock(&self->_dataLock);
         if (self->_pageGeneration == generation)
-            self->_outputInProgress = NO;
-        unlock(&self->_dataLock);
-        if (error != nil) {
+            [self finishOutput];
+        if (error != nil)
             NSLog(@"error sending bytes to the terminal: %@", error);
-            return;
-        }
     }];
 }
 

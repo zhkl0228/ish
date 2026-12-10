@@ -417,20 +417,21 @@ let appScrollLine = null;
 function syncScroll() {
     if (replaying)
         return;
-    const height = cellSize().height;
-    const buffer = term.buffer.active;
-    const wheelScrolling = buffer.type == 'alternate';
+    const {type, baseY, viewportY} = term.buffer.active;
+    // With no scrollback both offsets are zero at any cell height.
+    const height = baseY === 0 && viewportY === 0 ? 0 : cellSize().height;
+    const wheelScrolling = type == 'alternate';
     if (wheelScrolling !== lastWheelScrolling)
         native.newWheelScrolling(wheelScrolling);
     lastWheelScrolling = wheelScrolling;
-    const scrollRange = buffer.baseY * height;
+    const scrollRange = baseY * height;
     if (scrollRange != lastScrollRange)
         native.newScrollRange(scrollRange);
     lastScrollRange = scrollRange;
-    if (buffer.viewportY === appScrollLine)
+    if (viewportY === appScrollLine)
         return;
     appScrollLine = null;
-    const scrollTop = buffer.viewportY * height;
+    const scrollTop = viewportY * height;
     if (scrollTop != lastScrollTop)
         native.newScrollTop(scrollTop);
     lastScrollTop = scrollTop;
