@@ -59,6 +59,8 @@ void sockrestart_begin_listen(struct fd *sock, int backlog) {
             address->backlog = backlog;
         }
     }
+#else
+    (void) backlog;
 #endif
     // listen() again (to change the backlog, which Linux allows) must not add
     // the socket twice: closing it would leave it on the list, freed.
@@ -255,6 +257,8 @@ bool sockrestart_handle_hangup(struct fd *sock) {
         unlock(&sockrestart_lock);
         return repairing;
     }
+#else
+    (void) sock;
 #endif
     return false;
 }
