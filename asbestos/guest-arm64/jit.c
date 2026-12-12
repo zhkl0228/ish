@@ -4391,7 +4391,7 @@ static uint64_t mapped_file_offset(const struct pt_entry *pt, addr_t pc) {
 }
 
 // reg_lock held. The AOT segments are installed, but this new block has
-// never run or been chained. gen_end() will bind its self pointer and exits
+// never run or been chained. gen_link() will bind its self pointer and exits
 // to each new block. Save exactly the guest words that the decoder consumed.
 static void remember_aot_block(const struct gen_state *s, const struct jit_units *U, struct mm *mm, int mod,
                                const struct aot_module *img, const struct aot_trans *t) {
@@ -4459,7 +4459,6 @@ struct fiber_block *jit_restore_aot_block(addr_t ip, struct tlb *tlb) {
     if (!entry || entry->pc != ip || entry->mod != mod || entry->trans->off != mapped_file_offset(pt, ip))
         return NULL;
     uint64_t base = ip - entry->trans->off;
-    cm_tlb = tlb;
     const void *bytes = __tlb_read_ptr(tlb, ip);
     if (!bytes || memcmp(bytes, entry->code + entry->size, entry->guest_bytes))
         return NULL;
@@ -4475,9 +4474,7 @@ struct fiber_block *jit_restore_aot_block(addr_t ip, struct tlb *tlb) {
     b->used = entry->size;
     jit_block_init(b);
     memcpy(b->code, entry->code, code_bytes);
-    struct gen_state s = { .block = b, .ip = ip + entry->guest_bytes, .capacity = entry->size, .size = entry->size,
-        .jump_ip = {entry->jump[0], entry->jump[1]}, .block_patch_ip = entry->self };
-    gen_end(&s);
+    gen_link(b, ip + entry->guest_bytes, entry->jump, entry->self);
     if (!aot_install(b, ctx, entry->trans, entry->image->entry_off, base)) {
         free(b);
         return NULL;
@@ -5989,36 +5986,17 @@ static struct jit_scratch *get_scratch(void) {
     return scratch;
 }
 
-struct jit_units *jit_units_begin(void) {
+struct jit_units *jit_units_begin(struct tlb *tlb) {
     pthread_once(&init_once, jit_init);
     if (!flag(&jit_on))
         return NULL;
     struct jit_scratch *s = get_scratch();
     if (!s)
         return NULL;
+    // All steps of this block use the same TLB, including hot recompiles.
+    cm_tlb = tlb;
     s->units.n = 0;
     return &s->units;
-}
-
-void jit_step_end(struct jit_units *U, const struct jit_step *step,
-                  const struct gen_state *state, bool more, struct tlb *tlb) {
-    if (!U || U->n > JIT_MAX_UNITS)
-        return;
-    cm_tlb = tlb;
-    if (U->n == JIT_MAX_UNITS) {
-        U->n++;   // overflow: leave the whole block to the gadgets
-        return;
-    }
-    struct jit_unit *u = &U->u[U->n++];
-    u->start = step->size;
-    u->end = state->size;
-    u->pc = step->ip;
-    u->follow = step->follow_depth != state->b_follow_depth;
-    u->last = !more;
-    addr_t consumed = u->follow ? 4 : state->ip - step->ip;
-    u->n = consumed == 4 ? 1 : consumed == 8 ? 2 : 0;
-    u->w[0] = u->n ? state->last_insn : 0;
-    u->w[1] = u->n == 2 ? state->fused_insn : 0;
 }
 
 void jit_block_init(struct fiber_block *b) {

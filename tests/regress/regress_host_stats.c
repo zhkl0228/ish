@@ -21,8 +21,8 @@
 //    page is larger holds its other guest pages too: a quarter as many on
 //    iOS);
 //  - 20000 functions of their own, called once each: 20000 blocks more, and
-//    their bytes at least the 128 of each block's gadgets (16 unsigned longs,
-//    FIBER_BLOCK_INITIAL_CAPACITY); unmapped, and in a child that exits or
+//    at least 128 bytes per block including its header and gadget stream;
+//    unmapped, and in a child that exits or
 //    execs, the blocks go again.
 // On 0d586712 itself the bytes check fails: it counted a block's used, its
 // gadgets' unsigned longs, as bytes (0.3 MB for 20000 blocks); and it counted
@@ -249,7 +249,7 @@ static void translated_blocks(void) {
     double per_block = (s1.blocks_mb - s0.blocks_mb + 0.1) * MB / blocks;
     snprintf(detail, sizeof(detail), "%.1f MB for %llu blocks, %.0f bytes a block", s1.blocks_mb - s0.blocks_mb,
              blocks, per_block);
-    check_alone("a block's bytes at least its gadgets' 128", per_block >= 128, detail);
+    check_alone("at least 128 bytes per block including its header", per_block >= 128, detail);
 
     munmap(code, FUNCS * 8);
     struct stats s2 = read_stats();

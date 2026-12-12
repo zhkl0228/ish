@@ -721,8 +721,8 @@ static void fiber_hash_add(struct list *bucket, struct list *item) {
 // num_blocks are, for /proc/ish/host: what of the app's malloc they hold
 _Atomic uint64_t st_fiber_blocks, st_fiber_bytes;
 
-// A block is one malloc, its gadgets after it. used counts the gadgets'
-// unsigned longs (gen_start's capacity), not bytes.
+// A block is one malloc, its gadgets after it. used is the final capacity
+// of the gadget stream in unsigned longs.
 static size_t fiber_block_bytes(struct fiber_block *block) {
     return sizeof(*block) + block->used * sizeof(block->code[0]);
 }
@@ -809,7 +809,7 @@ static struct fiber_block *fiber_block_compile_units(addr_t ip, struct tlb *tlb,
     TRACE("%d %08x --- compiling:\n", current_pid(), ip);
     prebuilt_fn spec = native_offload_prebuilt_active() ? native_offload_prebuilt_lookup(ip) : NULL;
 #ifdef ISH_JIT
-    struct jit_units *jit_units = spec ? NULL : jit_units_begin();
+    struct jit_units *jit_units = spec ? NULL : jit_units_begin(tlb);
     if (jit_units && !units) {
         struct fiber_block *cached = jit_restore_aot_block(ip, tlb);
         if (cached) {
@@ -818,21 +818,17 @@ static struct fiber_block *fiber_block_compile_units(addr_t ip, struct tlb *tlb,
         }
     }
 #endif
-    if (!gen_start(ip, &state))
-        return NULL;
+    gen_start(ip, &state);
     // Pre-built gadget offload (ARM64 only): if a native spec_fn is registered for
     // this function entry, emit one prebuilt gadget covering the whole function
     // instead of the normal gadget stream. Lossless: no registration → normal
     // compile. State stays in guest semantics (spec_fn only touches cpu/tlb).
     if (spec != NULL) {
         gen_prebuilt_block(&state, (void *) spec);
-        if (state.oom) {  // see the OOM note at the tail of this function
-            free(state.block);
+        if (!gen_end(&state)) {
             ISH_SIGNPOST_SCOPE_END(jit, "block_compile", _bc_spid);
             return NULL;
         }
-        gen_end(&state);
-        state.block->used = state.capacity;
         ISH_SIGNPOST_SCOPE_END(jit, "block_compile", _bc_spid);
         return state.block;
     }
@@ -843,7 +839,7 @@ static struct fiber_block *fiber_block_compile_units(addr_t ip, struct tlb *tlb,
 #ifdef ISH_JIT
         struct jit_step jit_step = jit_step_begin(&state);
         bool more = gen_step(&state, tlb);
-        jit_step_end(jit_units, &jit_step, &state, more, tlb);
+        jit_step_end(jit_units, &jit_step, &state, more);
         if (!more)
             break;
 #else
@@ -861,22 +857,13 @@ static struct fiber_block *fiber_block_compile_units(addr_t ip, struct tlb *tlb,
             break;
         }
     }
-    // The gadget buffer could not grow: the emitted stream is truncated and must
-    // never run. Discard it and report failure -- the caller raises INT_GPF,
-    // which kills this guest process only. [T-ish-jit-oom-abort]
-    //
-    // Checked BEFORE gen_end(): that function writes through jump_ip[] and
-    // block_patch_ip, which are offsets recorded on the assumption the buffer
-    // would keep growing. After a failed realloc they can exceed the block's
-    // real capacity, so running gen_end() here would overflow the heap.
-    if (state.oom) {
-        free(state.block);
+    // A truncated stream must never run. The caller raises INT_GPF for
+    // this guest only on allocation failure. [T-ish-jit-oom-abort]
+    if (!gen_end(&state)) {
         ISH_SIGNPOST_SCOPE_END(jit, "block_compile", _bc_spid);
         return NULL;
     }
-    gen_end(&state);
     assert(state.ip - ip <= PAGE_SIZE);
-    state.block->used = state.capacity;
 #ifdef ISH_JIT
     if (units != NULL) {
         *units = jit_units;
@@ -921,8 +908,7 @@ static void fiber_fix_fault_pc(struct asbestos *asbestos, struct fiber_frame *fr
     // may have consumed some of its arguments); its unit spans the first unit
     // whose end reaches pos.
     struct gen_state state;
-    if (!gen_start(block_addr, &state))
-        return;
+    gen_start(block_addr, &state);
     addr_t fault_pc = 0;
     while (true) {
         size_t before = state.size;
@@ -1769,11 +1755,11 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
 
 static int cpu_single_step(struct cpu_state *cpu, struct tlb *tlb) {
     struct gen_state state;
-    if (!gen_start(CPU_IP(cpu), &state))
-        return INT_GPF;
+    gen_start(CPU_IP(cpu), &state);
     gen_step(&state, tlb);
     gen_exit(&state);
-    gen_end(&state);
+    if (!gen_end(&state))
+        return INT_GPF;
 
     struct fiber_block *block = state.block;
     struct fiber_frame frame = {.cpu = *cpu};

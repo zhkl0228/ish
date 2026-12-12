@@ -19,12 +19,9 @@
  *   - Guest registers are accessed via memory at CPU_x0 + reg * 8
  */
 
-#include <assert.h>
-#include <stdlib.h>
-#include <string.h>
 #include <stdint.h>
-#include <stdio.h>
 #include "asbestos/gen.h"
+#include "gen-buffer.h"
 #ifdef ISH_JIT
 #include "asbestos/guest-arm64/jit.h"
 #endif
@@ -887,33 +884,6 @@ extern void gadget_fused_subs_reg_bcond_lt(void);
 extern void gadget_fused_subs_reg_bcond_gt(void);
 extern void gadget_fused_subs_reg_bcond_le(void);
 
-static void gen(struct gen_state *state, unsigned long thing) {
-    assert(state->size <= state->capacity);
-    // Once the buffer has failed to grow, stop writing. The remaining gadgets
-    // for this instruction are dropped, but the block is discarded wholesale by
-    // fiber_block_compile(), so a half-emitted stream is never executed.
-    if (state->oom)
-        return;
-    if (state->size >= state->capacity) {
-        unsigned new_capacity = state->capacity * 2;
-        struct fiber_block *new_block = realloc(state->block,
-                sizeof(*new_block) + new_capacity * sizeof(unsigned long));
-        if (new_block == NULL) {
-            // Aborting here killed the entire app -- every guest thread, plus
-            // the Swift UI side -- because one guest process asked for more
-            // memory than was available. Record the failure instead and let the
-            // compile fail; the run loop raises INT_GPF, which kills only the
-            // guest process that could not be compiled. [T-ish-jit-oom-abort]
-            state->oom = true;
-            return;
-        }
-        state->capacity = new_capacity;
-        state->block = new_block;
-    }
-    assert(state->size < state->capacity);
-    state->block->code[state->size++] = thing;
-}
-
 // Generate interrupt and end the block
 static void gen_interrupt(struct gen_state *state, int interrupt_type) {
     // Set guest PC to the faulting instruction so signal handlers see the correct address
@@ -923,54 +893,38 @@ static void gen_interrupt(struct gen_state *state, int interrupt_type) {
     gen(state, interrupt_type);
 }
 
-bool gen_start(addr_t addr, struct gen_state *state) {
-    state->capacity = FIBER_BLOCK_INITIAL_CAPACITY;
-    state->size = 0;
+void gen_start(addr_t addr, struct gen_state *state) {
+    state->start_ip = addr;
+    gen_buffer_init(state);
     state->ip = addr;
     state->last_insn = 0;
     state->b_follow_depth = 0;
-    state->oom = false;
     state->units = false;
     for (int i = 0; i <= 1; i++) {
         state->jump_ip[i] = 0;
     }
     state->block_patch_ip = 0;
+}
 
-    struct fiber_block *block = malloc(sizeof(struct fiber_block) + state->capacity * sizeof(unsigned long));
-    if (block == NULL)
+// Never patch a truncated stream: the recorded jump and self offsets can
+// exceed the real capacity after an allocation failure.
+bool gen_end(struct gen_state *state) {
+    if (!gen_buffer_finish(state))
         return false;
-    state->block = block;
-    block->addr = addr;
+    struct fiber_block *block = state->block;
+    block->addr = state->start_ip;
+    block->used = state->capacity;
 #ifdef ISH_JIT
     jit_block_init(block);
 #endif
+    gen_link(block, state->ip, state->jump_ip, state->block_patch_ip);
     return true;
 }
 
-void gen_end(struct gen_state *state) {
-    // The gadgets' array no longer than they are: it doubled as they were
-    // written (gen), and a block kept what it had grown to, 16, 32, 64 or
-    // more unsigned longs. Blocks are most of what iSH mallocs: 1.42M of them
-    // held 607MB on the phone (2026-11-30, three Claude Codes; 1034MB in
-    // malloc, a 3246MB footprint). A copy, not a realloc: Darwin's keeps a
-    // block that shrinks by less than half (bltx: blocks' bytes 262 -> 220MB,
-    // malloc's in use the same 476MB). Before any pointer into it is taken
-    // (the jump_ip[] below, block_patch_ip); with no memory for the copy the
-    // block stays as it is.
-    if (state->size < state->capacity) {
-        size_t bytes = sizeof(struct fiber_block) + state->size * sizeof(unsigned long);
-        struct fiber_block *fit = malloc(bytes);
-        if (fit != NULL) {
-            memcpy(fit, state->block, bytes);
-            free(state->block);
-            state->block = fit;
-            state->capacity = state->size;
-        }
-    }
-    struct fiber_block *block = state->block;
+void gen_link(struct fiber_block *block, addr_t ip, const unsigned jump_ip[2], unsigned self) {
     for (int i = 0; i <= 1; i++) {
-        if (state->jump_ip[i] != 0) {
-            block->jump_ip[i] = &block->code[state->jump_ip[i]];
+        if (jump_ip[i] != 0) {
+            block->jump_ip[i] = &block->code[jump_ip[i]];
             block->old_jump_ip[i] = *block->jump_ip[i];
         } else {
             block->jump_ip[i] = NULL;
@@ -979,11 +933,11 @@ void gen_end(struct gen_state *state) {
         list_init(&block->jumps_from[i]);
         list_init(&block->jumps_from_links[i]);
     }
-    if (state->block_patch_ip != 0) {
-        block->code[state->block_patch_ip] = (unsigned long) block;
+    if (self != 0) {
+        block->code[self] = (unsigned long) block;
     }
-    if (block->addr != state->ip)
-        block->end_addr = state->ip - 1;
+    if (block->addr != ip)
+        block->end_addr = ip - 1;
     else
         block->end_addr = block->addr;
     list_init(&block->chain);
@@ -1893,7 +1847,7 @@ static int gen_branch(struct gen_state *state, uint32_t insn) {
             // Code stream: [gadget][block_self_ptr][return_addr][fake_return_cont][fake_target]
             unsigned long fake_return = (unsigned long)state->ip | (1UL << 63);
             gen(state, (unsigned long) gadget_branch_link);
-            gen(state, 0);                  // block self-pointer (patched by gen_end)
+            gen(state, 0);                  // block self-pointer (patched by gen_link)
             gen(state, state->ip);          // return address (next instruction)
             gen(state, fake_return);        // return continuation (patched to return-site block)
             gen(state, fake_target);        // call target (patched to callee block)
@@ -1904,7 +1858,7 @@ static int gen_branch(struct gen_state *state, uint32_t insn) {
         } else {
             // Extended basic block: follow unconditional B inline if safe
             // Same-page + forward-only prevents infinite loops and page-tracking issues
-            if (PAGE(target) == PAGE(state->block->addr) &&
+            if (PAGE(target) == PAGE(state->start_ip) &&
                 target > state->orig_ip &&
                 state->b_follow_depth < 3) {
                 state->ip = target;
@@ -2049,7 +2003,7 @@ static int gen_branch(struct gen_state *state, uint32_t insn) {
                 // first words match BL so an indirect call fills ret_cache too
                 // and its RET (gadget or native) stays out of the run loop.
                 gen(state, (unsigned long) gadget_branch_link_reg);
-                gen(state, 0);                                        // block self-pointer (gen_end)
+                gen(state, 0);                                        // block self-pointer (gen_link)
                 gen(state, state->ip);                                // return address
                 gen(state, (unsigned long) state->ip | (1UL << 63));  // return continuation (chained)
                 gen(state, rn);

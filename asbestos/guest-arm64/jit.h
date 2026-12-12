@@ -76,13 +76,31 @@ struct tlb;
 struct cpu_state;
 
 // Compile-side hooks (fiber_block_compile).
-struct jit_units *jit_units_begin(void);   // NULL when the JIT is off
+struct jit_units *jit_units_begin(struct tlb *tlb);   // NULL when the JIT is off
 struct jit_step { unsigned size; addr_t ip; unsigned follow_depth; };
 static inline struct jit_step jit_step_begin(const struct gen_state *state) {
     return (struct jit_step) {state->size, state->ip, state->b_follow_depth};
 }
-void jit_step_end(struct jit_units *units, const struct jit_step *step,
-                  const struct gen_state *state, bool more, struct tlb *tlb);
+static inline void jit_step_end(struct jit_units *U, const struct jit_step *step,
+                                const struct gen_state *state, bool more) {
+    if (!U || U->n > JIT_MAX_UNITS)
+        return;
+    if (U->n == JIT_MAX_UNITS) {
+        U->n++;   // overflow: leave the whole block to the gadgets
+        return;
+    }
+    struct jit_unit *u = &U->u[U->n++];
+    u->start = step->size;
+    u->end = state->size;
+    u->pc = step->ip;
+    u->follow = step->follow_depth != state->b_follow_depth;
+    u->last = !more;
+    addr_t consumed = u->follow ? 4 : state->ip - step->ip;
+    u->n = consumed == 4 ? 1 : consumed == 8 ? 2 : 0;
+    u->w[0] = u->n ? state->last_insn : 0;
+    u->w[1] = u->n == 2 ? state->fused_insn : 0;
+}
+
 // What a block got as it was compiled: native code (an image's, another's
 // translation, or one of its own), gadgets for good, or gadgets till it is hot
 // (JIT_LATER: fiber_block_compile puts gadget_jit_count at its code[0])
@@ -100,7 +118,7 @@ extern uint32_t jit_hot_runs;
 // makes the same stream): translated in place. Whether it got native code.
 bool jit_block_hot(struct fiber_block *block, struct jit_units *units);
 
-// Per-block state, set up by gen_start().
+// Per-block state, set up before linking the finished stream.
 void jit_block_init(struct fiber_block *block);
 // The block is about to be freed (no thread runs it): its translation's slot
 // is free for another block. A slot has one owner at a time, so a direct link

@@ -88,10 +88,6 @@ struct asbestos {
     struct list *retired_hash;
 };
 
-// this is roughly the average number of instructions in a basic block according to anonymous sources
-// times 4, roughly the average number of gadgets/parameters in an instruction, according to anonymous sources
-#define FIBER_BLOCK_INITIAL_CAPACITY 16
-
 struct fiber_block {
 #ifdef ISH_JIT
     // Hot translation (guest-arm64/jit.c, jit_hot_runs): a block no image and
