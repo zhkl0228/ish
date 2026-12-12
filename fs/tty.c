@@ -525,8 +525,16 @@ static ssize_t tty_read(struct fd *fd, void *buf, size_t bufsize) {
     if (err < 0)
         return err;
     lock(&tty->lock);
-    if (tty->hung_up || pty_is_half_closed_master(tty))
+    // A short-lived command may close the slave before the master reads
+    // its last write. Drain that output across reads, then report EIO.
+    if (tty->driver == &pty_master) {
+        if (tty->bufsize == 0 && (tty->hung_up || pty_is_half_closed_master(tty))) {
+            err = _EIO;
+            goto error;
+        }
+    } else if (tty->hung_up) {
         goto error;
+    }
 
     int bufsize_extra = 0;
     if (tty->driver == &pty_master && tty->pty.packet_mode) {

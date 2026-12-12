@@ -1235,12 +1235,13 @@ EOF
     fi
     rm -rf "$ttyflowdir"
     echo
-    section "canonical PTY echo while epoll checks the master"
+    section "PTY echo under epoll and pending output after the slave closes"
     echodir=$(mktemp -d "$(cd "$(dirname "$ROOTFS")" && pwd)/regress-pty_echo.XXXXXX")
     if fakefs_init "$echodir" tests/regress/regress_pty_echo.c -pthread; then
         out=$(timeout 60 "$ISH" -f "$echodir/fs" /init 2>&1) || status=1
         echo "$out"
         echo "$out" | grep -qx 'PASS concurrent PTY echo and epoll' || status=1
+        echo "$out" | grep -qx 'PASS PTY master drains output after slave close' || status=1
     else
         echo "failed to set up regress_pty_echo" >&2
         status=1

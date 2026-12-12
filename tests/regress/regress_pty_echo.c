@@ -2,6 +2,7 @@
 // character used to deadlock in tty_poll and the slave's echo wakeup.
 #define _GNU_SOURCE
 #include <assert.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
@@ -73,5 +74,18 @@ int main(void) {
     atomic_store(&done, 1);
     assert(pthread_join(probe, NULL) == 0);
     puts("PASS concurrent PTY echo and epoll");
+
+    // A short-lived command can close the slave before the master runs.
+    // Even a nonblocking reader must get all the output before EIO.
+    const char output[] = "limit = 10";
+    char buf[sizeof(output)];
+    assert(fcntl(master, F_SETFL, O_NONBLOCK) == 0);
+    assert(write(slave, output, sizeof(output) - 1) == sizeof(output) - 1);
+    assert(close(slave) == 0);
+    assert(read(master, buf, 3) == 3);
+    assert(read(master, buf + 3, sizeof(buf) - 3) == sizeof(output) - 1 - 3);
+    assert(memcmp(buf, output, sizeof(output) - 1) == 0);
+    assert(read(master, buf, sizeof(buf)) == -1 && errno == EIO);
+    puts("PASS PTY master drains output after slave close");
     return 0;
 }
