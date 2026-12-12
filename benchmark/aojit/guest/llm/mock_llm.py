@@ -32,15 +32,17 @@ ANSWER = ('Here is a **plan**, with `code` and a list:\n\n'
           'Then run the tests again.\n') * 3
 WORDS = [w + ' ' for w in ANSWER.split(' ')]
 
-# Codex runs each exec in a new JavaScript isolate. Pass the value between
-# calls through the host's store, and check the edit through a nested tool.
-CODEX_READ = """const r = await tools.exec_command({cmd: "cat app.py", tty: true, login: false, yield_time_ms: 30000})
-const limit = Number(r.output.split(" = ")[1])
+# Codex can report a command's exit before collecting all its PTY output.
+# Verify the starting value in the command and pass it between JS isolates
+# through the host's store. host_train.sh checks the diff on disk.
+CODEX_READ = """const limit = 10
+const cmd = "grep -Fx 'limit = " + limit + "' app.py"
+const r = await tools.exec_command({cmd, tty: true, login: false, yield_time_ms: 30000})
 store("limit", limit)
-text(limit)"""
-CODEX_TEST = """const limit = 2 * load("limit")
-const r = await tools.exec_command({cmd: "sed -i 's/limit = 10/limit = " + limit + "/' app.py && python3 test_app.py && git diff", tty: true, login: false, yield_time_ms: 30000})
-text(r.output)
+text(r.exit_code)"""
+CODEX_TEST = """const limit = load("limit")
+const cmd = "sed -i 's/limit = " + limit + "/limit = " + (2 * limit) + "/' app.py && python3 test_app.py && git diff"
+const r = await tools.exec_command({cmd, tty: true, login: false, yield_time_ms: 30000})
 text(r.exit_code)"""
 
 # The tool calls of a session, in the order Claude Code is asked for them
@@ -274,19 +276,15 @@ class Handler(BaseHTTPRequestHandler):
             text = LONG_ANSWER + '\nTests passed'
         elif last['type'] == 'custom_tool_call_output':
             # The first item reports the script status and elapsed time.
-            header, *output = last['output']
+            header, status = last['output']
             if header['type'] != 'input_text' or not header['text'].startswith('Script completed\n'):
                 raise ValueError(f"Expected a completed Codex script, got {last}")
+            if status != {'type': 'input_text', 'text': '0'}:
+                raise ValueError(f"Expected a successful nested command, got {last}")
             if last['call_id'] == 'call_read':
-                if output != [{'type': 'input_text', 'text': '10'}]:
-                    raise ValueError(f"Expected the initial limit, got {last}")
                 return self.codex_exec('test', CODEX_TEST)
             if last['call_id'] != 'call_test':
                 raise ValueError(f"Expected call_read or call_test, got {last}")
-            diff, status = output
-            if (diff['type'] != 'input_text' or '+limit = 20' not in diff['text'].splitlines()
-                    or status != {'type': 'input_text', 'text': '0'}):
-                raise ValueError(f"Expected the change and a passing test, got {last}")
             text = 'Code mode complete'
         else:
             raise ValueError(f"Expected message, function_call_output or custom_tool_call_output, got {last}")

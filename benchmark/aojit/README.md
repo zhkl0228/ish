@@ -60,11 +60,13 @@ disabled gave 1,027,782 hits in 1,029,199 Codex blocks (99.86%).
 
 `guest/codex/host_train.sh` records `codex-code-mode-host` separately as `codex_host`.
 It enables code mode for one `codex exec` session. Two JavaScript calls use nested shell
-commands to read a value, double it, run a Python test and check the diff. They pass the
-value through `store` and `load`. Keep code mode off during the CLI recording because the
-module filter matches substrings and `/bin/codex` also matches the host. On the same ABI
-and version, the host used 22.3 MiB of its arena. Replaying with only the host image and
-runtime translation disabled gave 46,033 hits in 46,173 host blocks (99.70%).
+commands to verify a value, double it and run a Python test. They pass the value through
+`store` and `load`. Codex can return partial terminal output, so the model server checks
+both exit codes and the workload checks the diff in the project. Keep code mode off
+during the CLI recording because the module filter matches substrings and `/bin/codex`
+also matches the host. On the same ABI and version, the host used 22.1 MiB of its arena.
+Replaying with only the host image and runtime translation disabled gave 45,761 hits in
+45,853 host blocks (99.80%).
 
 busybox (what a session's commands are on Alpine: ls, grep, sed, find and the rest), ssh (git over
 ssh) and libcrypto (SSH and TLS) have their own workloads (`guest/busybox/busybox_train.sh`,

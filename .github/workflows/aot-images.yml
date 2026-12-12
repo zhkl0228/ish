@@ -85,6 +85,17 @@ jobs:
       - name: Record and publish if the images no longer serve the app
         run: benchmark/aojit/ci_app_images.sh ${{ inputs.force && '--force' || '' }}
 
+      # The console summary only shows matching lines, often just "Traceback".
+      # Keep the guest and generator logs without the large raw recordings.
+      - name: Keep recording logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: aot-logs-${{ github.run_attempt }}
+          path: benchmark/aojit/images/*/app/rec/*.log
+          retention-days: 3
+          if-no-files-found: ignore
+
       - name: Commit to master
         env:
           GH_TOKEN: ${{ github.token }}
