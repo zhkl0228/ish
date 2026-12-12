@@ -8,12 +8,8 @@ mock=$!
 export HOME=/root
 export ANTHROPIC_BASE_URL=http://127.0.0.1:18081 ANTHROPIC_API_KEY=sk-ant-mock \
     DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-# JavaScriptCore's JIT off, though the app's claude-wrapper runs it with its
-# tiers but FTL while iSH translates: a recording translates every block of
-# claude.exe it runs into one arena of 128 MB, which its interpreter's alone
-# nearly fill (850's image: aot_claude_ios.o 186 MB), and with its compilers'
-# too the AOT images' run of 854 filled it (2026-11-28, "the 128 MB code
-# region filled up"). What the compilers run iSH translates once hot.
+# Record the interpreter used when the app has no executable memory. With
+# executable memory iSH can also translate JavaScriptCore's compilers once hot.
 export BUN_JSC_useJIT=0
 claude=/opt/claude-code/bin/claude
 # the model API up

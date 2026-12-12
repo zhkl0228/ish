@@ -7,6 +7,8 @@
 #   workload  shell script inside the rootfs (guest path) that exercises the module;
 #             it runs in one ish invocation so every translation shares one registry
 #   module    substring of the module's guest path (default: ld-musl)
+#   ISH_JIT_RECORD_PART=index/count  record stripes of 64 KiB whose number
+#             modulo count is index (zero-based, default: the whole module)
 #   RECORDING=<file>  keep the raw recording there (default: a temporary file), and
 #                     the workload's output in <file>.log
 #

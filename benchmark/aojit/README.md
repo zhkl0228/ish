@@ -71,12 +71,12 @@ chooses unless a `BUN_JSC_` setting of them is given already, as kernel/exec.c c
   `[session]` 5.0 -> 4.5 s, in the same wall time or less; [anon] blocks 78-88K a run -> 200-1500;
   claude.exe's image serves 99% of its blocks with the JIT and 98% without.
 
-Its workloads record it with the JIT off (`BUN_JSC_useJIT=0`) either way: a recording translates
-every block of claude.exe it runs into one arena of 128 MB (a recording takes one arena: its code
-has one base), which the interpreter's code alone nearly fills (850's image: `aot_claude_ios.o`
-186 MB), and with its compilers' code too (`BUN_JSC_useFTLJIT=0`) the AOT images' run of 854 filled
-it (2026-11-28, `the 128 MB code region filled up`, no image made). What the compilers run on the
-phone iSH translates once hot.
+The workloads record JavaScriptCore's interpreter (`BUN_JSC_useJIT=0`). On the phone, iSH translates
+the compilers' code once hot. With Claude Code 2.1.341 the interpreter workload alone filled a
+128 MiB recording arena. The `claude` entry in `images-app.json` lists the parts. Each runs the
+full workload and records its share of 64 KiB stripes of claude.exe, selected by the block's starting
+file offset. Each part has its own arena and branch stubs. The app links them and looks up a block
+in the images matching its module.
 
 busybox (what a session's commands are on Alpine: ls, grep, sed, find and the rest), ssh (git over
 ssh) and libcrypto (ssh's, and TLS's) came in the same day (`guest/busybox/busybox_train.sh`,

@@ -36,7 +36,7 @@
     "musl": {"module": "ld-musl", "workload": "app/musl_train.sh"},
     "node": {"module": "/usr/bin/node", "workload": "kimi/kimi_image.sh"},
     "jvm": {"module": "libjvm.so", "workload": "java/java_train.sh"},
-    "claude": {"module": "claude.exe", "workload": "claude/claude_image.sh"},
+    "claude": {"module": "claude.exe", "workload": "claude/claude_image.sh", "parts": ["claude", "claude_2", "claude_3", "claude_4"]},
     "zsh": {"module": "/bin/zsh", "workload": "app/zsh_train.sh"},
     "python": {"module": "libpython3", "workload": "app/python_train.sh"},
     "pyhashlib": {"module": "lib-dynload/_hashlib.", "workload": "app/hash_train.sh"},

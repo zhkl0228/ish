@@ -193,6 +193,7 @@ static _Atomic bool flush_wanted;   // the region is full: a flush is asked for
 static _Atomic bool flushing;       // till the region is taken from its start: no translation made or reused
 static _Atomic uint64_t st_flushes;
 static const char *rec_file, *rec_mod;   // recording an AOT image (below)
+static unsigned rec_part, rec_parts = 1;   // which 64 KiB stripes of the module to record
 // Where the region came from, or why there is none: /proc/ish/jit says it
 static char region_how[512];
 
@@ -3824,12 +3825,7 @@ static bool reg_install(struct fiber_block *b, struct jit_ctx *ctx, const struct
     return r->nseg > 0;
 }
 
-// ISH_JIT_RECORD=<file>: at exit, write every translation of the modules whose
-// path contains ISH_JIT_RECORD_MOD (default "ld-musl") for an AOT exporter.
 static bool module_path_has(int mod, const char *sub);
-static bool rec_module(int mod) {
-    return rec_file && module_path_has(mod, rec_mod);
-}
 
 static unsigned *mod_next_idx;   // per module: indices handed out (reg_lock)
 static const struct aot_module **mod_aot;   // per module: its AOT image, if any (reg_lock)
@@ -4652,7 +4648,9 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
         pthread_mutex_unlock(&reg_lock);
         return hot || jit_hot_runs == 0 ? JIT_GADGETS : JIT_LATER;
     }
-    if (rec_file && !rec_module(mod)) {
+    // Stripe by file offset so ASLR and the order blocks run in do not affect
+    // which image owns a block. Nearby blocks can still link within an image.
+    if (rec_file && (!module_path_has(mod, rec_mod) || (off >> 16) % rec_parts != rec_part)) {
         pthread_mutex_unlock(&reg_lock);
         return JIT_GADGETS;
     }
@@ -4693,7 +4691,7 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
     if (idx >= CTX_MAX)
         return JIT_GADGETS;
     // The code may run as soon as the first segment is installed.
-    e->record = rec_module(mod);
+    e->record = rec_file != NULL;
     e->idx = idx;
     e->base = base;
     b->jit_ctx = ctx;
@@ -5876,6 +5874,17 @@ static void jit_init(void) {
             fprintf(stderr, "⚠️  JIT: ISH_JIT_HOT=%s is no count of runs: %u\n", hot, jit_hot_runs);
     }
     rec_mod = getenv("ISH_JIT_RECORD_MOD") ? getenv("ISH_JIT_RECORD_MOD") : "ld-musl";
+    const char *part = getenv("ISH_JIT_RECORD_PART");
+    if (rec_file && part) {
+        int index, count;
+        char extra;
+        if (sscanf(part, "%d/%d%c", &index, &count, &extra) != 2 || index < 0 || index >= count) {
+            fprintf(stderr, "❌ JIT: invalid ISH_JIT_RECORD_PART=%s (expected index/count, starting at 0)\n", part);
+            exit(EXIT_FAILURE);
+        }
+        rec_part = (unsigned) index;
+        rec_parts = (unsigned) count;
+    }
     if (have_region) {
         make_arena_stubs();
         jit_exec_ready();

@@ -167,7 +167,9 @@ def main():
         raise SystemExit(__doc__)
     images_dir, ish, root = args
     listing = json.load(open(LIST))
-    names = sorted(listing['images'])
+    modules = {part: image['module'] for name, image in listing['images'].items()
+               for part in image.get('parts', [name])}
+    names = sorted(modules)
 
     objects = {}
     for name in names:
@@ -183,7 +185,7 @@ def main():
                         'built_from': root_built_from(root_sha)}}
     images = {}
     for name, path in objects.items():
-        images[name] = {'module': listing['images'][name]['module'], 'object': os.path.basename(path),
+        images[name] = {'module': modules[name], 'object': os.path.basename(path),
                         'sha256': sha256_file(path).hexdigest(), 'size': os.path.getsize(path)}
     content = hashlib.sha256(json.dumps([files, images], sort_keys=True).encode()).hexdigest()[:8]
     set_name = '%s-%s-%s' % (abi, datetime.date.today().strftime('%Y%m%d'), content)

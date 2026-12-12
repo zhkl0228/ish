@@ -13,9 +13,7 @@ fi
 export HOME=/root
 export ANTHROPIC_BASE_URL=http://127.0.0.1:18082 ANTHROPIC_API_KEY=sk-ant-mock \
     DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-# JavaScriptCore's JIT off, though the app's claude-wrapper runs it with its
-# tiers but FTL while iSH translates: its compilers' code too does not fit in
-# a recording's arena (claude_train.sh)
+# Record the same interpreter paths as claude_train.sh.
 export BUN_JSC_useJIT=0
 claude=/opt/claude-code/bin/claude
 until python3 -c "import socket; socket.create_connection(('127.0.0.1', 18082))" 2> /dev/null; do sleep 1; done

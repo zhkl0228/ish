@@ -19,12 +19,12 @@ list=${IMAGES:-$here/images.json}
 record=$here/../../tools/jit_aot/record.sh
 mkdir -p "$out/rec"
 names=${*:-$(python3 -c "import json; print(' '.join(json.load(open('$list'))['images']))")}
-rec() {
-    name=$1
-    set -- $(python3 -c "import json; i = json.load(open('$list'))['images']['$name']; print(i['module'], i['workload'])")
+rec_part() {
+    name=$1 part=$2 module=$3 workload=$4
     log="$out/rec/$name.gen.log"
     status=0
-    RECORDING="$out/rec/$name.jsonl" sh "$record" "$ish" "$rootfs" "/tmp/aojit/$2" "$out/aot_$name.S" "$1" > "$log" 2>&1 || status=$?
+    ISH_JIT_RECORD_PART="$part" RECORDING="$out/rec/$name.jsonl" \
+        sh "$record" "$ish" "$rootfs" "/tmp/aojit/$workload" "$out/aot_$name.S" "$module" > "$log" 2>&1 || status=$?
     grep -E "✅|❌|⚠️|^   " "$log" | sed "s/^/[$name] /" | cut -c1-230
     [ "$status" -eq 0 ] || return "$status"
     [ "$IOS" = 1 ] || return 0
@@ -37,6 +37,20 @@ rec() {
         ${IOS_CC:-clang-20} -target arm64-apple-ios16.0 -c -o "$out/aot_${name}_ios.o" "$out/aot_${name}_ios.S" || return 1
     fi
     echo "📱 $out/aot_${name}_ios.o"
+}
+rec() {
+    parts=$(python3 -c "import json, sys
+i = json.load(open(sys.argv[1]))['images'][sys.argv[2]]
+parts = i.get('parts', [sys.argv[2]])
+for index, name in enumerate(parts):
+    print(name, f'{index}/{len(parts)}', i['module'], i['workload'])" "$list" "$1") || return 1
+    # Each part runs the full workload in its own arena. The workloads share
+    # guest files and ports, so the parts of one image run in sequence.
+    while read -r name part module workload; do
+        rec_part "$name" "$part" "$module" "$workload" < /dev/null || return 1
+    done <<EOF
+$parts
+EOF
 }
 wait_recordings() {
     for pid in $pids; do

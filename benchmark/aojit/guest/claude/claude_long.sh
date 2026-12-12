@@ -24,9 +24,7 @@ project=/tmp/aojit/claude/long
 export HOME=/tmp/aojit/claude/home-long
 export ANTHROPIC_BASE_URL=http://127.0.0.1:18083 ANTHROPIC_API_KEY=sk-ant-mock \
     DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-# JavaScriptCore's JIT off, though the app's claude-wrapper runs it with its
-# tiers but FTL while iSH translates: its compilers' code too does not fit in
-# a recording's arena (claude_train.sh)
+# Record the same interpreter paths as claude_train.sh.
 export BUN_JSC_useJIT=0
 rm -rf "$HOME" "$project" && mkdir -p "$HOME" "$project" || exit 1
 python3 - "$HOME/.claude.json" "$project" <<'EOF'
