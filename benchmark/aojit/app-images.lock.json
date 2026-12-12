@@ -11,44 +11,44 @@
     "busybox": {
       "module": "/bin/busybox",
       "object": "aot_busybox_ios.o",
-      "sha256": "41b2ba522c0bd3db5354e52020be5cf746dd3229c3641174005356fef1f9a2cc",
+      "sha256": "2193ffd152a591e0254789a1d51abe494c4954d11625cb73b6722192300d8c9f",
       "size": 2251152,
-      "xz_size": 365932
+      "xz_size": 363956
     },
     "codex": {
       "module": "/bin/codex",
       "object": "aot_codex_ios.o",
-      "sha256": "72666f36333a74cab51fe2a2bbf3930ae8d34648633481923100e937cd76e422",
-      "size": 213589408,
-      "xz_size": 26923160
+      "sha256": "217f680f3a1321dcc12799b28e561a57f937fa9f38980b967b2dd4000da15ef0",
+      "size": 213492872,
+      "xz_size": 27452516
     },
     "codex_2": {
       "module": "/bin/codex",
       "object": "aot_codex_2_ios.o",
-      "sha256": "47470156b12cd222e33d9f68a224ea26992441ffa73e0b1c50f13b898c184bdf",
-      "size": 213943664,
-      "xz_size": 27635944
+      "sha256": "cff9d7d6face98b652bb716c5d302a7b4399b673ee44b85a1ea056b336576421",
+      "size": 215022792,
+      "xz_size": 27248232
     },
     "codex_host": {
       "module": "/bin/codex-code-mode-host",
       "object": "aot_codex_host_ios.o",
-      "sha256": "c04796a787d22635928cd15a38b27eee0057c0fa4d14bea96b168c7ac1c3c182",
-      "size": 45007400,
-      "xz_size": 5888940
+      "sha256": "d4ba7d2c7e3e55cfb5610121fbbf2554c54f795278155e1e97fb3d28c5fc80fc",
+      "size": 44662528,
+      "xz_size": 5835000
     },
     "coreutils": {
       "module": "/bin/coreutils",
       "object": "aot_coreutils_ios.o",
-      "sha256": "2caa145935b8a76824320fdb01bad7800a93866a610a40b9d69ed778b0e6167b",
-      "size": 3783072,
-      "xz_size": 590480
+      "sha256": "3ce65f9dc672664ae54116b0c17790602f61e70141bda566896de269325090a7",
+      "size": 3787480,
+      "xz_size": 593904
     },
     "crypto": {
       "module": "libcrypto.so",
       "object": "aot_crypto_ios.o",
-      "sha256": "2c6a86c9054cc8cbedb751a1ef886d10002f328cb67b35adcc757047f01e781c",
-      "size": 18545304,
-      "xz_size": 2607536
+      "sha256": "587f3f0808bd94a00a7cb42bf28fe8fca7abe50ffd2353496b5920736ba61294",
+      "size": 18542824,
+      "xz_size": 2600856
     },
     "env": {
       "module": "/usr/bin/env",
@@ -60,58 +60,58 @@
     "find": {
       "module": "/usr/bin/find",
       "object": "aot_find_ios.o",
-      "sha256": "a2efacc9453032449bac84648e29c492497c9987602363723521718170051cf3",
-      "size": 1220960,
-      "xz_size": 199844
+      "sha256": "557984e1a358eaca385d328b1253f735f06ea5f6ab18bc208dfe1fe8475e858e",
+      "size": 1220944,
+      "xz_size": 199000
     },
     "gawk": {
       "module": "/usr/bin/gawk",
       "object": "aot_gawk_ios.o",
-      "sha256": "0b176a4902b092760e37b4f33ae47d562b56683c473a5568ab8add247034f42d",
+      "sha256": "045cbd2385b4303f6d6378542f4ce866dd25b10d06cbf7de3cdbeb637ca182e6",
       "size": 2048744,
-      "xz_size": 331328
+      "xz_size": 334456
     },
     "gh": {
       "module": "/usr/bin/gh",
       "object": "aot_gh_ios.o",
-      "sha256": "d5eeabdb64e7d439aa58ff776faebb863ad1a60d66430c7685ae1e40c1fb19a7",
-      "size": 74057504,
-      "xz_size": 9102764
+      "sha256": "f855592ce76a1c501fee307c182c4c1fbb8c26c0642363b0fbc8c43f0b735b36",
+      "size": 74224960,
+      "xz_size": 9267576
     },
     "git": {
       "module": "/usr/bin/git",
       "object": "aot_git_ios.o",
-      "sha256": "63b7ca24098e58317648d6398e19e0fc44145c2ae6e34110df821f03ea1538df",
-      "size": 27130568,
-      "xz_size": 3944448
+      "sha256": "080ce6a836bf1c968756a5c148628690e5f96460e2684a47d454daee4f603343",
+      "size": 27122552,
+      "xz_size": 3935660
     },
     "grep": {
       "module": "/bin/grep",
       "object": "aot_grep_ios.o",
-      "sha256": "63bdc8720648be95db71c58c785fed241b97b15fe1c771c11c5b812544562e24",
-      "size": 3026416,
-      "xz_size": 487576
+      "sha256": "b65b47715878875c5cba391cd9a6e55aa0e876888593478988d2573cce80f098",
+      "size": 3026432,
+      "xz_size": 484424
     },
     "jvm": {
       "module": "libjvm.so",
       "object": "aot_jvm_ios.o",
-      "sha256": "0a225c3194af79477959f4513c1af239b2f61756399b99ed2279a10d57d33f39",
-      "size": 165952624,
-      "xz_size": 21600632
+      "sha256": "51508c1c5cbd3f30e21b4da6bd9fd514ecbb0d09f4bc85490bcf752ef9aada34",
+      "size": 165122192,
+      "xz_size": 21755240
     },
     "musl": {
       "module": "ld-musl",
       "object": "aot_musl_ios.o",
-      "sha256": "33f15a0dca673587d0dbfa631b87b79fd67bbd77c9e633aa2ebca546255ed64c",
-      "size": 4326912,
-      "xz_size": 695148
+      "sha256": "9fcc781e1dd40148b182af4f6aa95c582e4da27a55964bc1a666e2b628c108bc",
+      "size": 4331088,
+      "xz_size": 696280
     },
     "node": {
       "module": "/usr/bin/node",
       "object": "aot_node_ios.o",
-      "sha256": "ee563f53ecfd960778838339b055a138a4af1b13ffa1272155a823c74b3bd5ff",
-      "size": 212572288,
-      "xz_size": 28103584
+      "sha256": "113edeaf0b7e3c29d5f10a1e3a1dc39dc5f5f695f6eacb6887a4bc54fe8c94bc",
+      "size": 212456944,
+      "xz_size": 28002928
     },
     "pyblake2": {
       "module": "lib-dynload/_blake2.",
@@ -123,16 +123,16 @@
     "pyhashlib": {
       "module": "lib-dynload/_hashlib.",
       "object": "aot_pyhashlib_ios.o",
-      "sha256": "1facc94bcf2a9e4b109b4ef28dae3702cdfc06ed0d9af43a112f7bf32379ec3c",
+      "sha256": "ca045531094254851dfad279ae7f5d41c61a09f1f70ee75703500cbeff46eb15",
       "size": 386856,
-      "xz_size": 55656
+      "xz_size": 55368
     },
     "python": {
       "module": "libpython3",
       "object": "aot_python_ios.o",
-      "sha256": "f633ffe746604ed655e8e9a27455fb4060455debca0b0e0bc3fa7d5cd2c6f6b2",
-      "size": 37474816,
-      "xz_size": 5182444
+      "sha256": "b66d6fdca270469736e0afec31fc678ca78831c195967ddc00b065e3e7b98190",
+      "size": 37469616,
+      "xz_size": 5154332
     },
     "sed": {
       "module": "/bin/sed",
@@ -144,16 +144,16 @@
     "ssh": {
       "module": "/usr/bin/ssh",
       "object": "aot_ssh_ios.o",
-      "sha256": "308accc496651acd2270ba6f18970133d144393bf877d871a9b012150eb75033",
-      "size": 6376304,
-      "xz_size": 927936
+      "sha256": "cb5b26fa76d844355ca004652b65abd79634ee4708ae3c9699312cea692ae6dc",
+      "size": 6374088,
+      "xz_size": 930184
     },
     "zsh": {
       "module": "/bin/zsh",
       "object": "aot_zsh_ios.o",
-      "sha256": "45d3140f2fce6d8cc86807eb9f3c419dd90857c65b4ba3555733a392ca53cb62",
-      "size": 6126544,
-      "xz_size": 933112
+      "sha256": "e3d9a8289c861e48d3fe96aec285b7360a2cd1ffff78aa8f7a2b3838431c4d55",
+      "size": 6126480,
+      "xz_size": 932112
     }
   },
   "recorded": {
@@ -176,7 +176,7 @@
       "sed": "4.9-r2",
       "zsh": "5.9-r7"
     },
-    "inputs": "b209b9acbcd706bf",
+    "inputs": "a1c3b0f85f7912b2",
     "npm": {
       "@moonshot-ai/kimi-code": "2.10.0",
       "@openai/codex": "0.177.3"
@@ -188,5 +188,5 @@
     "sha256": "0b6d57d16e56b1ff04c6b4fe45e03bc2004868999c08b0fb68d3291514e9ffc8",
     "size": 34721933
   },
-  "set": "bbfceac6-20261212-0161a3b6"
+  "set": "bbfceac6-20261212-59d15661"
 }
