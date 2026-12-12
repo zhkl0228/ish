@@ -1,9 +1,10 @@
 {
   "_comment": [
-    "App workloads include Codex (the native ARM64 executable), Kimi Code (node), Java and Maven",
+    "App workloads include Codex and its code mode host, Kimi Code (node), Java and Maven",
     "(libjvm.so), musl and the commands used in coding sessions. Record on the app's root with",
     "record_app_images.sh. Codex has no GNU build-id in 0.177.3, so install it at the same path",
     "as codex-wrapper. The exec and terminal sessions together need two recording arenas.",
+    "Only the host workload enables code mode: /bin/codex also matches /bin/codex-code-mode-host.",
     "Record node in both interpreter and tiered modes (guest/kimi/kimi_image.sh).",
     "busybox (the root's commands:",
     "ls, grep, sed, find and the rest of what a session runs), ssh (git over ssh) and libcrypto (ssh's",
@@ -26,6 +27,7 @@
     "node": {"module": "/usr/bin/node", "workload": "kimi/kimi_image.sh"},
     "jvm": {"module": "libjvm.so", "workload": "java/java_train.sh"},
     "codex": {"module": "/bin/codex", "workload": "codex/codex_train.sh", "parts": ["codex", "codex_2"]},
+    "codex_host": {"module": "/bin/codex-code-mode-host", "workload": "codex/host_train.sh"},
     "zsh": {"module": "/bin/zsh", "workload": "app/zsh_train.sh"},
     "python": {"module": "libpython3", "workload": "app/python_train.sh"},
     "pyhashlib": {"module": "lib-dynload/_hashlib.", "workload": "app/hash_train.sh"},

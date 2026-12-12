@@ -32,6 +32,17 @@ ANSWER = ('Here is a **plan**, with `code` and a list:\n\n'
           'Then run the tests again.\n') * 3
 WORDS = [w + ' ' for w in ANSWER.split(' ')]
 
+# Codex runs each exec in a new JavaScript isolate. Pass the value between
+# calls through the host's store, and check the edit through a nested tool.
+CODEX_READ = """const r = await tools.exec_command({cmd: "cat app.py", tty: true, login: false, yield_time_ms: 30000})
+const limit = Number(r.output.split(" = ")[1])
+store("limit", limit)
+text(limit)"""
+CODEX_TEST = """const limit = 2 * load("limit")
+const r = await tools.exec_command({cmd: "sed -i 's/limit = 10/limit = " + limit + "/' app.py && python3 test_app.py && git diff", tty: true, login: false, yield_time_ms: 30000})
+text(r.output)
+text(r.exit_code)"""
+
 # The tool calls of a session, in the order Claude Code is asked for them
 SESSION = [
     ('Bash', {'command': 'git status && git log --oneline -5', 'description': 'Show the state of the repository'}),
@@ -232,7 +243,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_sse()
 
     def codex(self, request):
-        """Codex 0.177.3 sends the latest prompt or shell result last in input.
+        """Codex 0.177.3 sends the latest prompt or tool result last in input.
         The TUI also asks for a title in a separate request without tools."""
         last = request['input'][-1]
         if request['stream'] is not True:
@@ -246,6 +257,8 @@ class Handler(BaseHTTPRequestHandler):
                 text = 'Raise the limit'
             elif prompt == 'Raise the limit to 20':
                 return self.codex_command('read', 'git status --short && grep -n limit *.py')
+            elif prompt == 'Double the limit in code mode':
+                return self.codex_exec('read', CODEX_READ)
             else:
                 text = {'Plan the change': ANSWER + '\nPlan complete',
                         'Summarize the change': 'The limit is **20**.\n\nReview complete'}[prompt]
@@ -259,9 +272,29 @@ class Handler(BaseHTTPRequestHandler):
             if last['call_id'] != 'call_test':
                 raise ValueError(f"Expected call_read, call_edit or call_test, got {last}")
             text = LONG_ANSWER + '\nTests passed'
+        elif last['type'] == 'custom_tool_call_output':
+            # The first item reports the script status and elapsed time.
+            header, *output = last['output']
+            if header['type'] != 'input_text' or not header['text'].startswith('Script completed\n'):
+                raise ValueError(f"Expected a completed Codex script, got {last}")
+            if last['call_id'] == 'call_read':
+                if output != [{'type': 'input_text', 'text': '10'}]:
+                    raise ValueError(f"Expected the initial limit, got {last}")
+                return self.codex_exec('test', CODEX_TEST)
+            if last['call_id'] != 'call_test':
+                raise ValueError(f"Expected call_read or call_test, got {last}")
+            diff, status = output
+            if (diff['type'] != 'input_text' or '+limit = 20' not in diff['text'].splitlines()
+                    or status != {'type': 'input_text', 'text': '0'}):
+                raise ValueError(f"Expected the change and a passing test, got {last}")
+            text = 'Code mode complete'
         else:
-            raise ValueError(f"Expected message or function_call_output, got {last}")
+            raise ValueError(f"Expected message, function_call_output or custom_tool_call_output, got {last}")
         self.codex_response({'type': 'message', 'role': 'assistant', 'id': 'msg_answer', 'content': []}, text)
+
+    def codex_exec(self, name, script):
+        self.codex_response({'type': 'custom_tool_call', 'id': 'ctc_' + name, 'call_id': 'call_' + name,
+                             'name': 'exec', 'input': script})
 
     def codex_command(self, name, cmd):
         args = {'cmd': cmd, 'tty': True, 'login': False, 'yield_time_ms': 30000}

@@ -53,10 +53,18 @@ scrolls the answer, quits, resumes the session and sends a follow-up. The worklo
 the tool results, the edit and both answers. The standalone Claude scripts remain available
 for comparisons and are excluded from the app's recording inputs.
 
-The two Codex images each run the full workload and record alternating 64 KiB stripes by
+The two Codex CLI images each run the full workload and record alternating 64 KiB stripes by
 file offset. On a Mac with Codex 0.177.3 and ABI `bbfceac6`, each used about 108 MiB of its
 128 MiB arena. Replaying this workload with only those images linked and runtime translation
 disabled gave 1,027,782 hits in 1,029,199 Codex blocks (99.86%).
+
+`guest/codex/host_train.sh` records `codex-code-mode-host` separately as `codex_host`.
+It enables code mode for one `codex exec` session. Two JavaScript calls use nested shell
+commands to read a value, double it, run a Python test and check the diff. They pass the
+value through `store` and `load`. Keep code mode off during the CLI recording because the
+module filter matches substrings and `/bin/codex` also matches the host. On the same ABI
+and version, the host used 22.3 MiB of its arena. Replaying with only the host image and
+runtime translation disabled gave 46,033 hits in 46,173 host blocks (99.70%).
 
 busybox (what a session's commands are on Alpine: ls, grep, sed, find and the rest), ssh (git over
 ssh) and libcrypto (SSH and TLS) have their own workloads (`guest/busybox/busybox_train.sh`,
