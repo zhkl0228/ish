@@ -2,8 +2,8 @@
 # (benchmark/aojit/app-images.lock.json): of the npm tools, which ish-install installs at
 # them, and of the apk packages of whose code an image is, an older one of which every
 # login shell names (ish-install --outdated). Written by publish_app_images.py.
-npm @anthropic-ai/claude-code 2.1.346
 npm @moonshot-ai/kimi-code 2.10.0
+npm @openai/codex 0.177.3
 apk busybox 1.37.0-r32
 apk coreutils 9.11-r0
 apk coreutils-env 9.11-r0
