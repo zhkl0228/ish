@@ -131,8 +131,9 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 
 // The paste key (pasteKey:; held, the clipboard)
 @property (weak, nonatomic) IBOutlet BarButton *pasteButton;
-// After tab: /, and held, the other symbols (addSymbolKey)
+// After tab: a→ at a shell prompt, / elsewhere. Hold for symbols.
 @property BarButton *symbolKey;
+@property (copy) NSString *symbolKeyInput;
 // At the right end, after paste: the keyboard put down (addHideKeyboardKey)
 @property BarButton *hideKeyboardKey;
 @property (nullable) KeyPopupView *symbolPopup;
@@ -256,9 +257,8 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // 1 up, 2 down, 3 left, 4 right. These are the CSI final bytes.
 static const char arrowKeyFinals[] = {[1] = 'A', [2] = 'B', [3] = 'D', [4] = 'C'};
 
-// The symbol key: tapped, /; held, the symbols a terminal takes that the
-// keyboard keeps on its 123 and #+= pages, the most used in the row nearest
-// the key. Held and let go without moving, / still.
+// Hold for the symbols on the keyboard's 123 and #+= pages. Release without
+// moving for / even when a tap accepts one character of a shell suggestion.
 static NSString *const kSymbolKeySymbol = @"/";
 static NSArray<NSArray<NSString *> *> *HeldSymbols(void) {
     return @[
@@ -529,7 +529,7 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
 
     // The bar is a row of keys as the keyboard's under it are: rounded, flat,
     // kBarKeyGap apart and kBarInset in from the row's ends, top and bottom:
-    // esc, ctrl, tab and / from the left, the four arrows, paste and hide
+    // esc, ctrl, tab and a→ or / from the left, the four arrows, paste and hide
     // keyboard to the right, the room a wide screen leaves between them (the
     // spacer, in the storyboard). The row 42 points tall on a phone (50 on an
     // iPad), its keys 34 (42) and about as wide (resizeBar). esc and ctrl are
@@ -560,6 +560,7 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
         key.titleLabel.adjustsFontSizeToFitWidth = YES;
         key.titleLabel.minimumScaleFactor = 0.5;
     }];
+    [self updateSymbolKey];
 
     UIImageSymbolConfiguration *keySymbol =
         [UIImageSymbolConfiguration configurationWithPointSize:keyFontSize weight:UIImageSymbolWeightLight];
@@ -1218,6 +1219,7 @@ static CGFloat terminalKeyboardPad(CGRect bounds, CGRect keyboard, CGRect keys, 
     self.keyboardPad = pad;
     self.keyboardUp = pad >= 100;
     self.softwareKeyboardVisible = keyboardFrame.size.height >= 100;
+    [self updateSymbolKey];
     BOOL compactMeters = [self compactMetersForKeyboard];
     self.monitorColumn.keyboardUp = compactMeters;
     if ([self.presentedViewController isKindOfClass:MonitorDetailViewController.class])
@@ -1361,7 +1363,7 @@ static const char *SceneActivationStateName(UISceneActivationState state) {
     // Keys 41 points wide on a phone and 50 on an iPad, which in Slide Over is
     // as narrow as a phone; narrower if the row is (32 on a 393-point iPhone,
     // 30 on a 375-point one, as the keyboard's letters). Every arranged view
-    // but the spacer between / and the arrows is a key; the row's ends are
+    // but the spacer before the arrows is a key; the row's ends are
     // kBarInset in.
     bool phone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
     NSUInteger views = self.bar.arrangedSubviews.count;
@@ -1391,14 +1393,34 @@ static const char *SceneActivationStateName(UISceneActivationState state) {
 
 - (void)addSymbolKey {
     BarButton *key = [self addBarKeyAtIndex:[self.bar.arrangedSubviews indexOfObject:self.tabKey] + 1];
-    key.accessibilityLabel = @"Slash";
-    [key addTarget:self action:@selector(pressSymbolKey:) forControlEvents:UIControlEventPrimaryActionTriggered];
+    [key addTarget:self action:@selector(pressBarSymbolKey:) forControlEvents:UIControlEventPrimaryActionTriggered];
     UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(symbolKeyHeld:)];
     hold.minimumPressDuration = 0.4;
     [key addGestureRecognizer:hold];
+    self.symbolKey = key;
+}
+
+// Only the software keyboard's bar follows the shell here. A foreground
+// job such as ssh shares the default column profile but still needs /.
+- (void)updateSymbolKey {
+    BarButton *key = self.symbolKey;
+    BOOL shell = self.softwareKeyboardVisible && self.selectedSession.shellIsForeground;
+    NSString *input = shell ? @"\x06" : kSymbolKeySymbol; // Ctrl-F in zsh
+    if (!key || [self.symbolKeyInput isEqualToString:input])
+        return;
+    self.symbolKeyInput = input;
+    [key setTitle:shell ? @"a→" : kSymbolKeySymbol forState:UIControlStateNormal];
+    NSString *slash = NSLocalizedString(@"Slash", @"Slash key, read aloud");
+    key.accessibilityLabel = shell ? NSLocalizedString(@"Accept One Character", @"Accept one character of a shell suggestion") : slash;
     // VoiceOver: each symbol an action of the key
     __weak typeof(self) weakSelf = self;
     NSMutableArray<UIAccessibilityCustomAction *> *actions = [NSMutableArray new];
+    if (shell) {
+        [actions addObject:[[UIAccessibilityCustomAction alloc] initWithName:slash actionHandler:^BOOL(UIAccessibilityCustomAction *_) {
+            [weakSelf pressKey:kSymbolKeySymbol];
+            return YES;
+        }]];
+    }
     for (NSArray<NSString *> *row in HeldSymbols()) {
         for (NSString *symbol in row) {
             [actions addObject:[[UIAccessibilityCustomAction alloc] initWithName:symbol actionHandler:^BOOL(UIAccessibilityCustomAction *_) {
@@ -1408,7 +1430,10 @@ static const char *SceneActivationStateName(UISceneActivationState state) {
         }
     }
     key.accessibilityCustomActions = actions;
-    self.symbolKey = key;
+}
+
+- (void)pressBarSymbolKey:(id)sender {
+    [self pressKey:self.symbolKeyInput];
 }
 
 // The keyboard put down, these keys with it; a tap on the terminal brings
@@ -1792,6 +1817,8 @@ static const CGFloat kColumnKeysBottom = 24;
 }
 
 - (void)updateColumnProfile {
+    // The keyboard bar also follows tab and job changes with the column hidden.
+    [self updateSymbolKey];
     // Claude Code's wheel reports scroll 2 lines (claude-wrapper), and the
     // first after a turn none
     BOOL claude = [self.selectedSession.foregroundJobPrograms containsObject:@"claude"];
