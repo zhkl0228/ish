@@ -36,50 +36,30 @@ Inputs (JSON, logs, images, certificates, the 10 MB scp file) are generated in t
 
 ## The app's tools: `images-app.json`
 
-What the app's users run most has a list of its own: Java and Maven (`libjvm.so`), Kimi Code
-(`/usr/bin/node`), Claude Code (`claude.exe`, a Bun executable) and musl under all of them, and
-the default login shell zsh, python3 (`libpython3`, `_hashlib`, and `_blake2`), busybox, ssh and
-libcrypto. The two Python hash extensions are recorded with short messages, incremental updates,
-and `hashlib.file_digest` on regular files. The workloads are in `guest/java`, `guest/kimi`,
-`guest/claude` and `guest/app` (musl, zsh, python3). The agent CLIs answer through a
-model API of their own in the guest (`guest/llm/mock_llm.py`, OpenAI's chat completions and
-Anthropic's messages), so no account or network is needed for them. A `[session]` prompt has it
-call tools, as a coding session does (`guest/claude/claude_session.sh`: git, grep, find, sed and
-unittest through Bash, and Claude Code's own Glob and Grep). The zsh workload runs login shells,
-shell scripts and an interactive session with command history and filename completion. Earlier
-measurements of the Bash and Python images sped up their workloads by 2.3 and 4.2 times.
-Claude Code's workload (`guest/claude/claude_image.sh`) is print mode (`claude_train.sh`), the session, and a long
-session (`claude_long.sh`): resumed on the interactive screen, which `guest/claude/screen.py` drives in
-a pseudo-terminal (tools with the screen asking to allow an edit, a subagent, thinking, a long
-markdown answer, `/compact`), and a fresh screen's prompt. The app runs with no executable memory,
-where a block the image lacks runs through the gadgets: on the phone (2026-11-25, Claude Code
-2.1.332, the images of print mode alone) 95.3% of claude.exe's blocks came from the image in print
-mode, 88.8% in the session, 85.6% in a long session resumed on the screen and 81.7% on a fresh one.
-(When the app had a JIT, the session recorded too made claude.exe's image 41 MB larger and the
-session no faster, 10.8 s either way; the image's size is not what counts.)
+The app records Codex, Kimi Code (`/usr/bin/node`), Java and Maven (`libjvm.so`), musl and
+the commands used in coding sessions. The default shell workload covers zsh login, scripts,
+history and completion. The Python workloads cover `libpython3`, `_hashlib` and `_blake2`,
+including incremental hashing and `hashlib.file_digest` on regular files.
 
-Claude Code runs with JavaScriptCore's tiers as iSH runs (the app's `/usr/libexec/claude-wrapper`
-chooses unless a `BUN_JSC_` setting of them is given already, as kernel/exec.c chooses node's):
-- iSH translating (`/proc/ish/jit`'s `mode: JIT`): its JITs but FTL (`BUN_JSC_useFTLJIT=0`). What
-  they write at run time no image serves, but iSH translates it once hot. On a Mac (2026-11-28, the
-  app's images linked into the CLI, PIC, a 512 MB code region), Claude Code resuming a long session
-  and working through tool calls took 2.17 s of CPU a turn with FTL off, 2.45 s with every tier,
-  2.44 s with Baseline alone and 4.0 s with no JIT, its GC's threads then half its CPU.
-- Not translating: no JIT (`BUN_JSC_useJIT=0`), as before the app had executable memory: what the
-  JIT writes then runs through the gadgets, while its interpreter is claude.exe's own code. Measured
-  in the app then (2026-11-24, iPhone, its images, two runs each): print mode 6.6 -> 6.1 s of CPU, a
-  `[session]` 5.0 -> 4.5 s, in the same wall time or less; [anon] blocks 78-88K a run -> 200-1500;
-  claude.exe's image serves 99% of its blocks with the JIT and 98% without.
+`guest/codex/codex_train.sh` runs the native Linux ARM64 executable installed under
+`/opt/codex` by npm. Use the same path as `codex-wrapper` because Codex 0.177.3 has no GNU
+build-id. Each run creates a temporary home and Git project. The local model server
+(`guest/llm/mock_llm.py`) streams Responses events to Codex and chat completions to Kimi.
+Neither workload needs a model account.
 
-The workloads record JavaScriptCore's interpreter (`BUN_JSC_useJIT=0`). On the phone, iSH translates
-the compilers' code once hot. With Claude Code 2.1.341 the interpreter workload alone filled a
-128 MiB recording arena. The `claude` entry in `images-app.json` lists the parts. Each runs the
-full workload and records its share of 64 KiB stripes of claude.exe, selected by the block's starting
-file offset. Each part has its own arena and branch stubs. The app links them and looks up a block
-in the images matching its module.
+Codex runs `exec --json`, then starts a terminal session that inspects the project, edits a
+Python file, checks the diff and runs a test. The terminal driver (`guest/app/screen.py`)
+scrolls the answer, quits, resumes the session and sends a follow-up. The workload checks
+the tool results, the edit and both answers. The standalone Claude scripts remain available
+for comparisons and are excluded from the app's recording inputs.
+
+The two Codex images each run the full workload and record alternating 64 KiB stripes by
+file offset. On a Mac with Codex 0.177.3 and ABI `bbfceac6`, each used about 108 MiB of its
+128 MiB arena. Replaying this workload with only those images linked and runtime translation
+disabled gave 1,027,782 hits in 1,029,199 Codex blocks (99.86%).
 
 busybox (what a session's commands are on Alpine: ls, grep, sed, find and the rest), ssh (git over
-ssh) and libcrypto (ssh's, and TLS's) came in the same day (`guest/busybox/busybox_train.sh`,
+ssh) and libcrypto (SSH and TLS) have their own workloads (`guest/busybox/busybox_train.sh`,
 `guest/ssh/ssh_train.sh`, `guest/app/crypto_train.sh`). ssh's and libcrypto's workloads talk to an
 sshd that `record_app_images.sh` starts in an ish of its own, on a root of its own (images-app.json's
 `sshd`: its packages and port, and the images that need it), with the recording root's client keys.
@@ -100,21 +80,17 @@ the set (the root the app ships, `deps/rootfs/arm64-root.tar.gz`, and the images
 with each file's sha256, the abi and the versions they were recorded on), `app/AOTImages.xcconfig`
 links its objects, and `app/fetch-aot.py`, in the app's Build Meson (ARM64) phase, fetches them
 from `https://hk.gzmtx.cn/ish-aot/<set>/` into `build/aot/<set>/` (and the root, if there is none),
-checking every sha256. `ish-install` installs Claude Code and Kimi Code at the versions the set was
-recorded on (`app/RootfsPatch.bundle/files/usr/local/share/ish-install/versions`), which is what
-makes their images serve the phone's: a new version comes with an app whose set was recorded on it.
-That file has the apk packages' versions too (those of whose code an image is): an app updated
-with a set of newer versions leaves what is installed as it was, which the images then serve only
-in part (claude.exe: half its blocks), so every login shell names what is of another version than
-the set's, Claude Code or Kimi Code, or an apk package older than its (`ish-install --outdated`),
-and `ish-install -u` installs the set's (the npm tools again, Claude Code with `--prefix
-/opt/claude-code`; `apk upgrade -U` of the older packages); Claude Code's wrapper says it too as
-it starts.
+checking every sha256. The generated `app/RootfsPatch.bundle/files/usr/local/share/ish-install/versions`
+pins Codex and Kimi Code to the recorded versions and lists the apk packages served by images.
+The login shell runs `ish-install --outdated` to report mismatched npm tools and older apk packages.
+`ish-install -u` reinstalls the pinned tools in place (Codex under `/opt/codex`) and upgrades the
+older apk packages. Claude Code remains installable with `ish-install claude` and has no image pin
+in new sets.
 
 CI keeps the set current (`.github/workflows/aot-images.yml`, `ci_app_images.sh`): on a push that
 changes ish's abi or what the images are recorded from (a workload, `images-app.json`, the
 recording scripts or `gen.py`: `recording_inputs.py`'s hash, kept in the lock), and every day for
-new versions of Claude Code, Kimi Code and Alpine's nodejs, openjdk25-jdk, maven, python3 and ssh,
+new versions of Codex, Kimi Code and Alpine's nodejs, openjdk25-jdk, maven, python3 and ssh,
 it records on the lock's root (or on one built again, when `tools/build-rootfs.sh` is not what the
 lock's was built from: the lock's `rootfs.built_from`, its hash), publishes, commits the new lock,
 xcconfig and versions to master
@@ -135,14 +111,17 @@ python3 benchmark/aojit/publish_app_images.py benchmark/aojit/images/<abi>/app b
 
 `record_app_images.sh` alone writes `app/AOTImages.local.xcconfig` (not committed), which overrides
 the published set in the next build in Xcode (`$(SRCROOT)` paths, so a Linux host that shares the
-repository with the Mac can write it); remove it to go back to the set. The root is the one
+repository with the Mac can write it); remove it to go back to the set. Local linking and
+measurement only use parts still listed in `images-app.json`. A cached root from the Claude
+recordings gets Codex under `/opt/codex` on its next run. Set `AOT_ROOT` to a new path to
+record on a fresh root. The root is the one
 the app ships (`deps/rootfs/arm64-root.tar.gz`), made a fakefs as the app's (`fakefsify`, which
 needs libarchive: `brew install libarchive`), with the packages at the versions apk and npm give
 that day, as `ish-install` installs them on the phone: an image serves the module it was recorded
 from, so record again after the root or the tools change, and keep the phone's packages at the same
 versions (`apk upgrade`). An update does no harm: blocks are matched one by one, and an image still
 serves the blocks of another version that did not change (`other versions` in `/proc/ish/jit`).
-Claude Code updates itself often. node is recorded in the interpreter, the mode `kernel/exec.c`
+Node is recorded in the interpreter, the mode `kernel/exec.c`
 gives it when its image is in use; `measure_app_images.sh` also times V8's tiers, with the image and
 without, which is what the mode should be chosen by.
 
@@ -156,7 +135,7 @@ For the Linux CLI `gen.py` writes ELF (`.ish_aot` after `.text`: native code tak
 within 128MB after its image's start for native code, so the gadgets must come before it), which
 `measure_app_images.sh` assembles with GNU as.
 
-Measured on Linux (18 cores; CLI built as the app, `-Djit_emit=false`), the workloads of
+Historical measurements on Linux (18 cores; CLI built as the app, `-Djit_emit=false`), the workloads of
 `guest/`, with the images and without (`ISH_JIT=0`):
 
 | workload | images | none |

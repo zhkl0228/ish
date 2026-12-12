@@ -3,9 +3,8 @@
 images and packages (images-app.json), the recording scripts, and gen.py with what it uses.
 
 publish_app_images.py writes it in the lock (recorded.inputs), and ci_app_images.sh records the
-images again when it is another, as when ish's abi or a package's version is: Claude Code's
-workload recorded with JavaScriptCore's JIT off, as the app came to run it, changed neither, and
-the images were not recorded again until a run was forced.
+images again when it changes, even if the ABI and package versions are unchanged.
+The standalone Claude experiments are no longer part of the app's workloads.
 
 The files are the repository's tracked ones under PATHS, hashed as they are in the work tree.
 
@@ -15,7 +14,8 @@ import hashlib
 import os
 import subprocess
 
-PATHS = ['benchmark/aojit/guest', 'benchmark/aojit/images-app.json', 'benchmark/aojit/record_app_images.sh',
+PATHS = ['benchmark/aojit/guest', ':!benchmark/aojit/guest/claude', 'benchmark/aojit/app_images.py',
+         'benchmark/aojit/images-app.json', 'benchmark/aojit/record_app_images.sh',
          'benchmark/aojit/record_images.sh', 'tools/jit_aot/record.sh', 'tools/jit_aot/gen.py',
          'tools/jit_aot/compact.py', 'tools/jit_aot/file_hash.py']
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))

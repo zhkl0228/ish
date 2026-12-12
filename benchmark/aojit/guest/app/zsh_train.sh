@@ -20,7 +20,7 @@ zdot=$(mktemp -d)
 trap 'rm -rf "$zdot"' EXIT
 printf '%s\n' 'PROMPT="zsh-aot> "' 'bindkey -e' > "$zdot/.zshrc"
 tab=$(printf '\t')
-ZDOTDIR="$zdot" python3 /tmp/aojit/claude/screen.py /bin/zsh -il -- \
+ZDOTDIR="$zdot" python3 /tmp/aojit/app/screen.py /bin/zsh -il -- \
     'until:zsh-aot>' 'say:print -r -- result-$((6 * 7))' 'until:result-42' \
     press:up press:enter 'until:result-42' \
     "say:print -r -- /etc/passw$tab" 'until:/etc/passwd' say:exit end

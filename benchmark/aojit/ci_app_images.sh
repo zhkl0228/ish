@@ -5,15 +5,14 @@
 #
 #   - ish's abi changed (the JIT's code, the layouts it loads from): every
 #     image is rejected
-#   - npm has another version of Claude Code or Kimi Code: ish-install installs
+#   - npm has another version of Codex or Kimi Code: ish-install installs
 #     the versions the images were recorded on, so recording the new ones and
 #     publishing them (with the versions) is what updates the app's
 #   - Alpine has another build of nodejs, openjdk25-jdk, maven, python3,
 #     openssh-client-default (ssh), git or github-cli (gh), which ish-install
 #     and apk install from the repositories as they are that day
 #   - what they are recorded from changed: a workload, the list of images,
-#     the recording scripts or gen.py (recording_inputs.py), as when Claude
-#     Code's workload came to run it with JavaScriptCore's JIT off
+#     the recording scripts or gen.py (recording_inputs.py)
 #   - the root is to be built again: tools/build-rootfs.sh (its packages, the
 #     Alpine release) is not what the lock's root was built from (its
 #     rootfs.built_from), as when the GNU tools came in place of busybox's
@@ -72,8 +71,8 @@ guest /bin/sh -c 'cat > /etc/resolv.conf' < /etc/resolv.conf
 
 say "what the app runs now, and what the images were recorded on"
 abi=$(ISH_JIT_PIC=1 guest /bin/cat /proc/ish/jit | grep -o 'abi [0-9a-f]*' | cut -d' ' -f2)
-claude=$(npm view @anthropic-ai/claude-code version)
-kimi=$(npm view @moonshot-ai/kimi-code version)
+codex=$(npm view @openai/codex version --registry=https://registry.npmjs.org)
+kimi=$(npm view @moonshot-ai/kimi-code version --registry=https://registry.npmjs.org)
 guest /sbin/apk update > /dev/null
 apk=$(guest /sbin/apk search -x nodejs openjdk25-jdk maven python3 openssh-client-default git github-cli | python3 -c "
 import re, sys
@@ -86,14 +85,14 @@ for line in sys.stdin:
 assert set(found) == want, found
 print(' '.join('%s=%s' % i for i in sorted(found.items())))")
 inputs=$(python3 benchmark/aojit/recording_inputs.py)
-now="abi=$abi @anthropic-ai/claude-code=$claude @moonshot-ai/kimi-code=$kimi $apk inputs=$inputs root=$root_from"
+now="abi=$abi @openai/codex=$codex @moonshot-ai/kimi-code=$kimi $apk inputs=$inputs root=$root_from"
 # a package a lock of before it had no image of is "none", and so are the
 # inputs of a lock from before they were kept: recorded again
 recorded=$(python3 -c "
 import json
 d = json.load(open('$lock'))
 r = d['recorded']
-print(' '.join(['abi=' + d['abi'], '@anthropic-ai/claude-code=' + r['npm']['@anthropic-ai/claude-code'],
+print(' '.join(['abi=' + d['abi'], '@openai/codex=' + r['npm'].get('@openai/codex', 'none'),
                 '@moonshot-ai/kimi-code=' + r['npm']['@moonshot-ai/kimi-code']] +
                ['%s=%s' % (p, r['apk'].get(p, 'none'))
                 for p in sorted(['nodejs', 'openjdk25-jdk', 'maven', 'python3', 'openssh-client-default', 'git',
@@ -107,10 +106,10 @@ if [ "$now" = "$recorded" ] && [ -z "$force" ]; then
 fi
 [ -z "$check" ] || { echo "⚠️  the images no longer serve what the app runs: to record"; exit 0; }
 
-say "recording on $claude (Claude Code), $kimi (Kimi Code), $apk"
+say "recording on $codex (Codex), $kimi (Kimi Code), $apk"
 rm -rf "$root"
 AOT_JIT_BUILD=$jit AOT_ROOT=$root AOT_NO_LOCAL_XCCONFIG=1 \
-    AOT_NPM_PINS="@anthropic-ai/claude-code@$claude @moonshot-ai/kimi-code@$kimi" \
+    AOT_NPM_PINS="@openai/codex@$codex @moonshot-ai/kimi-code@$kimi" \
     sh benchmark/aojit/record_app_images.sh
 say "publishing"
 python3 benchmark/aojit/publish_app_images.py "benchmark/aojit/images/$abi/app" "$jit/ish" "$root" --upload

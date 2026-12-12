@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# A model API for the agent CLIs' recording workloads (kimi, claude): OpenAI's
-# chat completions (POST /v1/chat/completions) and Anthropic's messages
+# A model API for the agent CLIs' recording workloads (kimi, codex, claude): OpenAI's
+# chat completions (/v1/chat/completions), responses (/v1/responses) and Anthropic's messages
 # (POST /v1/messages, /v1/messages/count_tokens), streamed (SSE) when asked,
 # with a canned markdown answer at once. Anything else is a 404, and its path
 # goes to stderr, so a workload's log says what else a client asked for.
@@ -20,7 +20,7 @@
 # output, a subagent). A tool the request does not offer is called all the
 # same (Claude Code answers that it has none), and said on stderr.
 #
-# usage: python3 mock_llm.py PORT   (until killed)
+# usage: python3 mock_llm.py PORT   (0 picks a free port and prints it)
 import json
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -193,8 +193,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get('Content-Length', 0))
-        request = json.loads(self.rfile.read(length) or b'{}')
+        raw = self.rfile.read(length)
         path = self.path.split('?')[0].rstrip('/')
+        if path == '/v1/responses':
+            try:
+                self.codex(json.loads(raw))
+            except (ValueError, TypeError, KeyError, IndexError) as exc:
+                raise ValueError(f"Codex POST {self.path} from {self.client_address}: {exc}, raw={raw.hex()}") from exc
+            return
+        request = json.loads(raw or b'{}')
         if path.endswith('/chat/completions'):
             self.openai(request)
         elif path.endswith('/messages/count_tokens'):
@@ -222,6 +229,59 @@ class Handler(BaseHTTPRequestHandler):
                                                  'usage': {'prompt_tokens': 10, 'completion_tokens': len(WORDS),
                                                            'total_tokens': 10 + len(WORDS)}}))
         self.chunk('data: [DONE]\n\n')
+        self.end_sse()
+
+    def codex(self, request):
+        """Codex 0.177.3 sends the latest prompt or shell result last in input.
+        The TUI also asks for a title in a separate request without tools."""
+        last = request['input'][-1]
+        if request['stream'] is not True:
+            raise ValueError(f"Expected stream=true, got {request['stream']}")
+        if last['type'] == 'message':
+            part, = last['content']
+            if last['role'] != 'user' or part['type'] != 'input_text':
+                raise ValueError(f"Expected a user input_text message, got {last}")
+            prompt = part['text']
+            if request['tools'] == [] and prompt.startswith('Generate a concise, single-line task title'):
+                text = 'Raise the limit'
+            elif prompt == 'Raise the limit to 20':
+                return self.codex_command('read', 'git status --short && grep -n limit *.py')
+            else:
+                text = {'Plan the change': ANSWER + '\nPlan complete',
+                        'Summarize the change': 'The limit is **20**.\n\nReview complete'}[prompt]
+        elif last['type'] == 'function_call_output':
+            if 'Process exited with code 0' not in last['output']:
+                raise ValueError(f"Codex command failed: {last}")
+            if last['call_id'] == 'call_read':
+                return self.codex_command('edit', "sed -i 's/limit = 10/limit = 20/' app.py && git diff")
+            if last['call_id'] == 'call_edit':
+                return self.codex_command('test', 'python3 test_app.py')
+            if last['call_id'] != 'call_test':
+                raise ValueError(f"Expected call_read, call_edit or call_test, got {last}")
+            text = LONG_ANSWER + '\nTests passed'
+        else:
+            raise ValueError(f"Expected message or function_call_output, got {last}")
+        self.codex_response({'type': 'message', 'role': 'assistant', 'id': 'msg_answer', 'content': []}, text)
+
+    def codex_command(self, name, cmd):
+        args = {'cmd': cmd, 'tty': True, 'login': False, 'yield_time_ms': 30000}
+        self.codex_response({'type': 'function_call', 'id': 'fc_' + name, 'call_id': 'call_' + name,
+                             'name': 'exec_command', 'arguments': json.dumps(args)})
+
+    def codex_response(self, item, text=None):
+        def event(kind, **body):
+            self.chunk('data: %s\n\n' % json.dumps({'type': 'response.' + kind, **body}))
+
+        self.start_sse()
+        response = {'id': 'resp_' + item['id']}
+        event('created', response=response)
+        if text is not None:
+            event('output_item.added', item=item)
+            for offset in range(0, len(text), 32):
+                event('output_text.delta', delta=text[offset:offset + 32])
+            item['content'] = [{'type': 'output_text', 'text': text}]
+        event('output_item.done', item=item)
+        event('completed', response=response)
         self.end_sse()
 
     def anthropic(self, request):
@@ -344,4 +404,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_sse()
 
 
-ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), Handler).serve_forever()
+port = int(sys.argv[1])
+server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+if port == 0:
+    print(server.server_port, flush=True)
+server.serve_forever()

@@ -218,7 +218,7 @@ Enables AI agents to share files between the host app and the Linux guest withou
   (Python, Node.js and Claude Code, Go, Java, C/C++, clang, Redis and MariaDB), all of them
   or by group (`ish-install go python`; `ish-install -l` lists the groups). After an app
   update whose AOT images were recorded on newer versions, every login shell names what they
-  serve only in part, and `ish-install -u` installs their versions (Claude Code and Kimi Code
+  serve only in part, and `ish-install -u` installs their versions (Codex and Kimi Code
   where they are, an older apk package upgraded; one a mirror of `--cn` has not yet, from the
   official npm registry or Alpine repositories)
 - **RootfsPatch.bundle**: Versioned overlay system for incremental rootfs updates
@@ -468,7 +468,7 @@ Major milestones (`git log` has the rest):
 7. **Agent integration**: ISHShellExecutor, DebugServer, Native Offload, Bind Mounts
 8. **Stability**: 50+ bug fixes for concurrency, memory leaks, use-after-free, deadlocks
 9. **Native JIT and AOT images**: native code at run time in a debugger-prepared code region, and
-   recorded translations of bash, Python, Node.js, Claude Code and more linked into the app
+   recorded translations of zsh, Python, Node.js, Codex and more linked into the app
 10. **Built-in JIT helper**: StikJIT through a loopback VPN, the device's pairing done on the device
 11. **Foldable iPhone**: the status bar's column for meters and the keys that follow what runs
 

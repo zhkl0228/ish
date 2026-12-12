@@ -13,7 +13,8 @@ repo=$PWD
 root=${AOT_ROOT:-$repo/build-aot-root}  # record_app_images.sh's
 aot=$repo/build-arm64-aot
 abi=$(ISH_JIT_PIC=1 build-arm64-jit/ish -f "$root" /bin/cat /proc/ish/jit | grep -o 'abi [0-9a-f]*' | cut -d' ' -f2)
-images=$(ls "$repo"/benchmark/aojit/images/$abi/app/aot_*.S | grep -v '_ios\.S$' | paste -sd, -)
+images=$(python3 benchmark/aojit/app_images.py "$repo/benchmark/aojit/images/$abi/app" .S)
+images=$(printf '%s\n' "$images" | paste -sd, -)
 if [ "$(uname -s)" = Linux ]; then
     # GNU as, which takes seconds: clang 18's assembler is quadratic in the
     # differences of labels in one section, of which an image has millions
@@ -50,8 +51,8 @@ run() {
 echo
 run "java and maven, images   " "" "sh /tmp/aojit/java/java_train.sh"
 run "java and maven, none     " "ISH_JIT=0" "sh /tmp/aojit/java/java_train.sh"
-run "claude, images           " "" "sh /tmp/aojit/claude/claude_train.sh"
-run "claude, none             " "ISH_JIT=0" "sh /tmp/aojit/claude/claude_train.sh"
+run "codex, images            " "" "sh /tmp/aojit/codex/codex_train.sh"
+run "codex, none              " "ISH_JIT=0" "sh /tmp/aojit/codex/codex_train.sh"
 run "kimi, images, interpreter" "" "ISH_NODE_MODE=interpreter sh /tmp/aojit/kimi/kimi_train.sh"
 run "kimi, images, tiers      " "" "ISH_NODE_MODE=tiers sh /tmp/aojit/kimi/kimi_train.sh"
 run "kimi, none, tiers        " "ISH_JIT=0" "ISH_NODE_MODE=tiers sh /tmp/aojit/kimi/kimi_train.sh"

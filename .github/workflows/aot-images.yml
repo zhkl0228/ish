@@ -27,7 +27,7 @@ on:
       # the root the images are recorded on, built again when it changes
       - 'tools/build-rootfs.sh'
   schedule:
-    # new versions of Claude Code, Kimi Code and Alpine's packages: 04:00 in China
+    # new versions of Codex, Kimi Code and Alpine's packages: 04:00 in China
     - cron: '0 20 * * *'
   workflow_dispatch:
     inputs:

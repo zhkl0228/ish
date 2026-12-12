@@ -8,8 +8,8 @@
 > removed.
 >
 > **Guest code runs three ways**, each taking what the one before cannot:
-> - **AOT images**: native translations of the code that matters in bash, busybox, musl,
->   the GNU tools (coreutils, grep, sed, findutils, gawk), env, Python, Node.js, Claude Code,
+> - **AOT images**: native translations of the code that matters in zsh, busybox, musl,
+>   the GNU tools (coreutils, grep, sed, findutils, gawk), env, Python, Node.js, Codex,
 >   the JVM, git, gh, OpenSSH and OpenSSL, recorded by CI and linked into the app. They run as
 >   native code with nothing more needed.
 > - **Built-in JIT** (`asbestos/guest-arm64/jit.c`): translates the rest at run time, into a

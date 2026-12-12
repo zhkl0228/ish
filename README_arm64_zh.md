@@ -206,7 +206,7 @@ fakefs_bind_mount("/host/path/to/data", "/mnt/data", /*read_only=*/true);
   开发工具需要时用 `ish-install` 安装（Python、Node.js 和 Claude Code、Go、Java、C/C++、clang、
   Redis 和 MariaDB），可以全装，也可以按组装（`ish-install go python`；`ish-install -l` 列出分组）。
   App 更新带来按新版本录制的 AOT 镜像后，每个登录 shell 都会列出版本对不上、镜像只能部分命中的程序，
-  `ish-install -u` 把它们装成镜像的版本（Claude Code、Kimi Code 装回原位置，较旧的 apk 包升级；
+  `ish-install -u` 把它们装成镜像的版本（Codex、Kimi Code 装回原位置，较旧的 apk 包升级；
   `--cn` 的镜像源还没同步到的那个，改从官方 npm 源或 Alpine 官方仓库装）
 - **RootfsPatch.bundle**: 增量 rootfs 更新的版本化 overlay 系统
 - **Polyfills**: undici/llhttp 的 WebAssembly polyfill、HTTP 下载的 fetch polyfill
@@ -432,8 +432,8 @@ x86 minirootfs 缺 bind-tools/解析器配置，非模拟器 bug。
 6. **Rust/uv 支持**: FUTEX_WAIT_BITSET、PMULL、BFM、按需映射读取
 7. **Agent 集成**: ISHShellExecutor、DebugServer、Native Offload、Bind Mounts
 8. **稳定性**: 50+ 个 bug 修复（并发、内存泄漏、use-after-free、死锁）
-9. **原生 JIT 与 AOT 镜像**: 在调试器准备好的代码区里运行时生成原生代码；bash、Python、Node.js、
-   Claude Code 等录制好的翻译链接进 App
+9. **原生 JIT 与 AOT 镜像**: 在调试器准备好的代码区里运行时生成原生代码；zsh、Python、Node.js、
+   Codex 等录制好的翻译链接进 App
 10. **内置 JIT 辅助扩展**: StikJIT 经回环 VPN 工作，设备配对在设备本机完成
 11. **折叠屏 iPhone**: 状态栏那一列放圆环和随程序变化的按键
 

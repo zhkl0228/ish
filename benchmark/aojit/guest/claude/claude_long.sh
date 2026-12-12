@@ -88,7 +88,7 @@ git reset -q --hard "$base"
 # edit (Edit not allowed beforehand), its answer; the conversation scrolled
 # back 120 lines by the wheel, which a drag turns in the app, and down to the
 # answer's last line again; compacted; a plain prompt
-python3 /tmp/aojit/claude/screen.py "$claude" --resume "$session" --permission-mode default \
+python3 /tmp/aojit/app/screen.py "$claude" --resume "$session" --permission-mode default \
     --allowedTools Bash Read Write Agent -- \
     ready "say:[long] $project: Raise the limit to 20 and tidy the helpers" \
     "until:make this edit to app.py" press:enter "until:make this edit to helper1.py" press:enter \
@@ -99,7 +99,7 @@ python3 /tmp/aojit/claude/screen.py "$claude" --resume "$session" --permission-m
 git reset -q --hard "$base"
 
 # A fresh screen: its start, a prompt, its answer
-python3 /tmp/aojit/claude/screen.py "$claude" --permission-mode default -- \
+python3 /tmp/aojit/app/screen.py "$claude" --permission-mode default -- \
     ready "say:Plan the change to the loop" "until:plan" say:/exit end || status=1
 
 kill $mock

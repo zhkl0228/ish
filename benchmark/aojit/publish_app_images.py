@@ -44,9 +44,9 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, 'tools', 'jit_aot'))
 from file_hash import sha256_file  # noqa: E402
+from app_images import LIST, image_modules  # noqa: E402
 from recording_inputs import recording_inputs  # noqa: E402
 
-LIST = os.path.join(REPO, 'benchmark', 'aojit', 'images-app.json')
 LOCK = os.path.join(REPO, 'benchmark', 'aojit', 'app-images.lock.json')
 XCCONFIG = os.path.join(REPO, 'app', 'AOTImages.xcconfig')
 PATCH = os.path.join(REPO, 'app', 'RootfsPatch.bundle')
@@ -167,8 +167,7 @@ def main():
         raise SystemExit(__doc__)
     images_dir, ish, root = args
     listing = json.load(open(LIST))
-    modules = {part: image['module'] for name, image in listing['images'].items()
-               for part in image.get('parts', [name])}
+    modules = image_modules(listing)
     names = sorted(modules)
 
     objects = {}

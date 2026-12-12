@@ -12,8 +12,8 @@
 > Linux 内核变体（iSH+Linux）都已移除。
 >
 > **客体代码有三种运行方式**，后一种接手前一种做不了的：
-> - **AOT 镜像**：bash、busybox、musl、GNU 工具（coreutils、grep、sed、findutils、gawk）、env、
->   Python、Node.js、Claude Code、JVM、git、gh、OpenSSH 和 OpenSSL 中要紧代码的原生翻译，由 CI 录制并链接进 App，不需要任何额外条件就以原生代码运行。
+> - **AOT 镜像**：zsh、busybox、musl、GNU 工具（coreutils、grep、sed、findutils、gawk）、env、
+>   Python、Node.js、Codex、JVM、git、gh、OpenSSH 和 OpenSSL 中要紧代码的原生翻译，由 CI 录制并链接进 App，不需要任何额外条件就以原生代码运行。
 > - **内置 JIT**（`asbestos/guest-arm64/jit.c`）：运行时翻译其余代码，放进一块 iOS 在调试器挂过
 >   App 之后才允许执行的代码区（iOS 26 有 TXM 的设备上，还要由调试器准备好这块区）。iSH 自己当
 >   自己调试器的客户端：App 的扩展经回环 VPN 连到设备自身的服务，挂上

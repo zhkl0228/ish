@@ -1,7 +1,7 @@
 #!/bin/sh
 # AOT images of what the app's users run most: Java and Maven (libjvm.so),
-# Kimi Code (node), Claude Code (claude.exe) and musl under them, what their
-# sessions run (bash, python3, busybox, ssh and libcrypto) (images-app.json),
+# Kimi Code (node), Codex and musl under them, and what their
+# sessions run (zsh, python3, busybox, ssh and libcrypto) (images-app.json),
 # for the app, on a Mac (Apple silicon) or a Linux arm64
 # host: Linux and Darwin builds of ish share what an image depends on (the
 # same abi), so a Linux recording makes the app's images too, and the Linux
@@ -28,7 +28,7 @@
 # chmod a socket). AOT_NPM_PINS, as "<package>@<version> ...", installs those
 # versions of the npm packages of images-app.json in a new root (default: the
 # latest). AOT_NO_LOCAL_XCCONFIG=1 leaves app/AOTImages.local.xcconfig alone:
-# images published with publish_app_images.sh come in by app/AOTImages.xcconfig.
+# images published with publish_app_images.py come in by app/AOTImages.xcconfig.
 #
 # Needs meson, ninja, clang, libarchive (fakefsify; on a Mac brew install
 # libarchive), python3 with tqdm, the network; on a Mac Xcode's command line
@@ -56,6 +56,14 @@ ninja -C "$jit" tools/fakefsify ||
     { echo "❌ no fakefsify: meson found no libarchive (brew install libarchive, then rm -rf $jit)"; exit 1; }
 guest() { "$jit/ish" -f "$root" "$@"; }
 
+# an npm package of images-app.json at its version in AOT_NPM_PINS, if there
+pin() {
+    python3 -c "
+import sys
+pins = dict(p.rsplit('@', 1) for p in sys.argv[1].split())
+print(' '.join(p + '@' + pins[p] if p in pins else p for p in sys.argv[2:]))" "$AOT_NPM_PINS" "$@"
+}
+
 if [ ! -f "$root.ready" ]; then
     say "2. the root ($root) from $tarball"
     rm -rf "$root"
@@ -64,26 +72,24 @@ if [ ! -f "$root.ready" ]; then
     guest /bin/sh -c 'cat > /etc/resolv.conf' < /etc/resolv.conf
     apk=$(python3 -c "import json; print(' '.join(json.load(open('$list'))['packages']['apk']))")
     guest /sbin/apk add --no-cache $apk
-    # an npm package of images-app.json at its version in AOT_NPM_PINS, if there
-    pin() {
-        python3 -c "
-import sys
-pins = dict(p.rsplit('@', 1) for p in sys.argv[1].split())
-print(' '.join(p + '@' + pins[p] if p in pins else p for p in sys.argv[2:]))" "$AOT_NPM_PINS" "$@"
-    }
     # shellcheck disable=SC2046 # the packages, a word each
     npm=$(pin $(python3 -c "import json; print(' '.join(json.load(open('$list'))['packages']['npm']))"))
     guest /bin/sh -c "npm install -g --no-audit --no-fund $npm" < /dev/null
-    python3 -c "
-import json
-for prefix, packages in json.load(open('$list'))['packages']['npm_prefix'].items():
-    print(prefix, ' '.join(packages))" | while read -r prefix packages; do
-        guest /bin/sh -c "npm install -g --prefix $prefix --no-audit --no-fund $(pin $packages)" < /dev/null
-    done
-    touch "$root.ready"
 else
     say "2. the root ($root): kept"
 fi
+# A cached root from the Claude recordings lacks /opt/codex. Add missing
+# packages in their own prefixes without rebuilding the root.
+python3 -c "
+import json
+for prefix, packages in json.load(open('$list'))['packages']['npm_prefix'].items():
+    for package in packages:
+        print(prefix, package)" | while read -r prefix package; do
+    [ -f "$root/data$prefix/lib/node_modules/$package/package.json" ] && continue
+    spec=$(pin "$package")
+    guest /bin/sh -c "npm install -g --prefix $prefix --no-audit --no-fund $spec" < /dev/null
+done
+touch "$root.ready"
 # the workloads, as the repository has them now
 tar -C benchmark/aojit/guest -cf - . | guest /bin/sh -c 'rm -rf /tmp/aojit && mkdir -p /tmp/aojit && tar -xf - -C /tmp/aojit'
 
@@ -130,12 +136,15 @@ out=$repo/benchmark/aojit/images/$abi/app
 say "3. the images (abi $abi) -> $out"
 IMAGES=$list IOS=1 JOBS=${JOBS:-1} sh benchmark/aojit/record_images.sh "$jit/ish" "$root" "$out" "$@"
 
-[ "$AOT_NO_LOCAL_XCCONFIG" != 1 ] || { du -ch "$out"/aot_*_ios.o | tail -1; exit 0; }
+# The ABI directory can also hold images retired since the previous run.
+objects=$(python3 benchmark/aojit/app_images.py "benchmark/aojit/images/$abi/app" _ios.o)
+# shellcheck disable=SC2086
+du -ch $objects | tail -1
+[ "$AOT_NO_LOCAL_XCCONFIG" != 1 ] || exit 0
 say "4. app/AOTImages.local.xcconfig"
 {
     printf 'ISH_AOT_OBJECTS ='
-    for f in "$out"/aot_*_ios.o; do printf ' $(SRCROOT)/%s' "${f#$repo/}"; done
+    for f in $objects; do printf ' $(SRCROOT)/%s' "$f"; done
     echo
 } > app/AOTImages.local.xcconfig
 cat app/AOTImages.local.xcconfig
-du -ch "$out"/aot_*_ios.o | tail -1

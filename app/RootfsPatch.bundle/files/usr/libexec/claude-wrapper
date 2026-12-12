@@ -57,10 +57,7 @@ fi
 # Claude Code updates itself with `npm install -g`, into npm's global prefix
 # (/usr/local): its updates go where ish-install put it instead
 export NPM_CONFIG_PREFIX=/opt/claude-code
-# But not of itself: the app's AOT image of claude.exe serves the version it
-# was recorded from (/usr/local/share/ish-install/versions), which ish-install
-# installs; an update would run on without most of it. A new version comes
-# with an app whose images were recorded on it (benchmark/aojit/README.md).
+# Leave updates to an explicit user command.
 export DISABLE_AUTOUPDATER=1
 # A wheel report scrolls its fullscreen 2 lines, and the app sends one for
 # each 2 lines a drag goes (TerminalView's wheelLines): what Claude Code
@@ -82,23 +79,13 @@ export CLAUDE_CODE_SCROLL_SPEED=2
 #   Print mode, one answer: 2.4 s, 2.5 s and 1.9 s with none; resuming that
 #   session 3.7-3.8 s, 4.1 s and 3.7 s.
 # - Not translating (gadgets, or AOT images only): no JIT. What it writes then
-#   runs through the gadgets, its interpreter (LLInt) is claude.exe's own code,
-#   which the image serves. Measured in the app (2026-11-24, no executable
-#   memory then): print mode 6.6 s of CPU -> 6.1 s, a session with tools
-#   5.0 -> 4.5 s.
+#   runs through the gadgets, and the interpreter (LLInt) stays in claude.exe.
+#   With the old image (2026-11-24), disabling the JIT cut CPU time in print
+#   mode from 6.6 s to 6.1 s and in a session with tools from 5.0 s to 4.5 s.
 if [ -z "${BUN_JSC_useJIT+set}${BUN_JSC_useDFGJIT+set}${BUN_JSC_useFTLJIT+set}" ]; then
     case $(head -n 1 /proc/ish/jit 2>/dev/null) in
         "mode: JIT"*) export BUN_JSC_useFTLJIT=0 ;;
         *) export BUN_JSC_useJIT=0 ;;
     esac
-fi
-# Of another version than the image was recorded on (an app updated since it
-# was installed), the image serves it only in part (half its blocks): said,
-# with what installs that version where it is (ish-install -u: npm -g --prefix
-# /opt/claude-code)
-want=$(awk '$1 == "npm" && $2 == "@anthropic-ai/claude-code" { print $3 }' /usr/local/share/ish-install/versions)
-have=$(jq -r .version /opt/claude-code/lib/node_modules/@anthropic-ai/claude-code/package.json)
-if [ "$have" != "$want" ]; then
-    echo "claude: Claude Code $have; the app's AOT image is of $want, and serves this one only in part: ish-install -u installs it" >&2
 fi
 exec "$claude" "$@"

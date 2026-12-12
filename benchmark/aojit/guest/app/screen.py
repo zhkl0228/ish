@@ -1,28 +1,20 @@
 #!/usr/bin/env python3
-"""Claude Code's interactive screen, driven: claude in a pseudo-terminal of 120x40, and steps.
+"""Drive a terminal program in a 120x40 pseudo-terminal.
 
-usage: screen.py CLAUDE [ARG...] -- STEP...
+usage: screen.py PROGRAM [ARG...] -- STEP...
 
-  ready          wait for the input box (its prompt, U+276F) and for the screen to go quiet
+  ready          wait for the Claude Code prompt and a quiet screen
   say:TEXT       type TEXT, then Return
-  press:KEY      press KEY: enter, down, up, escape or tab
-  until:TEXT     wait for TEXT on a line of the screen written since the last Return, key
-                 pressed or wheel turned (on the screen, or scrolled off it since)
-  wheel:WAY:N    turn the mouse wheel N notches, WAY up or down, then wait for the screen to go
-                 quiet: SGR reports at the screen's middle, one every 0.05 s, as the app sends a
-                 drag's on claude's full screen, which asks for them (?1000h ?1006h) and scrolls
-                 its conversation by them. Only to a claude that has asked: to one that has not,
-                 they are keys typed into its input box
-  end            wait for claude to exit (after say:/exit)
+  press:KEY      press enter, down, up, escape or tab
+  until:TEXT     wait for TEXT on a line written since the last input,
+                 even if it has since scrolled off the screen
+  wheel:WAY:N    send N SGR wheel reports (up or down), then wait for
+                 the screen to go quiet. Requires mouse reporting.
+  end            wait for the program to exit successfully
 
-The screen is what claude's output draws (Screen: the cursor moves, erasing and scrolling it
-uses), not its bytes: it draws a line again by writing only the cells that changed, moving the
-cursor over the rest, so a line's text is not in its bytes as it reads.
-
-A step not met in SCREEN_TIMEOUT seconds (600) ends it with the screen as it was, and claude
-killed: the screen of another version of Claude Code than the one this was written for, which
-a recording should not take as done: its message says FAIL, which tools/jit_aot/record.sh
-looks for in a workload's output. SCREEN_LOG: a file to write all claude wrote to, as it ends.
+Match rendered lines because terminal programs update individual cells.
+SCREEN_TIMEOUT bounds each step and SCREEN_LOG saves the raw output.
+A failed step prints FAIL so record.sh rejects the recording.
 """
 import codecs
 import fcntl
@@ -109,6 +101,8 @@ class Screen:
                     self.modes.add(mode)
                 else:
                     self.modes.discard(mode)
+        if params == '8$' and final == 'p':
+            return  # Codex queries mode 8 (DECRQM).
         if private or final in 'mhlqrtnc':
             return  # modes, colors, queries: no cells
         if final == 'A':
@@ -213,7 +207,7 @@ class Screen:
                 self.state = 'text'
 
 
-class Claude:
+class Terminal:
     def __init__(self, argv):
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
@@ -292,34 +286,34 @@ class Claude:
             if pid:
                 self.log()
                 if status != 0:
-                    sys.exit('FAIL screen.py: claude exited with status %d' % status)
+                    sys.exit('FAIL screen.py: program exited with status %d' % status)
                 return
             self.read_for(0.5)
-        self.fail('claude did not exit')
+        self.fail('program did not exit')
 
 
 def main():
     args = sys.argv[1:]
     at = args.index('--')
-    claude = Claude(args[:at])
+    terminal = Terminal(args[:at])
     for step in args[at + 1:]:
         kind, _, text = step.partition(':')
         if kind == 'ready':
-            claude.until(PROMPT, only_written=False)
-            claude.quiet(3)
+            terminal.until(PROMPT, only_written=False)
+            terminal.quiet(3)
         elif kind == 'say':
-            claude.send(text)
+            terminal.send(text)
             # until looks from the Return on: not at the text's echo
-            claude.send('\r')
+            terminal.send('\r')
         elif kind == 'press':
-            claude.send(KEYS[text])
+            terminal.send(KEYS[text])
         elif kind == 'until':
-            claude.until(text)
+            terminal.until(text)
         elif kind == 'wheel':
             way, _, notches = text.partition(':')
-            claude.wheel(way, int(notches))
+            terminal.wheel(way, int(notches))
         elif kind == 'end':
-            claude.end()
+            terminal.end()
         else:
             sys.exit('FAIL screen.py: no step %r' % step)
         print('screen.py: %s' % step, flush=True)

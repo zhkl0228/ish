@@ -8,7 +8,7 @@
 #   ish-install bash         switch root's login shell (bash, fish or zsh).
 #                            New roots use zsh by default.
 #   ish-install -u           what the app's AOT images serve, installed at
-#                            another version: theirs installed (Claude Code and
+#                            another version: theirs installed (Codex and
 #                            Kimi Code at the images' versions, where they are;
 #                            an older apk package upgraded). A mirror that has
 #                            not the images' version yet: that one from the
@@ -18,10 +18,10 @@
 #
 # A group already installed is skipped. Packages come from Alpine's
 # repositories (apk), Claude Code, Kimi Code and Codex from npm, and Antigravity
-# CLI from its official release manifest, so this needs the network. Claude Code and
+# CLI from its official release manifest, so this needs the network. Codex and
 # Kimi Code at the versions in VERSIONS: the app's AOT images serve those builds,
-# and a tool of another version is installed again at its own. Codex, of which
-# there is no image, at npm's latest. Antigravity CLI's native build self-updates.
+# and a tool of another version is installed again at its own. Claude Code uses
+# npm's latest release. Antigravity CLI's native build self-updates.
 # --cn makes apk, npm, pip and go use Alibaba Cloud's mirrors from then on:
 # /etc/apk/repositories, and /etc/profile.d/ish-mirror-cn.sh for the others.
 #
@@ -187,29 +187,24 @@ native_install() (
     mv antigravity "$target"
 )
 
-# The package with the tool's own binary, of the version the tool's is: an
-# optional dependency, which npm leaves out without a word where the registry
-# has not that version (Claude Code then has no claude.exe). Nothing for a tool
-# whose dependencies take what the registry has (Kimi Code's ^ ranges).
-npm_binary() {
-    case $1 in
-        claude) echo @anthropic-ai/claude-code-linux-arm64-musl ;;
-    esac
-}
-
 # The official npm registry and Alpine repositories, for what a mirror (--cn)
 # has not yet: npmmirror and Alibaba Cloud's copy them, an hour or two behind
 # at times, and the images are recorded on the official ones' versions
 NPM_OFFICIAL=https://registry.npmjs.org/
 APK_OFFICIAL=https://dl-cdn.alpinelinux.org/alpine/
 
-# Whether npm's registry has each package given at version
+# A mirror can have the CLI but still lack its optional native package.
+# Codex aliases @openai/codex-linux-arm64 to a platform release of the CLI.
 on_registry() {
-    version=$1
-    shift
-    for p in "$@"; do
-        [ "$(npm view "$p@$version" version 2> /dev/null)" = "$version" ] || return 1
-    done
+    [ "$(npm view "$1@$2" version 2> /dev/null)" = "$2" ]
+}
+
+pinned_on_registry() {
+    on_registry "$package" "$version" || return 1
+    case $group in
+        codex)  on_registry "$package" "$version-linux-arm64" ;;
+        claude) on_registry @anthropic-ai/claude-code-linux-arm64-musl "$version" ;;
+    esac
 }
 
 # Whether npm_tool's tool is there: in its directory, or on the PATH. Sets
@@ -269,7 +264,7 @@ list() {
 # have moved on since the images were recorded: they have only a package's
 # newest, which the app's next images are of. An app updated with images
 # of newer versions leaves the tools as they were, which they then serve only
-# in part (Claude Code's claude.exe: half its blocks). -u installs the images'
+# in part. -u installs the images'
 # versions: an npm tool's again (npm_install), an apk package's with apk
 # upgrade (the repositories have that version, or a newer one, of which the
 # next images are). Every login shell asks (/etc/profile.d/ish-install.sh).
@@ -310,9 +305,9 @@ EOF
 }
 
 # Install group's npm tool at the version VERSIONS gives, where it goes: npm -g,
-# into the tool's own directory if it has one (npm -g --prefix /opt/claude-code).
+# into the tool's own directory if it has one (npm -g --prefix /opt/codex).
 # From the official registry where npm's (a mirror) has not that version yet,
-# of the tool or of its binary's package (npm_binary).
+# of the tool or of its binary's package.
 npm_install() {
     group=$1
     read -r cmd package prefix <<EOF
@@ -321,9 +316,7 @@ EOF
     version=$(pinned "$package")
     set --
     registry=$(npm config get registry)
-    # shellcheck disable=SC2046
-    if [ -n "$version" ] && [ "$registry" != "$NPM_OFFICIAL" ] &&
-            ! on_registry "$version" "$package" $(npm_binary "$group"); then
+    if [ -n "$version" ] && [ "$registry" != "$NPM_OFFICIAL" ] && ! pinned_on_registry; then
         echo "$group: $registry has not $package $version yet: from $NPM_OFFICIAL"
         set -- --registry="$NPM_OFFICIAL"
     fi
