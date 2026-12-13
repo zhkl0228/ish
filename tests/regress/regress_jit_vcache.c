@@ -5,7 +5,8 @@
 // from cpu->fp and stored its destination back, every source loaded again
 // at every instruction: emitted twice, those loads made AES-128-GCM 22%
 // slower. Within a translated segment a guest V register now stays in a host
-// register once loaded, its every write stored through to cpu->fp at once.
+// register once loaded. Dirty registers reach cpu->fp before eviction,
+// a possible fault, or an exit.
 // Forms that need consecutive registers (tbl's table, ld1-4/st1-4 of more
 // than one, ld1's lane, ld1r) use scratch registers, copied from the held
 // ones, and what they write is no longer held where it was.
@@ -81,6 +82,26 @@ __asm__(".text\n"
         "    ldr q17, [x0, #272]\n"
         "    ldr q18, [x0, #288]\n"
         "    ldr q19, [x0, #304]\n"
+        "    add v0.4s, v0.4s, v0.4s\n"
+        "    add v1.4s, v1.4s, v1.4s\n"
+        "    add v2.4s, v2.4s, v2.4s\n"
+        "    add v3.4s, v3.4s, v3.4s\n"
+        "    add v4.4s, v4.4s, v4.4s\n"
+        "    add v5.4s, v5.4s, v5.4s\n"
+        "    add v6.4s, v6.4s, v6.4s\n"
+        "    add v7.4s, v7.4s, v7.4s\n"
+        "    add v8.4s, v8.4s, v8.4s\n"
+        "    add v9.4s, v9.4s, v9.4s\n"
+        "    add v10.4s, v10.4s, v10.4s\n"
+        "    add v11.4s, v11.4s, v11.4s\n"
+        "    add v12.4s, v12.4s, v12.4s\n"
+        "    add v13.4s, v13.4s, v13.4s\n"
+        "    add v14.4s, v14.4s, v14.4s\n"
+        "    add v15.4s, v15.4s, v15.4s\n"
+        "    add v16.4s, v16.4s, v16.4s\n"
+        "    add v17.4s, v17.4s, v17.4s\n"
+        "    add v18.4s, v18.4s, v18.4s\n"
+        "    add v19.4s, v19.4s, v19.4s\n"
         "    add v20.4s, v0.4s, v1.4s\n"
         "    add v20.4s, v20.4s, v2.4s\n"
         "    add v20.4s, v20.4s, v3.4s\n"
@@ -242,6 +263,8 @@ static void evict(void) {
         for (int i = 0; i < 20; i++)
             in[i] = q_rnd();
         probe_evict(in, out);
+        for (int i = 0; i < 20; i++)
+            in[i] = q_add(in[i], in[i]);
         sum = in[0];
         for (int i = 1; i < 20; i++)
             sum = q_add(sum, in[i]);

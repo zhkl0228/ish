@@ -819,6 +819,7 @@ static struct fiber_block *fiber_block_compile_units(addr_t ip, struct tlb *tlb,
     }
 #endif
     gen_start(ip, &state);
+    state.inline_branches = true;
     // Pre-built gadget offload (ARM64 only): if a native spec_fn is registered for
     // this function entry, emit one prebuilt gadget covering the whole function
     // instead of the normal gadget stream. Lossless: no registration → normal
@@ -900,6 +901,9 @@ static void fiber_fix_fault_pc(struct asbestos *asbestos, struct fiber_frame *fr
     struct fiber_block *block = fiber_lookup(asbestos, block_addr);
     bool inside = block != NULL && stream > block->code && stream <= block->code + block->used;
     pos = inside ? (size_t) (stream - block->code) : 0;
+#ifdef ISH_JIT
+    bool units = inside && block->jit_units;
+#endif
     unlock(&asbestos->lock);
     if (!inside)
         return;
@@ -909,6 +913,10 @@ static void fiber_fix_fault_pc(struct asbestos *asbestos, struct fiber_frame *fr
     // whose end reaches pos.
     struct gen_state state;
     gen_start(block_addr, &state);
+#ifdef ISH_JIT
+    state.units = units;
+#endif
+    state.inline_branches = true;
     addr_t fault_pc = 0;
     while (true) {
         size_t before = state.size;
@@ -998,13 +1006,10 @@ static struct fiber_block *fiber_block_compile_protected(addr_t ip, struct tlb *
 // INT_JIT_HOT: the block at ip has run jit_hot_runs times as gadgets
 // (gadget_jit_count). Its gadget is back at code[0] first: what the
 // translation runs as gadgets of its first unit is code[0]'s, and the count's
-// there made the native code exit to the run loop at each run. Its
-// translation's units were the compile's, not kept (some hundred bytes a
-// block, for every block): it is compiled again, and the same code at the
-// same place makes the same stream (as fiber_fix_fault_pc has it), then
-// translated in place if the stream is its own, word for word at each unit's
-// start; if not (its code changed, its block soon gone with it), it runs on
-// as gadgets. Translated, its chains are decided again as a chain made now
+// there made the native code exit to the run loop at each run. Try the
+// thread's recent decodes first. Otherwise rebuild the units, checking
+// that the stream still matches at each unit's start. After translation
+// its chains are decided again as a chain made now
 // would be (the run loop's, at "jit_chain_ok"): a successor's kept and linked
 // if its native exit may take it, else undone (refused, if its native code
 // may enter it: jit_chain_refused); a predecessor's native exit, refused while
@@ -1021,18 +1026,20 @@ static void fiber_block_hot(struct asbestos *asbestos, struct tlb *tlb, addr_t i
         return;
     }
     __atomic_store_n(&block->code[0], block->jit_first, __ATOMIC_RELEASE);
-    struct jit_units *units = NULL;
-    struct fiber_block *again = fiber_block_compile_units(ip, tlb, &units);
-    bool same = again != NULL && units != NULL && units->n <= JIT_MAX_UNITS && again->end_addr == block->end_addr &&
-        again->used == block->used;
-    for (unsigned i = 0; same && i < units->n; i++) {
-        unsigned pos = units->u[i].start;
-        same = again->code[pos] == block->code[pos];
+    struct jit_units *units = jit_reuse_hot_units(block, tlb);
+    if (!units) {
+        struct fiber_block *again = fiber_block_compile_units(ip, tlb, &units);
+        bool same = again != NULL && units != NULL && units->n <= JIT_MAX_UNITS && again->end_addr == block->end_addr &&
+            again->used == block->used;
+        for (unsigned i = 0; same && i < units->n; i++) {
+            unsigned pos = units->u[i].start;
+            same = again->code[pos] == block->code[pos];
+        }
+        // compiled for its units only: never in the cache, nor translated
+        free(again);
+        if (!same)
+            return;
     }
-    // compiled for its units only: never in the cache, nor translated
-    free(again);
-    if (!same)
-        return;
     bool native = jit_block_hot(block, units);
     index_arena_block(asbestos, block);
     if (!native)

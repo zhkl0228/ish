@@ -84,7 +84,47 @@ static void write_callees(uint32_t *code, int r) {
     __builtin___clear_cache((char *) (code + WORDS), (char *) (code + 2 * WORDS));
 }
 
+// Each short forward guard joins at the next test. Both arms must see
+// the same lazy register mapping, including W writes and a high-bit test.
+__asm__(".text\n.p2align 6\n"
+        "guard_probe:\n"
+        "    mov x9, #11\n"
+        "    cbz w0, 1f\n"
+        "    add x9, x9, #1\n"
+        "1:  tbnz x0, #42, 2f\n"
+        "    mov x9, x1\n"
+        "2:  cmp x0, #1\n"
+        "    b.eq 3f\n"
+        "    sub x9, x9, #3\n"
+        "3:  b.ne 4f\n"
+        "    mov w9, #23\n"
+        "4:  cbnz x0, 5f\n"
+        "    add x9, x9, #7\n"
+        "5:  tbz w0, #1, 6f\n"
+        "    mov x9, #35\n"
+        "6:  add x0, x9, #4\n"
+        "    ret\n");
+extern uint64_t guard_probe(uint64_t x, uint64_t other);
+
+static void check_guards(void) {
+    int ok = 1;
+    for (int i = 0; i < ROUNDS; i++) {
+        uint64_t x = (i & 3) | ((uint64_t) (i & 4) << 40);
+        uint64_t other = (UINT64_C(1) << 36) + i;
+        uint64_t y = (uint32_t) x ? 12 : 11;
+        if (!(x & (UINT64_C(1) << 42))) y = other;
+        y = x == 1 ? 23 : y - 3;
+        if (!x) y += 7;
+        if (x & 2) y = 35;
+        if (guard_probe(x, other) != y + 4) ok = 0;
+    }
+    check("short forward branch joins", ok, "wrong value after a skipped instruction");
+}
+
 int main(void) {
+    check_guards();
+    if (failed)
+        return 1;
     if (!jit_translates()) {
         printf("SKIP the JIT does not translate here (ish -Djit=true with a code region)\n");
         return 0;

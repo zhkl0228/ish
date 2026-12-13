@@ -34,7 +34,7 @@
 #     (b, cbz both ways, bl), the code they go to rewritten round after round:
 #     every result the new code's;
 #   - regress_jit_vcache: guest V registers held in host registers within a
-#     segment, written through: more of them than the cache holds, the forms
+#     segment, written back on eviction or exit: more than fit, the forms
 #     on scratch registers, an exit at a TLB miss, a loop block, scalar FP;
 #   - regress_jit_sp_entry: an sp access first in its segment checks the
 #     last stack access's TLB entry: pushes and pops across pages, two

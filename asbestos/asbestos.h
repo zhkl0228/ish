@@ -101,6 +101,7 @@ struct fiber_block {
     // loads of addr through _pc reach (ldur, at most 256 bytes back).
     unsigned long jit_first;
     uint32_t jit_runs;
+    bool jit_units;   // replay the same fusions when locating a fault
 #endif
     addr_t addr;
     addr_t end_addr;

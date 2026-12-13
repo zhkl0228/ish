@@ -192,6 +192,9 @@ extern void gadget_bcond_ge(void);
 extern void gadget_bcond_lt(void);
 extern void gadget_bcond_gt(void);
 extern void gadget_bcond_le(void);
+extern void gadget_skip_zero(void);
+extern void gadget_skip_nonzero(void);
+extern void gadget_skip_cond(void);
 
 // Fused CMP-imm + B.cond gadgets (rd=31, CMP only sets flags)
 extern void gadget_fused_cmp_bcond_eq(void);
@@ -900,6 +903,7 @@ void gen_start(addr_t addr, struct gen_state *state) {
     state->last_insn = 0;
     state->b_follow_depth = 0;
     state->units = false;
+    state->inline_branches = false;
     for (int i = 0; i <= 1; i++) {
         state->jump_ip[i] = 0;
     }
@@ -916,6 +920,7 @@ bool gen_end(struct gen_state *state) {
     block->used = state->capacity;
 #ifdef ISH_JIT
     jit_block_init(block);
+    block->jit_units = state->units;
 #endif
     gen_link(block, state->ip, state->jump_ip, state->block_patch_ip);
     return true;
@@ -1327,6 +1332,53 @@ static void init_fused_bcond_tables(void) {
     fused_bcond_tables_init = true;
 }
 
+// A forward branch over one non-faulting integer operation rejoins the
+// stream immediately. Keep the guard and its body in one decode unit so
+// neither a JIT segment nor an interpreter entry can split them.
+static bool guard_body(struct gen_state *s, addr_t pc, uint32_t *word) {
+    if (!s->inline_branches || g_trace_highbits || PAGE(pc) != PAGE(s->start_ip) ||
+            !tlb_read(s->tlb, pc, word, sizeof(*word)))
+        return false;
+    uint32_t x = *word;
+    if ((x & 0x3f800000) == 0x11000000) // add/sub immediate without flags
+        return true;
+    if ((x & 0x1f800000) == 0x12800000) // movz, movn, movk
+        return ((x >> 29) & 3) != 1 && ((x >> 31) || !(x & (1u << 22)));
+    return (x & 0x7fe0ffe0) == 0x2a0003e0; // mov register
+}
+
+static bool gen_guard(struct gen_state *s, uint32_t branch, int64_t offset) {
+    uint32_t body;
+    if (offset != 8 || !guard_body(s, s->ip, &body))
+        return false;
+    if ((branch & 0xff000010) == 0x54000000) {
+        if ((branch & 15) >= 14)
+            return false;
+        gen(s, (unsigned long) gadget_skip_cond);
+        gen(s, branch & 15);
+    } else {
+        unsigned rt = branch & 31;
+        if (rt == 31)
+            return false;
+        uint64_t mask = (branch >> 31) ? UINT64_MAX : UINT32_MAX;
+        if ((branch & 0x7e000000) == 0x36000000)
+            mask = UINT64_C(1) << (((branch >> 31) << 5) | ((branch >> 19) & 31));
+        gen(s, (unsigned long) ((branch & (1u << 24)) ? gadget_skip_nonzero : gadget_skip_zero));
+        gen(s, rt);
+        gen(s, mask);
+    }
+    unsigned skip = s->size;
+    gen(s, 0);
+    gen_consume_next_insn(s, body);
+    if (arm64_classify_insn(body) == INSN_DP_REG)
+        gen_dp_reg(s, body);
+    else
+        gen_dp_imm(s, body);
+    if (!s->oom)
+        s->code[skip] = (s->size - skip - 1) * sizeof(unsigned long);
+    return true;
+}
+
 /*
  * Try to fuse SUBS/CMP imm with a following B.cond.
  * Returns 0 (block ended) if fused, -1 if not fuseable.
@@ -1339,6 +1391,9 @@ static int try_fuse_subs_bcond(struct gen_state *state, uint32_t sf, uint32_t rd
     // Check if next instruction is B.cond (encoding: 0101 0100 xxxx xxxx xxxx xxxx xxx0 xxxx)
     if ((next_insn & 0xff000010) != 0x54000000)
         return -1;
+    uint32_t body;
+    if (arm64_branch_imm19(next_insn) == 8 && guard_body(state, state->ip + 4, &body))
+        return -1; // fuse the branch with its body instead
     uint32_t cond = next_insn & 0xf;
     if (cond >= 14)  // AL/NV — not worth fusing
         return -1;
@@ -1380,6 +1435,9 @@ static int try_fuse_subs_reg_bcond(struct gen_state *state, uint32_t rd, uint32_
         return -1;
     if ((next_insn & 0xff000010) != 0x54000000)
         return -1;
+    uint32_t body;
+    if (arm64_branch_imm19(next_insn) == 8 && guard_body(state, state->ip + 4, &body))
+        return -1; // fuse the branch with its body instead
     uint32_t cond = next_insn & 0xf;
     if (cond >= 14)
         return -1;
@@ -1877,6 +1935,8 @@ static int gen_branch(struct gen_state *state, uint32_t insn) {
     if ((insn & 0xff000010) == 0x54000000) {
         uint32_t cond = insn & 0xf;
         int64_t offset = arm64_branch_imm19(insn);
+        if (gen_guard(state, insn, offset))
+            return 1;
         addr_t target = state->orig_ip + offset;
         unsigned long fake_target = (unsigned long)target | (1UL << 63);
         unsigned long fake_fallthrough = (unsigned long)state->ip | (1UL << 63);
@@ -1929,6 +1989,8 @@ static int gen_branch(struct gen_state *state, uint32_t insn) {
         bool sf = (insn >> 31) & 1;
         uint32_t rt = insn & 0x1f;
         int64_t offset = arm64_branch_imm19(insn);
+        if (gen_guard(state, insn, offset))
+            return 1;
         addr_t target = state->orig_ip + offset;
         // Use fake_ip for both target and fallthrough
         unsigned long fake_target = (unsigned long)target | (1UL << 63);
@@ -1968,6 +2030,8 @@ static int gen_branch(struct gen_state *state, uint32_t insn) {
         int64_t imm14 = (insn >> 5) & 0x3fff;
         if (imm14 & 0x2000) imm14 |= ~0x3fffLL;  // sign-extend
         int64_t offset = imm14 * 4;
+        if (gen_guard(state, insn, offset))
+            return 1;
         addr_t target = state->orig_ip + offset;
 
         unsigned long fake_target = (unsigned long)target | (1UL << 63);

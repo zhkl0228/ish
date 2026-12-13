@@ -26,6 +26,7 @@ struct gen_state {
     // The JIT turns this block's gadgets into units of at most two
     // instructions (jit_step_end()): no peephole may fuse more than that.
     bool units;
+    bool inline_branches; // allow short forward guards outside single stepping
     // Short streams stay on the stack until their final size is known.
     unsigned long initial[64];
 };

@@ -114,8 +114,9 @@ struct fiber_block *jit_restore_aot_block(addr_t ip, struct tlb *tlb);
 // and its translating no time. 0 translates each as it is compiled.
 // ISH_JIT_HOT=<runs> sets it, as /proc/ish/jit's "hot <runs>" does.
 extern uint32_t jit_hot_runs;
-// The block hot (INT_JIT_HOT), compiled again to give units (the same code
-// makes the same stream): translated in place. Whether it got native code.
+// A recent decode of this very block or NULL to rebuild the stream.
+struct jit_units *jit_reuse_hot_units(const struct fiber_block *block, struct tlb *tlb);
+// Translate the hot block in place. Whether it got native code.
 bool jit_block_hot(struct fiber_block *block, struct jit_units *units);
 
 // Per-block state, set up before linking the finished stream.

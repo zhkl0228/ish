@@ -231,6 +231,43 @@ ret_no_cache:
 #endif
     b fiber_ret
 
+// Short forward guards. The displacement counts bytes of gadget stream,
+// from the first word of the guarded instruction to the common successor.
+.gadget skip_zero
+    ldp x9, x10, [_pc], #16
+    ldr x11, [_pc], #8
+    add x12, _cpu, #CPU_x0
+    ldr x9, [x12, x9, lsl #3]
+    tst x9, x10
+    csel x11, x11, xzr, eq
+    add _pc, _pc, x11
+    gret
+
+.gadget skip_nonzero
+    ldp x9, x10, [_pc], #16
+    ldr x11, [_pc], #8
+    add x12, _cpu, #CPU_x0
+    ldr x9, [x12, x9, lsl #3]
+    tst x9, x10
+    csel x11, x11, xzr, ne
+    add _pc, _pc, x11
+    gret
+
+.gadget skip_cond
+    ldp x9, x10, [_pc], #16
+    load_flags
+    adr x11, 1f
+    add x11, x11, x9, lsl #3
+    br x11
+1:
+    .irp cc, eq, ne, cs, cc, mi, pl, vs, vc, hi, ls, ge, lt, gt, le
+    csel x10, x10, xzr, \cc
+    b 2f
+    .endr
+2:
+    add _pc, _pc, x10
+    gret
+
 /*
  * Compare and branch if zero (CBZ)
  * Code stream: [gadget addr][rt | sf<<8 (64-bit)][fake_target (64-bit)][fake_fallthrough (64-bit)]
