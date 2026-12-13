@@ -68,10 +68,8 @@ typedef uint64_t inode_t;
 
 inode_t path_get_inode(struct fakefs_db *fs, const char *path);
 bool path_read_stat(struct fakefs_db *fs, const char *path, struct ish_stat *stat, uint64_t *inode);
-// path_read_stat() in a read transaction of its own, or with none when no
-// connection (this process's or another's: the file provider) has committed
-// since the same path was read: from the cache then. The database must be in
-// WAL mode for it (fake_db_init).
+// A cached lookup in WAL mode, otherwise a read transaction. A commit
+// from another connection (including the file provider) expires the cache.
 bool path_read_stat_cached(struct fakefs_db *fs, const char *path, struct ish_stat *stat, uint64_t *inode);
 // Read directory entries in one read transaction. The first lookup pins the
 // snapshot and sets version for the rest of the batch. Zero means absent.

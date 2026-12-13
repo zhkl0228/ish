@@ -165,6 +165,24 @@ int main(void) {
     snprintf(detail, sizeof(detail), "mkdir: %s, then stat: %s", err ? strerror(err) : "0", there ? strerror(there) : "0");
     check("mkdir with a trailing slash: the directory made", err == 0 && there == 0 && S_ISDIR(mode), detail);
 
+    char deep[180] = "/tmp/w/";
+    memset(deep + 7, 'p', sizeof(deep) - 8);
+    deep[sizeof(deep) - 1] = 0;
+    want_err("a long path starts absent", deep, ENOENT);
+    put(deep);
+    want_file("create invalidates a long negative lookup", deep);
+    const char *alias = "/tmp/w/alias";
+    want_err("the hard link starts absent", alias, ENOENT);
+    check("link replaces the negative lookup", link(deep, alias) == 0 && st(alias, NULL, NULL) == 0, alias);
+    check("chmod through a hard link reaches the long name", chmod(alias, 0600) == 0 &&
+          st(deep, NULL, &mode) == 0 && (mode & 0777) == 0600, deep);
+    check("unlink the long path", unlink(deep) == 0, deep);
+    want_err("a removed long path is absent again", deep, ENOENT);
+    want_file("unlink leaves the hard link", alias);
+    check("rename over a cached negative lookup", rename(alias, deep) == 0, alias);
+    want_file("the long destination exists after rename", deep);
+    want_err("the short source is gone after rename", alias, ENOENT);
+
     printf("%d passed, %d failed\n", passed, failed);
     return failed != 0;
 }

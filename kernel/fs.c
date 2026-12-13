@@ -277,9 +277,14 @@ static ssize_t sys_read_buf(fd_t fd_no, void *buf, size_t size) {
     return res;
 }
 
+// Keep small transfers on the syscall's stack. Guest pages can move while
+// the host blocks, so the driver still gets its own contiguous buffer.
+enum { IO_INLINE = 4096, IOV_INLINE = 8, IOV_LIMIT = 1024 };
+
 dword_t sys_read(fd_t fd_no, addr_t buf_addr, dword_t size) {
     STRACE("read(%d, 0x%x, %d)", fd_no, buf_addr, size);
-    char *buf = (char *) malloc(size);
+    _Alignas(16) char small[IO_INLINE];
+    char *buf = size <= sizeof(small) ? small : malloc(size);
     if (buf == NULL)
         return _ENOMEM;
     int_t res = sys_read_buf(fd_no, buf, size);
@@ -287,7 +292,8 @@ dword_t sys_read(fd_t fd_no, addr_t buf_addr, dword_t size) {
         if (user_write(buf_addr, buf, res))
             res = _EFAULT;
     }
-    free(buf);
+    if (buf != small)
+        free(buf);
     return res;
 }
 
@@ -316,8 +322,8 @@ static ssize_t sys_write_buf(fd_t fd_no, void *buf, size_t size) {
 }
 
 dword_t sys_write(fd_t fd_no, addr_t buf_addr, dword_t size) {
-    // FIXME this is a DOS vector, should ideally use vectorized I/O
-    char *buf = malloc(size);
+    _Alignas(16) char small[IO_INLINE];
+    char *buf = size <= sizeof(small) ? small : malloc(size);
     if (buf == NULL)
         return _ENOMEM;
     dword_t res = _EFAULT;
@@ -331,114 +337,110 @@ dword_t sys_write(fd_t fd_no, addr_t buf_addr, dword_t size) {
     res = sys_write_buf(fd_no, buf, size);
 
 out:
-    free(buf);
+    if (buf != small)
+        free(buf);
     return res;
 }
 
-// The vector operations work by flattening the vector into a malloc buffer.
-// This at least isn't much worse than what it was before, which copied each
-// element of the vector into a malloc buffer. The perfect solution would be to
-// construct a vector with an entry for each page of the buffer. I haven't done
-// that yet because it's more work and the efficiency gain from that is dwarfed
-// by the inefficiency of the emulator.
+// The guest ABI is ARM64. Read its vectors once, keeping the usual short
+// lists inline. The descriptor and payload have independent lifetimes.
+struct io_vec {
+    struct iovec64_ local[IOV_INLINE];
+    struct iovec64_ *vec;
+    unsigned count;
+    size_t size;
+    _Alignas(16) char small[IO_INLINE];
+    char *buf;
+};
 
-static struct iovec_ *read_iovec(addr_t iovec_addr, unsigned iovec_count) {
-    // ARM64 uses 64-bit iovec structure (16 bytes per entry)
-    // We read the 64-bit version and convert to 32-bit for internal use
-    size_t iovec64_size = sizeof(struct iovec64_) * iovec_count;
-    struct iovec64_ *iovec64 = malloc(iovec64_size);
-    if (iovec64 == NULL)
-        return ERR_PTR(_ENOMEM);
-    if (user_read(iovec_addr, iovec64, iovec64_size)) {
-        free(iovec64);
-        return ERR_PTR(_EFAULT);
-    }
-
-    // Convert to 32-bit iovec for internal processing
-    struct iovec_ *iovec = malloc(sizeof(struct iovec_) * iovec_count);
-    if (iovec == NULL) {
-        free(iovec64);
-        return ERR_PTR(_ENOMEM);
-    }
-    for (unsigned i = 0; i < iovec_count; i++) {
-        iovec[i].base = (addr_t)iovec64[i].base;
-        iovec[i].len = (uint_t)iovec64[i].len;
-    }
-    free(iovec64);
-    return iovec;
+static void io_vec_free(struct io_vec *io) {
+    if (io->buf != io->small)
+        free(io->buf);
+    if (io->vec != io->local)
+        free(io->vec);
 }
 
-static ssize_t iovec_size(struct iovec_ *iovec, unsigned iovec_count) {
-    size_t size = 0;
-    for (unsigned i = 0; i < iovec_count; i++)
-        size += iovec[i].len;
-    return size;
+static int io_vec_init(struct io_vec *io, addr_t addr, unsigned count) {
+    if (count > IOV_LIMIT)
+        return _EINVAL;
+    size_t bytes = count * sizeof(*io->vec);
+    io->vec = count <= IOV_INLINE ? io->local : malloc(bytes);
+    if (!io->vec)
+        return _ENOMEM;
+    io->count = count;
+    io->buf = NULL;
+    if (bytes && user_read(addr, io->vec, bytes)) {
+        io_vec_free(io);
+        return _EFAULT;
+    }
+    // Linux limits the total transfer to MAX_RW_COUNT.
+    io->size = 0;
+    for (unsigned i = 0; i < count; i++) {
+        size_t left = 0x7ffff000u - io->size;
+        if (io->vec[i].len > INT64_MAX) {
+            io_vec_free(io);
+            return _EINVAL;
+        }
+        if (io->vec[i].len > left)
+            io->vec[i].len = left;
+        io->size += io->vec[i].len;
+    }
+    io->buf = io->size <= sizeof(io->small) ? io->small : malloc(io->size);
+    if (!io->buf) {
+        io_vec_free(io);
+        return _ENOMEM;
+    }
+    return 0;
+}
+
+// Only scatter the bytes actually read, including a partial last vector.
+static ssize_t io_scatter(const struct io_vec *io, ssize_t res) {
+    if (res <= 0)
+        return res;
+    size_t offset = 0;
+    for (unsigned i = 0; i < io->count && offset < (size_t) res; i++) {
+        size_t n = io->vec[i].len;
+        if (n > (size_t) res - offset)
+            n = res - offset;
+        if (n && user_write(io->vec[i].base, io->buf + offset, n))
+            return _EFAULT;
+        offset += n;
+    }
+    return res;
+}
+
+static int io_gather(const struct io_vec *io) {
+    size_t offset = 0;
+    for (unsigned i = 0; i < io->count && offset < io->size; i++) {
+        size_t n = io->vec[i].len;
+        if (n && user_read(io->vec[i].base, io->buf + offset, n))
+            return _EFAULT;
+        offset += n;
+    }
+    return 0;
 }
 
 dword_t sys_readv(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count) {
     STRACE("readv(%d, %#x, %d)", fd_no, iovec_addr, iovec_count);
-    struct iovec_ *iovec = read_iovec(iovec_addr, iovec_count);
-    if (IS_ERR(iovec))
-        return PTR_ERR(iovec);
-    size_t io_size = iovec_size(iovec, iovec_count);
-    char *buf = malloc(io_size);
-    if (buf == NULL) {
-        free(iovec);
-        return _ENOMEM;
-    }
-    ssize_t res = sys_read_buf(fd_no, buf, io_size);
-    if (res < 0)
-        goto error;
-
-    size_t offset = 0;
-    for (unsigned i = 0; i < iovec_count; i++) {
-        size_t print_size = iovec[i].len;
-        if (print_size > 100) print_size = 100;
-        STRACE(" {\"%.*s\", %u}", print_size, buf + offset, iovec[i].len);
-
-        if (user_write(iovec[i].base, buf + offset, iovec[i].len)) {
-            res = _EFAULT;
-            goto error;
-        }
-        offset += iovec[i].len;
-    }
-
-error:
-    free(buf);
-    free(iovec);
+    struct io_vec io;
+    int err = io_vec_init(&io, iovec_addr, iovec_count);
+    if (err)
+        return err;
+    ssize_t res = io_scatter(&io, sys_read_buf(fd_no, io.buf, io.size));
+    io_vec_free(&io);
     return res;
 }
 
 dword_t sys_writev(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count) {
     STRACE("writev(%d, %#x, %d)", fd_no, iovec_addr, iovec_count);
-    struct iovec_ *iovec = read_iovec(iovec_addr, iovec_count);
-    if (IS_ERR(iovec))
-        return PTR_ERR(iovec);
-    size_t io_size = iovec_size(iovec, iovec_count);
-    char *buf = malloc(io_size);
-    if (buf == NULL) {
-        free(iovec);
-        return _ENOMEM;
-    }
-
-    ssize_t res = 0;
-    size_t offset = 0;
-    for (unsigned i = 0; i < iovec_count; i++) {
-        if (user_read(iovec[i].base, buf + offset, iovec[i].len)) {
-            res = _EFAULT;
-            goto error;
-        }
-
-        size_t print_size = iovec[i].len;
-        if (print_size > 100) print_size = 100;
-        STRACE(" {\"%.*s\", %u}", print_size, buf + offset, iovec[i].len);
-        offset += iovec[i].len;
-    }
-    res = sys_write_buf(fd_no, buf, io_size);
-
-error:
-    free(buf);
-    free(iovec);
+    struct io_vec io;
+    int err = io_vec_init(&io, iovec_addr, iovec_count);
+    if (err)
+        return err;
+    ssize_t res = io_gather(&io);
+    if (!res)
+        res = sys_write_buf(fd_no, io.buf, io.size);
+    io_vec_free(&io);
     return res;
 }
 
@@ -506,7 +508,8 @@ dword_t sys_pread(fd_t f, addr_t buf_addr, dword_t size, off_t_ off) {
     struct fd *fd = f_get(f);
     if (fd == NULL)
         return _EBADF;
-    char *buf = malloc(size+1);
+    _Alignas(16) char small[IO_INLINE];
+    char *buf = size <= sizeof(small) ? small : malloc(size);
     if (buf == NULL)
         return _ENOMEM;
     lock(&fd->lock);
@@ -528,8 +531,7 @@ dword_t sys_pread(fd_t f, addr_t buf_addr, dword_t size, off_t_ off) {
     }
     task_io_read_call(res);
     if (res >= 0) {
-        buf[res] = '\0';
-        STRACE(" \"%.99s\"", buf);
+        STRACE(" \"%.*s\"", (int) (res < 99 ? res : 99), buf);
         if (user_write(buf_addr, buf, res))
             res = _EFAULT;
     }
@@ -537,7 +539,8 @@ out:
     unlock(&fd->lock);
     if (res > 0)
         inotify_fd(fd, IN_ACCESS_);
-    free(buf);
+    if (buf != small)
+        free(buf);
     return res;
 }
 
@@ -546,11 +549,15 @@ dword_t sys_pwrite(fd_t f, addr_t buf_addr, dword_t size, off_t_ off) {
     struct fd *fd = f_get(f);
     if (fd == NULL)
         return _EBADF;
-    char *buf = malloc(size+1);
+    _Alignas(16) char small[IO_INLINE];
+    char *buf = size <= sizeof(small) ? small : malloc(size);
     if (buf == NULL)
         return _ENOMEM;
-    if (user_read(buf_addr, buf, size))
+    if (user_read(buf_addr, buf, size)) {
+        if (buf != small)
+            free(buf);
         return _EFAULT;
+    }
     lock(&fd->lock);
     ssize_t res;
     if (fd->ops->pwrite) {
@@ -572,14 +579,12 @@ dword_t sys_pwrite(fd_t f, addr_t buf_addr, dword_t size, off_t_ off) {
     unlock(&fd->lock);
     if (res > 0)
         inotify_fd(fd, IN_MODIFY_);
-    free(buf);
+    if (buf != small)
+        free(buf);
     return res;
 }
 
-// preadv/pwritev — ARM64 Linux ABI splits the loff_t offset into pos_l/pos_h
-// registers (5-argument syscall form), consistent with what musl's
-// src/unistd/pwritev.c emits. Combine them back into a 64-bit offset before
-// doing the pread/pwrite loop under fd->lock (like readv/writev).
+// ARM64 passes the entire offset in pos_l, including the -1 stream marker.
 static off_t_ rw_pos(pos_arg_t pos_l, pos_arg_t pos_h) {
     (void) pos_h;
     return (off_t_) pos_l;
@@ -592,25 +597,19 @@ dword_t sys_preadv(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count,
     struct fd *fd = f_get(fd_no);
     if (fd == NULL)
         return _EBADF;
-    struct iovec_ *iovec = read_iovec(iovec_addr, iovec_count);
-    if (IS_ERR(iovec))
-        return PTR_ERR(iovec);
-    size_t io_size = iovec_size(iovec, iovec_count);
-    char *buf = malloc(io_size);
-    if (buf == NULL) {
-        free(iovec);
-        return _ENOMEM;
-    }
-
+    struct io_vec io;
+    int err = io_vec_init(&io, iovec_addr, iovec_count);
+    if (err)
+        return err;
     lock(&fd->lock);
     ssize_t res;
     if (fd->ops->pread) {
-        res = fd->ops->pread(fd, buf, io_size, off);
+        res = fd->ops->pread(fd, io.buf, io.size, off);
         task_io_read_call(res);
     } else if (fd->ops->lseek && fd->ops->read) {
         off_t_ saved_off = fd->ops->lseek(fd, 0, LSEEK_CUR);
         if ((res = fd->ops->lseek(fd, off, LSEEK_SET)) >= 0) {
-            res = fd->ops->read(fd, buf, io_size);
+            res = fd->ops->read(fd, io.buf, io.size);
             task_io_read_call(res);
             off_t_ lseek_res = fd->ops->lseek(fd, saved_off, LSEEK_SET);
             assert(lseek_res >= 0);
@@ -619,26 +618,10 @@ dword_t sys_preadv(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count,
         res = _ESPIPE;
     }
     unlock(&fd->lock);
-    if (res < 0)
-        goto error;
     if (res > 0)
         inotify_fd(fd, IN_ACCESS_);
-
-    size_t offset = 0;
-    size_t remaining = res;
-    for (unsigned i = 0; i < iovec_count && remaining > 0; i++) {
-        size_t chunk = iovec[i].len < remaining ? iovec[i].len : remaining;
-        if (user_write(iovec[i].base, buf + offset, chunk)) {
-            res = _EFAULT;
-            goto error;
-        }
-        offset += chunk;
-        remaining -= chunk;
-    }
-
-error:
-    free(buf);
-    free(iovec);
+    res = io_scatter(&io, res);
+    io_vec_free(&io);
     return res;
 }
 
@@ -649,34 +632,23 @@ dword_t sys_pwritev(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count,
     struct fd *fd = f_get(fd_no);
     if (fd == NULL)
         return _EBADF;
-    struct iovec_ *iovec = read_iovec(iovec_addr, iovec_count);
-    if (IS_ERR(iovec))
-        return PTR_ERR(iovec);
-    size_t io_size = iovec_size(iovec, iovec_count);
-    char *buf = malloc(io_size);
-    if (buf == NULL) {
-        free(iovec);
-        return _ENOMEM;
+    struct io_vec io;
+    int err = io_vec_init(&io, iovec_addr, iovec_count);
+    if (err)
+        return err;
+    if (io_gather(&io)) {
+        io_vec_free(&io);
+        return _EFAULT;
     }
-
-    ssize_t res = 0;
-    size_t offset = 0;
-    for (unsigned i = 0; i < iovec_count; i++) {
-        if (user_read(iovec[i].base, buf + offset, iovec[i].len)) {
-            res = _EFAULT;
-            goto error;
-        }
-        offset += iovec[i].len;
-    }
-
+    ssize_t res;
     lock(&fd->lock);
     if (fd->ops->pwrite) {
-        res = fd->ops->pwrite(fd, buf, io_size, off);
+        res = fd->ops->pwrite(fd, io.buf, io.size, off);
         task_io_write_call(res);
     } else if (fd->ops->lseek && fd->ops->write) {
         off_t_ saved_off = fd->ops->lseek(fd, 0, LSEEK_CUR);
         if ((res = fd->ops->lseek(fd, off, LSEEK_SET)) >= 0) {
-            res = fd->ops->write(fd, buf, io_size);
+            res = fd->ops->write(fd, io.buf, io.size);
             task_io_write_call(res);
             off_t_ lseek_res = fd->ops->lseek(fd, saved_off, LSEEK_SET);
             assert(lseek_res >= 0);
@@ -687,10 +659,7 @@ dword_t sys_pwritev(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count,
     unlock(&fd->lock);
     if (res > 0)
         inotify_fd(fd, IN_MODIFY_);
-
-error:
-    free(buf);
-    free(iovec);
+    io_vec_free(&io);
     return res;
 }
 

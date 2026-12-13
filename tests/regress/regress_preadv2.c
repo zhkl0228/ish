@@ -12,6 +12,8 @@
 // Checks:
 //   1. pwritev2(pipe, offset -1) writes; preadv2(pipe, offset -1) reads it back.
 //   2. pwritev/preadv at an offset above 4 GB use the full offset.
+//   3. A short readv preserves the untouched tail, including at EOF.
+//   4. Longer vector lists and payloads work beyond the inline buffers.
 // Running this natively on Linux passes, which pins the expectations.
 //
 // Build: aarch64-linux-musl-gcc -static -O0 -o regress_preadv2 regress_preadv2.c
@@ -57,6 +59,21 @@ int main(void) {
              r, r < 0 ? strerror(errno) : "ok");
     check(r == (long) sizeof(msg) - 1 && memcmp(got, msg, r) == 0, what);
 
+    // A short read ends partway through the second nonempty vector. The
+    // inaccessible tail must not be touched, even on a subsequent EOF.
+    char first[2], second[] = "......";
+    struct iovec short_vec[] = {
+        {first, sizeof(first)}, {NULL, 0}, {second, 6}, {NULL, 8},
+    };
+    check(write(p[1], "abc", 3) == 3, "write short message");
+    close(p[1]);
+    r = readv(p[0], short_vec, 4);
+    check(r == 3 && memcmp(first, "ab", 2) == 0 && !memcmp(second, "c.....", 6),
+          "short readv leaves the rest of the vectors alone");
+    check(readv(p[0], short_vec, 4) == 0 && !memcmp(second, "c.....", 6),
+          "readv at EOF touches no destinations");
+    close(p[0]);
+
     const char *path = "/tmp/regress_preadv2.dat";
     int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
     long long off = (5LL << 30) + 16;  // 5 GB + 16, a sparse file
@@ -76,6 +93,18 @@ int main(void) {
     snprintf(what, sizeof(what), "preadv(file, 5G+16): returned %ld, data %s", r,
              memcmp(back, data, sizeof(data)) == 0 ? "matches" : "differs");
     check(r == (long) sizeof(data) && memcmp(back, data, sizeof(data)) == 0, what);
+    // Exercise both the inline vectors and the heap path.
+    char large[9][1024];
+    struct iovec many[9];
+    for (int i = 0; i < 9; i++) {
+        memset(large[i], 'a' + i, sizeof(large[i]));
+        many[i] = (struct iovec) {large[i], sizeof(large[i])};
+    }
+    check(writev(fd, many, 9) == (ssize_t) sizeof(large), "large writev");
+    memset(large, 0, sizeof(large));
+    lseek(fd, 0, SEEK_SET);
+    check(readv(fd, many, 9) == (ssize_t) sizeof(large), "large readv");
+    check(large[0][0] == 'a' && large[8][1023] == 'i', "large vector contents");
     close(fd);
     unlink(path);
 

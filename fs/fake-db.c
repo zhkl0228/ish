@@ -148,6 +148,9 @@ void db_exec_reset(struct fakefs_db *fs, sqlite3_stmt *stmt) {
     db_reset(fs, stmt);
 }
 
+static void cache_commit(struct fakefs_db *fs);
+static void cache_rollback(struct fakefs_db *fs);
+
 void db_begin_read(struct fakefs_db *fs) {
     sqlite3_mutex_enter(fs->lock);
     db_exec_reset(fs, fs->stmt.begin_deferred);
@@ -157,11 +160,12 @@ void db_begin_write(struct fakefs_db *fs) {
     db_exec_reset(fs, fs->stmt.begin_immediate);
 }
 void db_commit(struct fakefs_db *fs) {
-    db_exec_reset(fs, fs->stmt.commit);
+    cache_commit(fs);
     sqlite3_mutex_leave(fs->lock);
 }
 void db_rollback(struct fakefs_db *fs) {
     db_exec_reset(fs, fs->stmt.rollback);
+    cache_rollback(fs);
     sqlite3_mutex_leave(fs->lock);
 }
 
@@ -199,29 +203,38 @@ bool path_read_stat(struct fakefs_db *fs, const char *path, struct ish_stat *sta
 // COMMIT, for one query. What a lookup found is kept, with the version of the
 // database it was read in: the WAL index header's checksum (the -shm file's
 // first 48 bytes, mapped: sqlite's format, deps/sqlite's, which covers its
-// count of committed transactions, its frame count and salts). Any commit,
-// of any connection, this process's or the file provider's, changes it, and
-// takes every entry out with it; a lookup of the version an entry was read
-// in finds it with no transaction. The version is read before the lookup
-// that is kept, so one that a commit raced is never found.
+// count of committed transactions, its frame count and salts). Only a known
+// local change to individual paths can carry other entries across a commit.
+// Any external commit, prefix rename or inode update invalidates all entries.
+// Read the version before the SQL lookup so a racing commit cannot publish
+// an older result under a newer version.
 #define CACHE_SLOTS 4096
 #define CACHE_PATH 108
 struct cache_slot {
-    uint64_t version;       // 0: empty
+    uint64_t epoch;         // 0: empty
     inode_t inode;
     struct ish_stat stat;
     uint16_t len;
     bool exists;
-    char path[CACHE_PATH];
+    union {
+        char path[CACHE_PATH];
+        char *long_path;
+    };
 };
 struct fakefs_cache {
+    uint64_t version, epoch;
+    bool changed;
     struct cache_slot slot[CACHE_SLOTS];
+};
+
+struct wal_stamp {
+    uint32_t change, salt[2];
 };
 
 // The WAL index header's version: its two copies read as sqlite's readers
 // do (the first, then the second: a writer writes the second first), equal
 // and initialized; 0 if not, or no -shm is mapped
-static uint64_t wal_version(struct fakefs_db *fs) {
+static uint64_t wal_snapshot(struct fakefs_db *fs, struct wal_stamp *stamp) {
     const volatile uint32_t *h = fs->wal_index;
     if (h == NULL)
         return 0;
@@ -234,8 +247,38 @@ static uint64_t wal_version(struct fakefs_db *fs) {
     // iVersion 3007000, isInit (byte 12)
     if (memcmp(a, b, sizeof(a)) != 0 || a[0] != 3007000 || (a[3] & 0xff) == 0)
         return 0;
+    if (stamp)
+        *stamp = (struct wal_stamp) {a[2], {a[8], a[9]}};
     uint64_t v = (uint64_t) a[10] << 32 | a[11];   // aCksum: of bytes 0..39
     return v != 0 ? v : 1;
+}
+
+static uint64_t wal_version(struct fakefs_db *fs) {
+    return wal_snapshot(fs, NULL);
+}
+
+// Only an actual insertion or deletion proves that this transaction will
+// publish a WAL frame. An empty COMMIT followed by a file-provider write
+// must never be mistaken for our own change. Sample while SQLite still
+// holds the writer lock, then require exactly one commit in the same WAL.
+static void cache_commit(struct fakefs_db *fs) {
+    struct fakefs_cache *c = fs->cache;
+    struct wal_stamp before, after;
+    bool advance = c && c->changed && c->version && wal_snapshot(fs, &before) == c->version;
+    db_exec_reset(fs, fs->stmt.commit);
+    if (advance) {
+        uint64_t next = wal_snapshot(fs, &after);
+        if (next && after.change == before.change + 1 &&
+                !memcmp(before.salt, after.salt, sizeof(before.salt)))
+            c->version = next;
+    }
+    if (c)
+        c->changed = false;
+}
+
+static void cache_rollback(struct fakefs_db *fs) {
+    if (fs->cache)
+        fs->cache->changed = false;
 }
 
 static struct cache_slot *cache_slot(struct fakefs_db *fs, const char *path, size_t len) {
@@ -245,19 +288,40 @@ static struct cache_slot *cache_slot(struct fakefs_db *fs, const char *path, siz
     return &fs->cache->slot[hash % CACHE_SLOTS];
 }
 
+// The statement just inserted a new path or removed an existing one.
+// Invalidate the slot even on a hash collision or a later rollback.
+static void cache_forget_path(struct fakefs_db *fs, const char *path) {
+    if (fs->cache) {
+        cache_slot(fs, path, strlen(path))->epoch = 0;
+        fs->cache->changed |= sqlite3_changes(fs->db) > 0;
+    }
+}
+
 // What a lookup of path found, kept as of version: fs->lock held (a
 // transaction of fs); the cache made as it is first used (the file
 // provider's connection has none)
 static void cache_store(struct fakefs_db *fs, uint64_t version, const char *path, size_t len, bool exists,
                         const struct ish_stat *stat, inode_t inode) {
-    if (version == 0 || len > CACHE_PATH)
+    if (!version || len > UINT16_MAX)
         return;
     if (fs->cache == NULL && (fs->cache = calloc(1, sizeof(struct fakefs_cache))) == NULL)
         return;
+    struct fakefs_cache *c = fs->cache;
+    if (c->version != version) {
+        c->version = version;
+        c->epoch++;
+    }
     struct cache_slot *slot = cache_slot(fs, path, len);
-    slot->version = version;
+    char *key = len > CACHE_PATH ? malloc(len) : slot->path;
+    if (!key)
+        return;
+    if (slot->len > CACHE_PATH)
+        free(slot->long_path);
+    if (len > CACHE_PATH)
+        slot->long_path = key;
+    memcpy(key, path, len);
+    slot->epoch = c->epoch;
     slot->len = (uint16_t) len;
-    memcpy(slot->path, path, len);
     slot->exists = exists;
     slot->stat = *stat;
     slot->inode = inode;
@@ -265,10 +329,13 @@ static void cache_store(struct fakefs_db *fs, uint64_t version, const char *path
 
 // fs->lock held; version belongs to the snapshot the caller is reading.
 static struct cache_slot *cache_lookup(struct fakefs_db *fs, uint64_t version, const char *path, size_t len) {
-    if (!version || !fs->cache || len > CACHE_PATH)
+    struct fakefs_cache *c = fs->cache;
+    if (!version || !c || c->version != version)
         return NULL;
     struct cache_slot *slot = cache_slot(fs, path, len);
-    return slot->version == version && slot->len == len && !memcmp(slot->path, path, len) ? slot : NULL;
+    if (slot->epoch != c->epoch || slot->len != len)
+        return NULL;
+    return !memcmp(len > CACHE_PATH ? slot->long_path : slot->path, path, len) ? slot : NULL;
 }
 
 static bool path_read_stat_keep(struct fakefs_db *fs, uint64_t version, const char *path, struct ish_stat *stat,
@@ -304,9 +371,9 @@ inode_t path_read_inode_in_batch(struct fakefs_db *fs, const char *path, bool fi
 
 bool path_read_stat_cached(struct fakefs_db *fs, const char *path, struct ish_stat *stat, inode_t *inode) {
     size_t len = strlen(path);
-    uint64_t version = len <= CACHE_PATH ? wal_version(fs) : 0;
+    sqlite3_mutex_enter(fs->lock);
+    uint64_t version = wal_version(fs);
     if (version != 0) {
-        sqlite3_mutex_enter(fs->lock);
         struct cache_slot *slot = cache_lookup(fs, version, path, len);
         if (slot) {
             bool exists = slot->exists;
@@ -317,9 +384,8 @@ bool path_read_stat_cached(struct fakefs_db *fs, const char *path, struct ish_st
             sqlite3_mutex_leave(fs->lock);
             return exists;
         }
-        sqlite3_mutex_leave(fs->lock);
     }
-    db_begin_read(fs);
+    db_exec_reset(fs, fs->stmt.begin_deferred);
     bool exists = path_read_stat_keep(fs, version, path, stat, inode);
     db_commit(fs);
     return exists;
@@ -345,8 +411,13 @@ static void cache_init(struct fakefs_db *fs) {
 
 static void cache_deinit(struct fakefs_db *fs) {
     fs->wal_index = NULL;   // sqlite's, unmapped as it closes
-    free(fs->cache);
-    fs->cache = NULL;
+    if (fs->cache) {
+        for (unsigned i = 0; i < CACHE_SLOTS; i++)
+            if (fs->cache->slot[i].len > CACHE_PATH)
+                free(fs->cache->slot[i].long_path);
+        free(fs->cache);
+        fs->cache = NULL;
+    }
 }
 
 inode_t path_create(struct fakefs_db *fs, const char *path, struct ish_stat *stat) {
@@ -357,6 +428,7 @@ inode_t path_create(struct fakefs_db *fs, const char *path, struct ish_stat *sta
     // insert or replace into paths values (?, last_insert_rowid())
     bind_path(fs->stmt.path_create_path, 1, path);
     db_exec_reset(fs, fs->stmt.path_create_path);
+    cache_forget_path(fs, path);
     return inode;
 }
 
@@ -378,6 +450,8 @@ void inode_write_stat(struct fakefs_db *fs, inode_t inode, struct ish_stat *stat
     sqlite3_bind_blob(fs->stmt.inode_write_stat, 1, stat, sizeof(*stat), SQLITE_TRANSIENT);
     sqlite3_bind_int64(fs->stmt.inode_write_stat, 2, inode);
     db_exec_reset(fs, fs->stmt.inode_write_stat);
+    if (fs->cache)
+        fs->cache->version = 0;
 }
 
 void path_link(struct fakefs_db *fs, const char *src, const char *dst) {
@@ -388,6 +462,7 @@ void path_link(struct fakefs_db *fs, const char *src, const char *dst) {
     bind_path(fs->stmt.path_link, 1, dst);
     sqlite3_bind_int64(fs->stmt.path_link, 2, inode);
     db_exec_reset(fs, fs->stmt.path_link);
+    cache_forget_path(fs, dst);
 }
 inode_t path_unlink(struct fakefs_db *fs, const char *path) {
     inode_t inode = path_get_inode(fs, path);
@@ -396,6 +471,7 @@ inode_t path_unlink(struct fakefs_db *fs, const char *path) {
     // delete from paths where path = ?
     bind_path(fs->stmt.path_unlink, 1, path);
     db_exec_reset(fs, fs->stmt.path_unlink);
+    cache_forget_path(fs, path);
     inode_note_orphan(fs, inode);
     return inode;
 }
@@ -408,6 +484,9 @@ void inode_note_orphan(struct fakefs_db *fs, inode_t inode) {
 void inode_clear_orphan(struct fakefs_db *fs, inode_t inode) {
     sqlite3_bind_int64(fs->stmt.orphan_clear, 1, inode);
     db_exec_reset(fs, fs->stmt.orphan_clear);
+    // Orphans have no paths. The cleanup cannot change a cached lookup.
+    if (fs->cache)
+        fs->cache->changed |= sqlite3_changes(fs->db) > 0;
 }
 void path_rename(struct fakefs_db *fs, const char *src, const char *dst) {
     // update or replace paths set path = change_prefix(path, ? [len(src)], ? [dst])
@@ -429,6 +508,8 @@ void path_rename(struct fakefs_db *fs, const char *src, const char *dst) {
     sqlite3_bind_blob(fs->stmt.path_rename, 4, src_extra, src_len + 1, SQLITE_TRANSIENT);
     sqlite3_bind_blob(fs->stmt.path_rename, 5, src_extra, src_len, SQLITE_TRANSIENT);
     db_exec_reset(fs, fs->stmt.path_rename);
+    if (fs->cache)
+        fs->cache->version = 0;
 }
 
 #if DEBUG_sql
