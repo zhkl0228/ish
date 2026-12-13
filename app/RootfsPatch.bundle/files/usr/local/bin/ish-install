@@ -85,8 +85,8 @@ packages() {
         claude) echo "nodejs npm" ;;
         kimi)   echo "nodejs npm" ;;
         # node for npm, which installs Codex and its updates: codex-wrapper
-        # runs its binary itself
-        codex)  echo "nodejs npm" ;;
+        # runs its binary itself. The bundled ripgrep needs the glibc loader.
+        codex)  echo "nodejs npm gcompat" ;;
         agy)    echo "curl bash jq" ;;
         go)     echo "go" ;;
         # openjdk25-jdk first, so it is the java-jdk maven depends on. gcompat

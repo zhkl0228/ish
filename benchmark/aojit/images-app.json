@@ -17,7 +17,7 @@
     "applets' packages that day: it runs before every #!/usr/bin/env script (guest/app/env_train.sh)."
   ],
   "packages": {
-    "apk": ["python3", "nodejs", "npm", "openjdk25-jdk", "maven", "openssh-client", "openssh-keygen", "openssl",
+    "apk": ["gcompat", "python3", "nodejs", "npm", "openjdk25-jdk", "maven", "openssh-client", "openssh-keygen", "openssl",
             "py3-requests", "git", "github-cli"],
     "npm": ["@moonshot-ai/kimi-code"],
     "npm_prefix": {"/opt/codex": ["@openai/codex"]}
@@ -28,6 +28,7 @@
     "jvm": {"module": "libjvm.so", "workload": "java/java_train.sh"},
     "codex": {"module": "/bin/codex", "workload": "codex/codex_train.sh", "parts": ["codex", "codex_2"]},
     "codex_host": {"module": "/bin/codex-code-mode-host", "workload": "codex/host_train.sh"},
+    "codex_rg": {"module": "/codex-path/rg", "workload": "codex/rg_train.sh"},
     "zsh": {"module": "/bin/zsh", "workload": "app/zsh_train.sh"},
     "python": {"module": "libpython3", "workload": "app/python_train.sh"},
     "pyhashlib": {"module": "lib-dynload/_hashlib.", "workload": "app/hash_train.sh"},

@@ -77,6 +77,10 @@ if [ ! -f "$root.ready" ]; then
     guest /bin/sh -c "npm install -g --no-audit --no-fund $npm" < /dev/null
 else
     say "2. the root ($root): kept"
+    # Older recording roots do not have the loader for Codex's bundled rg.
+    if [ ! -f "$root/data/lib/ld-linux-aarch64.so.1" ]; then
+        guest /sbin/apk add --no-cache gcompat
+    fi
 fi
 # A cached root from the Claude recordings lacks /opt/codex. Add missing
 # packages in their own prefixes without rebuilding the root.

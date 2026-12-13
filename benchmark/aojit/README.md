@@ -68,6 +68,11 @@ also matches the host. On the same ABI and version, the host used 22.1 MiB of it
 Replaying with only the host image and runtime translation disabled gave 45,761 hits in
 45,853 host blocks (99.80%).
 
+`codex_rg` records the bundled `codex-path/rg` from the same Codex installation.
+Its glibc loader comes from Alpine’s `gcompat` in both the recording root and `ish-install codex`.
+`guest/codex/rg_train.sh` checks file discovery, ignored and hidden paths, literal
+and regular expression searches, context lines and JSON output in a temporary project.
+
 busybox (what a session's commands are on Alpine: ls, grep, sed, find and the rest), ssh (git over
 ssh) and libcrypto (SSH and TLS) have their own workloads (`guest/busybox/busybox_train.sh`,
 `guest/ssh/ssh_train.sh`, `guest/app/crypto_train.sh`). ssh's and libcrypto's workloads talk to an
