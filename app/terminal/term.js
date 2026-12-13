@@ -118,12 +118,26 @@ function syncProp(name, value) {
 
 // Output: the bytes as a string of Latin-1 characters, one per byte, which
 // xterm.js decodes as UTF-8 (a character split between two writes too).
+// A buffer belongs to xterm.js until its callback. Keep one for the next
+// write or replay, without retaining oversized bursts for the page's life.
+let spareBytes;
+function writeBytes(data, done) {
+    let buffer = spareBytes;
+    spareBytes = undefined;
+    if (!buffer || buffer.length < data.length)
+        buffer = new Uint8Array(Math.max(4096, data.length));
+    for (let i = 0; i < data.length; i++)
+        buffer[i] = data.charCodeAt(i);
+    term.write(buffer.subarray(0, data.length), () => {
+        if (buffer.length <= 64 * 1024)
+            spareBytes = buffer;
+        done();
+    });
+}
+
 // Resolves once xterm.js has parsed them, which is when the app sends more.
 exports.write = (data) => new Promise((resolve) => {
-    const bytes = new Uint8Array(data.length);
-    for (let i = 0; i < data.length; i++)
-        bytes[i] = data.charCodeAt(i);
-    term.write(bytes, () => {
+    writeBytes(data, () => {
         syncProp('applicationCursor', term.modes.applicationCursorKeysMode);
         syncProp('modes', modesToRestore());
         resolve();
@@ -619,10 +633,7 @@ exports.replayOutput = (data, cols, rows, style) => new Promise((resolve) => {
     applyStyleOptions(style);
     if (cols > 0 && rows > 0 && (term.cols != cols || term.rows != rows))
         term.resize(cols, rows);
-    const bytes = new Uint8Array(data.length);
-    for (let i = 0; i < data.length; i++)
-        bytes[i] = data.charCodeAt(i);
-    term.write(bytes, () => {
+    writeBytes(data, () => {
         replaying = false;
         styled = true;
         fit.fit();

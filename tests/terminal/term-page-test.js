@@ -93,6 +93,15 @@ const utf8 = (s) => Buffer.from(s, 'utf8').toString('latin1');
     let text = await page.evaluate(() => exports.getText());
     check('UTF-8, split between writes too', text.includes('hello\n中文 ✓ 🙂\n🙂'), JSON.stringify(text.slice(0, 60)));
 
+    const burst = await page.evaluate(async () => {
+        await Promise.all([exports.write('first-'), exports.write('second-')]);
+        await exports.write('\0'.repeat(70000) + 'large-');
+        await exports.write('end\r\n');
+        return exports.getText();
+    });
+    check('pending writes keep their bytes across buffer reuse and a large batch',
+          burst.includes('first-second-large-end\n'), JSON.stringify(burst.slice(0, 120)));
+
     await write('\x1b[c');
     msgs = await take();
     const da = msgs.filter(([n]) => n == 'sendInput').map(([, b]) => b).join('');

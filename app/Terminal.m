@@ -6,6 +6,7 @@
 //
 
 #import "Terminal.h"
+#import <QuartzCore/QuartzCore.h>
 #import "DelayedUITask.h"
 #import "UserPreferences.h"
 #include "fs/devices.h"
@@ -30,6 +31,8 @@ typedef struct tty *tty_t;
 @interface Terminal () <WKScriptMessageHandler, WKNavigationDelegate> {
     lock_t _dataLock;
     cond_t _dataConsumed;
+    CFTimeInterval _lastDrain;   // under _dataLock
+    NSMutableData *_spareData;   // main thread only
     // Main thread: a write's answer from a page that ended is not this one's.
     unsigned _pageGeneration;
     // Main thread: the next batch's timer fired before WebKit finished the last write.
@@ -147,7 +150,11 @@ static WKProcessPool *TerminalProcessPool(void) {
 @implementation Terminal
 @synthesize webView = _webView;
 
-static const int BUF_SIZE = 1<<14;
+// Let a burst fill the next batch while WebKit parses the current one.
+// Backpressure starts at the high water mark and ends on a full drain.
+static const NSUInteger OutputBatch = 32 * 1024;
+static const NSUInteger OutputHighWater = 64 * 1024;
+static const CFTimeInterval OutputIdle = 2.0 / 60;
 
 static NSMapTable<NSNumber *, Terminal *> *terminals;
 static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
@@ -201,7 +208,7 @@ static struct winsize_ InitialWinsize(void) {
             return terminal;
 
         if (self = [super init]) {
-            self.pendingData = [[NSMutableData alloc] initWithCapacity:BUF_SIZE];
+            self.pendingData = [NSMutableData data];
             // none set yet
             self.modes = @"";
             self.refreshTask = [[DelayedUITask alloc] initWithTarget:self action:@selector(refresh)];
@@ -304,6 +311,27 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     });
 }
 
+// Main thread with _dataLock held. The producer can start filling the
+// other buffer before we convert this one for WebKit.
+- (NSMutableData *)takeOutput {
+    NSMutableData *data = _pendingData;
+    _pendingData = _spareData ?: [NSMutableData data];
+    _spareData = nil;
+    _lastDrain = CACurrentMediaTime();
+    _outputInProgress = YES;
+    notify(&_dataConsumed);
+    return data;
+}
+
+- (NSString *)outputString:(NSMutableData *)data {
+    NSString *string = [[NSString alloc] initWithBytes:data.bytes length:data.length encoding:NSISOLatin1StringEncoding];
+    if (data.length <= OutputHighWater) {
+        data.length = 0;
+        _spareData = data;
+    }
+    return string;
+}
+
 - (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
     if ([message.name isEqualToString:@"load"]) {
         BOOL reloaded = self.reloading;
@@ -316,7 +344,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
             unlock(&tty->lock);
             [self releaseTty:tty];
         }
-        NSData *initialData = nil;
+        NSMutableData *initialData = nil;
         BOOL hadPending = NO;
         unsigned generation = 0;
         lock(&_dataLock);
@@ -328,11 +356,8 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
             _pendingData = data;
         }
         if (ttySize.col > 0 && ttySize.row > 0 && _pendingData.length > 0) {
-            initialData = _pendingData;
-            _pendingData = [[NSMutableData alloc] initWithCapacity:BUF_SIZE];
-            _outputInProgress = YES;
+            initialData = [self takeOutput];
             generation = _pageGeneration;
-            notify(&self->_dataConsumed);
         }
         BOOL needsRefresh = _pendingData.length > 0;
         unlock(&_dataLock);
@@ -351,7 +376,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         if (initialData != nil) {
             if (hadPending)
                 _outputCount++;
-            NSString *dataString = [[NSString alloc] initWithBytes:initialData.bytes length:initialData.length encoding:NSISOLatin1StringEncoding];
+            NSString *dataString = [self outputString:initialData];
             [self.webView callAsyncJavaScript:@"return exports.replayOutput(data, cols, rows, style)"
                                     arguments:@{@"data": dataString, @"cols": @(ttySize.col), @"rows": @(ttySize.row), @"style": style}
                                       inFrame:nil
@@ -687,7 +712,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     if (!NSThread.isMainThread) {
         // The main thread is the only one that can unblock this, so sleeping here would be a deadlock.
         // The only reason for this to be called on the main thread is if input is echoed.
-        while (_pendingData.length > BUF_SIZE && !_destroyed) {
+        while (_pendingData.length >= OutputHighWater && !_destroyed) {
             // A terminal no view has shown has no page to take its output
             // (setTty:): one made for it now, or its writer waited for good
             if (!_pageAsked) {
@@ -704,12 +729,20 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         unlock(&_dataLock);
         return len;
     }
-    // refresh takes the whole buffer under this lock. Only the first write
-    // into an empty buffer needs to ask the main thread to drain it.
-    BOOL needsRefresh = len > 0 && _pendingData.length == 0;
+    NSUInteger before = _pendingData.length;
     [_pendingData appendBytes:buf length:len];
-    if (needsRefresh)
+    BOOL first = before == 0 && len > 0;
+    BOOL fullBatch = before < OutputBatch && _pendingData.length >= OutputBatch;
+    if (fullBatch || (first && CACurrentMediaTime() - _lastDrain >= OutputIdle)) {
+        // Echo after idle and a full batch need no frame delay. Even for a
+        // main-thread echo, release _dataLock before entering refresh.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.refreshTask cancel];
+            [self refresh];
+        });
+    } else if (first) {
         [self.refreshTask schedule];
+    }
     unlock(&_dataLock);
     return len;
 }
@@ -771,17 +804,14 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         return;
     }
 
-    NSData *data = _pendingData;
-    _pendingData = [[NSMutableData alloc] initWithCapacity:BUF_SIZE];
-    _outputInProgress = YES;
+    NSMutableData *data = [self takeOutput];
     unsigned generation = _pageGeneration;
-    notify(&self->_dataConsumed);
     unlock(&_dataLock);
 
     _outputCount++;
     // The bytes, one to a character, as an argument: no escaping. The page
     // answers once xterm.js has parsed them, and only then is more sent.
-    NSString *dataString = [[NSString alloc] initWithBytes:data.bytes length:data.length encoding:NSISOLatin1StringEncoding];
+    NSString *dataString = [self outputString:data];
     [self.webView callAsyncJavaScript:@"return exports.write(data)"
                             arguments:@{@"data": dataString}
                               inFrame:nil
