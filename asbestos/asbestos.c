@@ -1,5 +1,6 @@
 #define DEFAULT_CHANNEL instr
 #include "debug.h"
+#include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -37,13 +38,26 @@ __thread volatile sig_atomic_t in_jit;
 // signal handler recovers only when x1 equals this.
 __thread void *volatile jit_frame;
 _Atomic uint64_t s_dispatch_iterations = 0;
-_Atomic uint64_t st_block_cache_miss = 0, st_block_compile = 0, st_chain_attempts = 0;
-_Atomic uint64_t st_int_poke = 0, st_int_poke_foreign = 0, st_int_cycle = 0, st_poke_calls = 0;
-// Stage-trace profiling hooks were part of an in-progress instrumentation whose
-// definitions lived in a scratch file; provide no-op stubs so the tree links.
-// (Enable real staging by restoring that file.)
-int stage_trace_on(void) { return 0; }
-void dump_stage_trace(void) { }
+// Build with -Dc_args=-DISH_STAGE_TRACE to aggregate all guest tasks.
+// Keep the counters out of the dispatch loop in normal builds.
+#ifdef ISH_STAGE_TRACE
+static _Atomic uint64_t st_block_cache_miss, st_block_compile, st_chain_attempts;
+static _Atomic uint64_t st_int_poke, st_int_poke_foreign, st_int_cycle, st_poke_calls;
+#define STAGE_COUNT(counter) atomic_fetch_add_explicit(&(counter), 1, memory_order_relaxed)
+
+void dump_stage_trace(void) {
+    fprintf(stderr, "Stage trace: dispatch=%llu cache_miss=%llu compile=%llu chain=%llu "
+            "poke=%llu foreign=%llu cycle=%llu poke_calls=%llu\n",
+            (unsigned long long) s_dispatch_iterations, (unsigned long long) st_block_cache_miss,
+            (unsigned long long) st_block_compile, (unsigned long long) st_chain_attempts,
+            (unsigned long long) st_int_poke, (unsigned long long) st_int_poke_foreign,
+            (unsigned long long) st_int_cycle, (unsigned long long) st_poke_calls);
+    tlb_dump_stats();
+}
+#else
+#define STAGE_COUNT(counter) ((void) 0)
+void dump_stage_trace(void) {}
+#endif
 
 __thread volatile addr_t jit_saved_pc;  // block start PC, read by signal handler
 
@@ -54,33 +68,24 @@ __thread volatile addr_t jit_saved_pc;  // block start PC, read by signal handle
 #define PC_TRACE_MAX 4096
 static uint64_t g_pc_trace[PC_TRACE_MAX];
 static _Atomic int g_pc_trace_n;
-static int g_pc_trace_enabled = -1;
 static uint64_t g_pc_trace_lo, g_pc_trace_hi;
 
+// These host settings are fixed for the lifetime of the emulator. Load
+// them once for all threads, then snapshot them outside the dispatch loop.
+static struct dispatch_options {
+    bool trace, histogram, fine, profile, count;
+    bool no_block_cache, no_jit_reuse, no_chain, no_retcache;
+} dispatch;
+static pthread_once_t dispatch_once = PTHREAD_ONCE_INIT;
+
 static inline void pc_trace_record(uint64_t pc) {
-    if (g_pc_trace_enabled == -1) {
-        const char *path = getenv("ISH_PC_TRACE_FILE");
-        g_pc_trace_enabled = path ? 1 : 0;
-        const char *r = getenv("ISH_PC_TRACE_RANGE");
-        if (r) {
-            unsigned long long lo, hi;
-            if (sscanf(r, "%llx-%llx", &lo, &hi) == 2) {
-                g_pc_trace_lo = lo; g_pc_trace_hi = hi;
-            }
-        }
-        if (g_pc_trace_lo == 0) {
-            g_pc_trace_lo = 0xee900000ULL;
-            g_pc_trace_hi = 0xee940000ULL;
-        }
-    }
-    if (g_pc_trace_enabled <= 0) return;
     if (pc < g_pc_trace_lo || pc >= g_pc_trace_hi) return;
     int n = atomic_fetch_add_explicit(&g_pc_trace_n, 1, memory_order_relaxed);
     if (n < PC_TRACE_MAX) g_pc_trace[n] = pc;
 }
 
 void dump_pc_trace(void) {
-    if (g_pc_trace_enabled <= 0) return;
+    if (!dispatch.trace) return;
     const char *path = getenv("ISH_PC_TRACE_FILE");
     if (!path) return;
     FILE *f = fopen(path, "w");
@@ -102,25 +107,11 @@ void dump_pc_trace(void) {
 #define PC_HIST_FINE_SHIFT 8            // 256-byte buckets
 #define PC_HIST_FINE_N     (32*1024*1024 / 256)   // 16MB / 256 = 65536 buckets
 static _Atomic uint64_t pc_hist_fine[PC_HIST_FINE_N];
-static int pc_hist_fine_on = -1;
-static inline int pc_fine_on(void) {
-    if (pc_hist_fine_on == -1) { extern char *getenv(const char*);
-        const char *e = getenv("ISH_PC_HIST_FINE"); pc_hist_fine_on = (e && e[0]=='1') ? 1 : 0; }
-    return pc_hist_fine_on;
-}
 #define PC_HIST_BUCKETS 65536  // 64KB each, low 4GB
 #define PC_HIST_SHIFT   16
 static _Atomic uint64_t pc_hist[PC_HIST_BUCKETS];
-static int pc_hist_enabled = -1;
-static inline int pc_hist_on(void) {
-    if (pc_hist_enabled == -1) {
-        const char *e = getenv("ISH_PC_HIST");
-        pc_hist_enabled = (e && e[0] == '1') ? 1 : 0;
-    }
-    return pc_hist_enabled;
-}
 void dump_pc_hist(void) {
-    if (!pc_hist_on()) return;
+    if (!dispatch.histogram) return;
     uint64_t total = 0;
     for (int i = 0; i < PC_HIST_BUCKETS; i++) total += pc_hist[i];
     if (total == 0) return;
@@ -135,7 +126,7 @@ void dump_pc_hist(void) {
                  (unsigned long long)total);
         FILE *pf = fopen(path, "w");
         if (pf) {
-            if (pc_fine_on()) {   /* 256-byte buckets: emit absolute addr + count */
+            if (dispatch.fine) {   /* 256-byte buckets: emit absolute addr + count */
                 for (int i = 0; i < PC_HIST_FINE_N; i++)
                     if (pc_hist_fine[i])
                         fprintf(pf, "%llx %llu\n",
@@ -170,15 +161,37 @@ void dump_pc_hist(void) {
 // Open-addressing hash, fixed size; dump at pid-1 exit.
 #define BLK_PROF_SZ (1 << 21)   // 2M entries * 16B = 32MB
 static struct { _Atomic uint64_t addr; _Atomic uint64_t cnt_len; } *blk_prof; // cnt_len = count<<8 | insns
-static int blk_prof_enabled = -1;
-static inline int blk_prof_on(void) {
-    if (blk_prof_enabled == -1) {
-        const char *e = getenv("ISH_BLOCK_PROF_FILE");
-        if (e && !blk_prof) blk_prof = calloc(BLK_PROF_SZ, 16);
-        blk_prof_enabled = (e && blk_prof) ? 1 : 0;
-    }
-    return blk_prof_enabled;
+static bool dispatch_flag(const char *name) {
+    const char *value = getenv(name);
+    return value && value[0] == '1';
 }
+
+static void init_dispatch_options(void) {
+    const char *cache = getenv("ISH_NO_BLOCK_CACHE");
+    dispatch.no_block_cache = cache && atoi(cache) >= 2;
+    dispatch.no_jit_reuse = dispatch_flag("ISH_NO_JIT_REUSE");
+    dispatch.no_chain = dispatch_flag("ISH_NO_CHAIN");
+    dispatch.no_retcache = dispatch_flag("ISH_NO_RETCACHE");
+    dispatch.count = dispatch_flag("ISH_DISPATCH_COUNT");
+    dispatch.histogram = dispatch_flag("ISH_PC_HIST");
+    dispatch.fine = dispatch_flag("ISH_PC_HIST_FINE");
+    if (getenv("ISH_BLOCK_PROF_FILE"))
+        blk_prof = calloc(BLK_PROF_SZ, sizeof(*blk_prof));
+    dispatch.profile = blk_prof != NULL;
+    dispatch.trace = getenv("ISH_PC_TRACE_FILE") != NULL;
+    if (dispatch.trace) {
+        const char *range = getenv("ISH_PC_TRACE_RANGE");
+        unsigned long long lo, hi;
+        if (range && sscanf(range, "%llx-%llx", &lo, &hi) == 2 && lo) {
+            g_pc_trace_lo = lo;
+            g_pc_trace_hi = hi;
+        } else {
+            g_pc_trace_lo = 0xee900000ULL;
+            g_pc_trace_hi = 0xee940000ULL;
+        }
+    }
+}
+
 static inline void blk_prof_record(uint64_t addr, uint64_t insns) {
     if (insns > 255) insns = 255;
     uint64_t h = (addr * 0x9E3779B97F4A7C15ULL) >> 43;  // top 21 bits
@@ -1010,7 +1023,7 @@ static struct fiber_block *fiber_block_compile_protected(addr_t ip, struct tlb *
 }
 
 #ifdef ISH_JIT
-// INT_JIT_HOT: the block at ip has run jit_hot_runs times as gadgets
+// INT_JIT_HOT: the block at ip has reached its translation threshold
 // (gadget_jit_count). Its gadget is back at code[0] first: what the
 // translation runs as gadgets of its first unit is code[0]'s, and the count's
 // there made the native code exit to the run loop at each run. Try the
@@ -1029,7 +1042,7 @@ static void fiber_block_hot(struct asbestos *asbestos, struct tlb *tlb, addr_t i
     // counts its runs again (gadget_jit_count's b.eq), not gadgets for good.
     // An eviction comes each time an arena nears its end.
     if (jit_paused()) {
-        block->jit_runs = 0;
+        jit_retry_hot(block);
         return;
     }
     __atomic_store_n(&block->code[0], block->jit_first, __ATOMIC_RELEASE);
@@ -1250,7 +1263,16 @@ static bool fiber_chain_ok(struct fiber_block *from, struct fiber_block *to) {
         PAGE(to->end_addr) == PAGE(from->end_addr);
 }
 
+// An idle poll must not dirty the flag on every dispatch. Consume a
+// pending poke atomically. One arriving after a false read stays pending.
+static inline bool take_poke(bool *flag) {
+    return __atomic_load_n(flag, __ATOMIC_ACQUIRE) &&
+        __atomic_exchange_n(flag, false, __ATOMIC_ACQUIRE);
+}
+
 static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
+    pthread_once(&dispatch_once, init_dispatch_options);
+    const struct dispatch_options options = dispatch;
     struct asbestos *asbestos = cpu->mmu->asbestos;
 
     // Hold jetsam_lock read during JIT execution.
@@ -1325,7 +1347,8 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         }
 
         addr_t ip = CPU_IP(&frame->cpu);
-        pc_trace_record(ip);
+        if (options.trace)
+            pc_trace_record(ip);
         // Diagnostic: fake_ip leaked into cpu->pc (bit 63 set). This
         // indicates a gadget wrote a tagged pointer without masking.
         // Trace the first occurrence per task with the frame's LR /
@@ -1410,7 +1433,7 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
                 // (poke/timer checks the gadget path would do) and re-enter.
                 frame->last_block = NULL;
                 interrupt = INT_NONE;
-                if (__atomic_exchange_n(frame->cpu.poked_ptr, false, __ATOMIC_ACQUIRE))
+                if (take_poke(frame->cpu.poked_ptr))
                     interrupt = INT_TIMER;
                 else if ((++frame->cpu.cycle & ((1 << 10) - 1)) == 0)
                     interrupt = INT_TIMER;
@@ -1425,30 +1448,16 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         // native fast path.
         struct fiber_block *block = NULL;
         {
-            // ISH_NO_BLOCK_CACHE=2: never reuse a translated block — compile a
-            // fresh one on every dispatch (diagnostic tool for stale-translation
-            // hypotheses; the old blocks pile up in the hash until jetsam).
-            static int no_block_cache = -1;
-            if (no_block_cache == -1) {
-                const char *e = getenv("ISH_NO_BLOCK_CACHE");
-                no_block_cache = e ? atoi(e) : 0;
-            }
-            // ISH_NO_JIT_REUSE=1: compile fresh for guest-JIT-pool addresses
-            // only (diagnostic: localizes stale-translation suspects).
-            static int no_jit_reuse = -1;
-            if (no_jit_reuse == -1) {
-                const char *e = getenv("ISH_NO_JIT_REUSE");
-                no_jit_reuse = (e && e[0] == '1') ? 1 : 0;
-            }
             size_t cache_index = fiber_cache_hash(ip);
             block = cache[cache_index];
-            if ((no_block_cache >= 2 ||
-                    (no_jit_reuse && ip >= 0xc0000000ULL && ip < 0xe0000000ULL)) && asbestos_shared(asbestos)) {
-                // the diagnostic's blocks are not to be shared
+            // Diagnostic: compile fresh for every dispatch or only for
+            // the guest JIT pool (ISH_NO_BLOCK_CACHE=2, ISH_NO_JIT_REUSE=1).
+            bool fresh = options.no_block_cache ||
+                (options.no_jit_reuse && ip >= 0xc0000000ULL && ip < 0xe0000000ULL);
+            if (fresh && asbestos_shared(asbestos)) {
                 interrupt = INT_ASBESTOS_DETACH;
                 break;
-            } else if (no_block_cache >= 2 ||
-                    (no_jit_reuse && ip >= 0xc0000000ULL && ip < 0xe0000000ULL)) {
+            } else if (fresh) {
                 lock(&asbestos->lock);
                 block = fiber_block_compile(ip, tlb);
                 if (block == NULL) {
@@ -1465,12 +1474,8 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
                 asbestos->private_content = true;
                 fiber_insert(asbestos, block);
                 unlock(&asbestos->lock);
-            } else
-            if (block == NULL || block->addr != ip || block->is_jetsam) {
-                extern int stage_trace_on(void);
-                extern _Atomic uint64_t st_block_cache_miss, st_block_compile;
-                if (stage_trace_on())
-                    atomic_fetch_add_explicit(&st_block_cache_miss, 1, memory_order_relaxed);
+            } else if (block == NULL || block->addr != ip || block->is_jetsam) {
+                STAGE_COUNT(st_block_cache_miss);
                 if (!__atomic_load_n(&asbestos->ever_shared, __ATOMIC_RELAXED)) {
                     struct fiber_block *found = fiber_lookup_unlocked(asbestos, ip);
                     if (found != NULL && !found->is_jetsam) {
@@ -1520,8 +1525,7 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
                         asbestos->private_content = true;
                     }
                     fiber_insert(asbestos, block);
-                    if (stage_trace_on())
-                        atomic_fetch_add_explicit(&st_block_compile, 1, memory_order_relaxed);
+                    STAGE_COUNT(st_block_compile);
                 } else {
                     TRACE("%d %08x --- missed cache\n", current_pid(), ip);
                 }
@@ -1530,34 +1534,14 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
             }
         looked_up:;
         }
-        // ISH_NO_CHAIN=1: never patch direct-jump chains between blocks, so
-        // every block exit returns to this dispatch loop (diagnostic).
-        static int no_chain = -1;
-        if (no_chain == -1) {
-            const char *e = getenv("ISH_NO_CHAIN");
-            no_chain = (e && e[0] == '1') ? 1 : 0;
-        }
-        // ISH_NO_RETCACHE=1: flush the per-frame return-target cache before
-        // every dispatch so `ret` gadgets can never jump via a cached entry
-        // (diagnostic).
-        static int no_retcache = -1;
-        if (no_retcache == -1) {
-            const char *e = getenv("ISH_NO_RETCACHE");
-            no_retcache = (e && e[0] == '1') ? 1 : 0;
-        }
-        if (no_retcache)
+        if (options.no_retcache)
             memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-        struct fiber_block *last_block = no_chain ? NULL : frame->last_block;
+        struct fiber_block *last_block = options.no_chain ? NULL : frame->last_block;
         if (block != NULL && last_block != NULL &&
                 !last_block->is_jetsam && !block->is_jetsam && fiber_chain_ok(last_block, block) &&
                 (last_block->jump_ip[0] != NULL ||
                  last_block->jump_ip[1] != NULL)) {
-            {
-                extern int stage_trace_on(void);
-                extern _Atomic uint64_t st_chain_attempts;
-                if (stage_trace_on())
-                    atomic_fetch_add_explicit(&st_chain_attempts, 1, memory_order_relaxed);
-            }
+            STAGE_COUNT(st_chain_attempts);
             if (trylock(&asbestos->lock) == 0) {
                 // can't mint new pointers to a block that has been marked jetsam
                 // and is thus assumed to have no pointers left
@@ -1608,21 +1592,15 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         // The signal handler reads this to restore cpu->pc on SIGSEGV.
         jit_saved_pc = frame->cpu.pc;
 
-        if (blk_prof_on() && block != NULL)
+        if (options.profile && block != NULL)
             blk_prof_record(blk_prof_key(tlb, block->addr), (block->end_addr - block->addr) >> 2);
 
-        // Count dispatch-loop iterations (gated). Cached env check.
-        {
-            static int g_dispatch_count = -1;
-            extern _Atomic uint64_t s_dispatch_iterations;
-            if (g_dispatch_count == -1) {
-                const char *e = getenv("ISH_DISPATCH_COUNT");
-                extern int stage_trace_on(void);
-                g_dispatch_count = ((e && e[0] == '1') || stage_trace_on()) ? 1 : 0;
-            }
-            if (g_dispatch_count)
-                atomic_fetch_add_explicit(&s_dispatch_iterations, 1, memory_order_relaxed);
-        }
+#ifdef ISH_STAGE_TRACE
+        STAGE_COUNT(s_dispatch_iterations);
+#else
+        if (options.count)
+            atomic_fetch_add_explicit(&s_dispatch_iterations, 1, memory_order_relaxed);
+#endif
 
         jit_frame = frame;
         in_jit = 1;
@@ -1710,26 +1688,15 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
             frame->last_block = NULL;
         }
 
-        if (interrupt == INT_NONE && __atomic_exchange_n(frame->cpu.poked_ptr, false, __ATOMIC_ACQUIRE)) {
+        if (interrupt == INT_NONE && take_poke(frame->cpu.poked_ptr)) {
             interrupt = INT_TIMER;
-            {
-                extern int stage_trace_on(void);
-                extern _Atomic uint64_t st_int_poke, st_int_poke_foreign;
-                if (stage_trace_on()) {
-                    atomic_fetch_add_explicit(&st_int_poke, 1, memory_order_relaxed);
-                    if (frame->cpu.poked_ptr != &cpu->_poked)
-                        atomic_fetch_add_explicit(&st_int_poke_foreign, 1, memory_order_relaxed);
-                }
-            }
+            STAGE_COUNT(st_int_poke);
+            if (frame->cpu.poked_ptr != &cpu->_poked)
+                STAGE_COUNT(st_int_poke_foreign);
         }
         if (interrupt == INT_NONE && (++frame->cpu.cycle & ((1 << 10) - 1)) == 0) {
             interrupt = INT_TIMER;
-            {
-                extern int stage_trace_on(void);
-                extern _Atomic uint64_t st_int_cycle;
-                if (stage_trace_on())
-                    atomic_fetch_add_explicit(&st_int_cycle, 1, memory_order_relaxed);
-            }
+            STAGE_COUNT(st_int_cycle);
         }
         // PC histogram: sample on every block exit (not just timer ticks).
         // Weight by guest insn count of the block just executed; this gives
@@ -1740,14 +1707,14 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         // chained and becomes invisible, biasing the histogram TOWARD V8.
         // Therefore the V8 share measured here is a lower bound on V8's
         // true insn-level share.
-        if (pc_hist_on() && frame->last_block != NULL) {
+        if (options.histogram && frame->last_block != NULL) {
             struct fiber_block *b = frame->last_block;
             uint64_t pc = b->addr;
             uint64_t weight = (b->end_addr - b->addr) >> 2;  // insns
             if (weight == 0) weight = 1;
             if (pc < ((uint64_t)PC_HIST_BUCKETS << PC_HIST_SHIFT))
                 atomic_fetch_add_explicit(&pc_hist[pc >> PC_HIST_SHIFT], weight, memory_order_relaxed);
-            if (pc_fine_on() && pc >= PC_HIST_FINE_BASE) {
+            if (options.fine && pc >= PC_HIST_FINE_BASE) {
                 uint64_t fi = (pc - PC_HIST_FINE_BASE) >> PC_HIST_FINE_SHIFT;
                 if (fi < PC_HIST_FINE_N)
                     atomic_fetch_add_explicit(&pc_hist_fine[fi], weight, memory_order_relaxed);
@@ -1895,11 +1862,6 @@ int cpu_run_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
 }
 
 void cpu_poke(struct cpu_state *cpu) {
-    {
-        extern int stage_trace_on(void);
-        extern _Atomic uint64_t st_poke_calls;
-        if (stage_trace_on())
-            atomic_fetch_add_explicit(&st_poke_calls, 1, memory_order_relaxed);
-    }
+    STAGE_COUNT(st_poke_calls);
     __atomic_store_n(cpu->poked_ptr, true, __ATOMIC_SEQ_CST);
 }

@@ -5,6 +5,22 @@
 #include "kernel/fs.h"
 #include "util/sync.h"
 
+#ifdef ISH_STAGE_TRACE
+#include <stdatomic.h>
+#include <stdio.h>
+
+static _Atomic unsigned long long read_misses, write_misses, conflicts, flushes, faults;
+#define TLB_COUNT(counter) atomic_fetch_add_explicit(&(counter), 1, memory_order_relaxed)
+
+void tlb_dump_stats(void) {
+    fprintf(stderr, "TLB trace: read_miss=%llu write_miss=%llu conflict=%llu flush=%llu fault=%llu\n",
+            atomic_load(&read_misses), atomic_load(&write_misses), atomic_load(&conflicts),
+            atomic_load(&flushes), atomic_load(&faults));
+}
+#else
+#define TLB_COUNT(counter) ((void) 0)
+#endif
+
 static bool tlb_catch_up(struct tlb *tlb, struct mmu *mmu);
 
 void tlb_refresh(struct tlb *tlb, struct mmu *mmu) {
@@ -153,6 +169,7 @@ static bool tlb_catch_up(struct tlb *tlb, struct mmu *mmu) {
 }
 
 void tlb_flush(struct tlb *tlb) {
+    TLB_COUNT(flushes);
     tlb->mem_changes = tlb->mmu->changes;
     for (unsigned i = 0; i < TLB_SIZE; i++)
         tlb->entries[i] = (struct tlb_entry) {.page = TLB_PAGE_EMPTY, .page_if_writable = TLB_PAGE_EMPTY};
@@ -193,6 +210,10 @@ bool __tlb_write_cross_page(struct tlb *tlb, addr_t addr, const char *value, uns
 }
 
 __no_instrument void *tlb_handle_miss(struct tlb *tlb, addr_t addr, int type) {
+    if (type == MEM_READ)
+        TLB_COUNT(read_misses);
+    else
+        TLB_COUNT(write_misses);
     // Seqlock-style translate: snapshot mmu->changes BEFORE translating, then
     // verify it did not advance across the translation. If it did, another
     // thread remapped a page concurrently and the pointer may reference stale
@@ -224,6 +245,7 @@ __no_instrument void *tlb_handle_miss(struct tlb *tlb, addr_t addr, int type) {
             break;
     }
     if (translation.ptr == NULL) {
+        TLB_COUNT(faults);
         tlb->segfault_addr = addr;
         return NULL;
     }
@@ -233,6 +255,12 @@ __no_instrument void *tlb_handle_miss(struct tlb *tlb, addr_t addr, int type) {
         return result;
 
     struct tlb_entry *tlb_ent = &tlb->entries[TLB_INDEX(addr)];
+#ifdef ISH_STAGE_TRACE
+    // Count only stable fills that displace a different page in this slot.
+    page_t old = __atomic_load_n(&tlb_ent->page, __ATOMIC_RELAXED);
+    if (old != TLB_PAGE_EMPTY && old != TLB_PAGE(addr))
+        TLB_COUNT(conflicts);
+#endif
     tlb_ent->page = TLB_PAGE(addr);
     tlb_ent->data_minus_addr = (uintptr_t) translation.ptr - TLB_PAGE(addr);
     // Record the coherence generation this host pointer is valid for. A hit on

@@ -1,0 +1,14 @@
+experiment,case,build,mode,status,guest_seconds,host_seconds,code_kib
+step3-five,lua,interim,jit,0,12.84,13.43,
+step3-five,git,interim,jit,0,6.08,8.09,
+step3-five,ninja,interim,jit,0,29.51,29.65,
+step3-five,sing-box,interim,jit,0,190.74,192.52,
+step3-five,ripgrep,interim,jit,0,599.14,599.55,
+step3-pair,sing-box,stage2,jit,0,185.74,187.51,
+step3-pair,sing-box,interim,jit,0,190.49,192.26,
+step3-rgbase,ripgrep,stage2,jit,0,480.43,480.82,11243697
+final3-short,lua,final3,jit,0,12.83,12.93,89395
+final3-short,git,final3,jit,0,6.02,8.02,2238
+final3-short,ninja,final3,jit,0,29.43,29.57,166636
+final3-sing,sing-box,final3,jit,0,190.43,192.49,147640
+final3-rg,ripgrep,final3,jit,0,532.79,533.2,11498372

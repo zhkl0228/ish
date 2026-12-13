@@ -1,0 +1,38 @@
+--- a/asbestos/guest-arm64/jit.c
++++ b/asbestos/guest-arm64/jit.c
+@@ -4770,27 +4770,20 @@
+     if (!reg_table)
+         reg_table = calloc(REG_BUCKETS, sizeof(*reg_table));
+-    bool have_registry = reg_table != NULL;
+-    struct reg_entry *r = have_registry ? reg_table[h & (REG_BUCKETS - 1)] : NULL;
+-    // jit_control can release the history independently of arena eviction.
+-    // Snapshot just the hint, never its backing storage.
+-    bool defer = !hot && b->jit_remaining && !rec_file;
+-    uint32_t rehot = defer && evicted && h2 && evicted[h & (REHEAT_SLOTS - 1)] == h2 ? jit_rehot_runs : 0;
+-    pthread_mutex_unlock(&reg_lock);
+-
+-    // Concurrent registrations only prepend. The first grace period of
+-    // asbestos_jit_flush drains every pass that saw flushing clear before
+-    // it can unlink or free any entry. As for reg_install below, this
+-    // snapshot remains valid until the pass ends.
++    struct reg_entry *r = reg_table ? reg_table[h & (REG_BUCKETS - 1)] : NULL;
+     for (; r; r = r->next)
+         if (r->hash == h && r->hash2 == h2 && r->nkey == nkey)
+             break;
+-    if (!r && defer) {
+-        if (rehot) {
++    // a translation of its own: not before it is hot (taking no slot till then)
++    if (!r && !hot && b->jit_remaining && !rec_file) {
++        if (evicted && h2 && evicted[h & (REHEAT_SLOTS - 1)] == h2) {
+             b->jit_reheat = true;
+-            b->jit_remaining = rehot;
++            b->jit_remaining = jit_rehot_runs;
+             atomic_fetch_add_explicit(&st_reheat, 1, memory_order_relaxed);
+         }
++        pthread_mutex_unlock(&reg_lock);
+         return JIT_LATER;
+     }
++    bool have_registry = reg_table != NULL;
++    pthread_mutex_unlock(&reg_lock);
+     if (!have_registry)
+         return JIT_GADGETS;

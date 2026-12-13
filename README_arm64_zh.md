@@ -258,6 +258,10 @@ iSH 上、交给它代码区、再放开它；`iSHLoopbackTunnel-ARM64`（`app/L
 耗时。需要开发者模式、用开发描述文件签名（`get-task-allow`），以及 App 和隧道扩展的 Network
 Extensions 能力。
 
+没有可用的 AOT 或共享翻译时，JIT 默认在第 8 次执行时编译。近期回收过的代码块默认等到第 64 次再编译，
+以减少反复回收。可用 `echo rehot 0 > /proc/ish/jit` 关闭跟踪，用 `echo rehot 64 > /proc/ish/jit`
+恢复默认值。只影响新建的代码块，重启 App 后恢复默认。详见[阈值对照](benchmark/jit-thresholds/README.md)。
+
 程序经同一条隧道、用同一份配对文件访问设备的服务，隧道由程序自己开关（`/proc/ish/tunnel`）；
 只能在 Wi-Fi 下用，只连蜂窝网络时设备的 Remote Pairing 服务会拒绝隧道的连接。`/proc/ish/install`
 安装程序签好名的 App：iSH 原生上传，按开发者 App 安装。`ish-update` 就这样把 iSH 更新到最新的

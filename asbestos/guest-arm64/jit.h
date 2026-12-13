@@ -117,12 +117,12 @@ enum jit_outcome { JIT_GADGETS, JIT_NATIVE, JIT_LATER };
 enum jit_outcome jit_block(const struct gen_state *decoded, struct jit_units *units);
 // An exact AOT block in a fresh context, or NULL to decode normally.
 struct fiber_block *jit_restore_aot_block(addr_t ip, struct tlb *tlb);
-// Hot translation. A block no image and no translation of another's had is
-// translated only once it has run jit_hot_runs times (gadget_jit_count): code
-// run once or twice, as a program's start, takes no room in the code region,
-// and its translating no time. 0 translates each as it is compiled.
-// ISH_JIT_HOT=<runs> sets it, as /proc/ish/jit's "hot <runs>" does.
-extern uint32_t jit_hot_runs;
+// ISH_JIT_HOT (also /proc/ish/jit's "hot <runs>") sets the threshold for
+// new blocks without a native translation. Zero translates immediately.
+// ISH_JIT_REHOT ("rehot <runs>") overrides the threshold for evicted PIC
+// translations. Defaults to 64. Zero disables tracking.
+// Restart the countdown if translation was paused when it reached zero.
+void jit_retry_hot(struct fiber_block *block);
 // A recent decode of this very block or NULL to rebuild the stream.
 struct jit_units *jit_reuse_hot_units(const struct fiber_block *block, struct tlb *tlb);
 // Translate the hot block in place. Whether it got native code.
@@ -240,8 +240,8 @@ void jit_flush_end(int what, uint64_t grace);
 uint64_t jit_flushes(void);
 // Writes to /proc/ish/jit: "off" / "on" stop / resume installing AOT images
 // in blocks compiled afterwards (for A/B timing on a device); "region" maps
-// the code region now, if the JIT has none (jit_region_now(false)). -1: an
-// unknown command; -2: no code region (/proc/ish/jit says why).
+// the code region now if absent. "hot" and "rehot" set the thresholds
+// above. Return -1 for invalid input, -2 for an unavailable region.
 int jit_control(const char *cmd, size_t len);
 
 // The code region, for a JIT that started without one (iOS: no debugger then):

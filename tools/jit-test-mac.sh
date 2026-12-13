@@ -17,12 +17,14 @@
 #     anywhere else kills the process with SIGSEGV and logs a sample
 #     (ISH_JIT_FAULT_TEST=unknown);
 #   - regress_jit_flush: a 1 MB code region (ISH_JIT_REGION_MB=1), flushed
-#     over and over as processes start and end, every result right; and a
+#     as processes start and end, both with private and shared translations,
+#     every result right; and a
 #     4 MB one in arenas of 1 MB (ISH_JIT_ARENA_MB=1), its code placed in one
 #     arena after another, each with its own stubs, the oldest evicted as the
 #     one in use nears its end;
 #   - regress_jit_arenas: PIC callers and callees spanning 64 arenas,
-#     crossing the ring repeatedly while guest code changes;
+#     crossing the ring repeatedly while guest code changes, then
+#     revisiting evicted code below the initial hot threshold;
 #   - regress_jit_fp: scalar floating point, each instruction's results and
 #     flags the gadgets' (ISH_JIT_PIC=1, as on iOS);
 #   - regress_jit_insns: atomics, SIMD loads and stores, literal loads, dc
@@ -116,6 +118,25 @@ fail() {
 echo "== /proc/ish/jit"
 timeout 60 "$ISH" -r "$ROOT" /bin/cat /proc/ish/jit | head -3
 
+echo "== /proc/ish/jit thresholds"
+out=$(unset ISH_JIT_HOT ISH_JIT_REHOT
+    ISH_JIT_PIC=1 timeout 60 "$ISH" -r "$ROOT" /bin/sh -ec '
+    cat /proc/ish/jit
+    echo rehot 2 > /proc/ish/jit
+    cat /proc/ish/jit
+    echo rehot 0 > /proc/ish/jit
+    echo hot 4 > /proc/ish/jit
+    cat /proc/ish/jit
+' 2>&1)
+if [ $? != 0 ] || ! echo "$out" | grep -Fq 'after eviction: 64 runs,' ||
+        ! echo "$out" | grep -Fq 'after eviction: 2 runs,' ||
+        ! echo "$out" | grep -Fq 'after eviction: same threshold' ||
+        ! echo "$out" | grep -Fq 'hot translation: after 8 runs' ||
+        ! echo "$out" | grep -Fq 'hot translation: after 4 runs'; then
+    echo "$out"
+    fail "/proc/ish/jit thresholds"
+fi
+
 for mode in resume unknown; do
     echo "== regress_jit_fault $mode"
     start=$(date +%s)
@@ -154,6 +175,16 @@ out=$(ISH_JIT_REGION_MB=4 ISH_JIT_ARENA_MB=1 timeout 300 "$ISH" -r "$ROOT" /tmp/
 echo "$out" | grep -v '^PASS' | tail -20
 echo "$out" | grep -Eq '^[0-9]+ passed, 0 failed$' || fail "regress_jit_flush, 4 arenas"
 
+# Separate processes can traverse the same registry bucket concurrently.
+# Compile on first use so the shared BusyBox translations fill the region.
+echo "== regress_jit_flush, shared PIC translations"
+out=$(ISH_JIT_PIC=1 ISH_JIT_HOT=0 ISH_JIT_REGION_MB=1 \
+    timeout 300 "$ISH" -r "$ROOT" /tmp/regress_jit_flush 2>&1)
+if [ $? != 0 ] || ! echo "$out" | grep -Eq '^[0-9]+ passed, 0 failed$'; then
+    echo "$out" | tail -20
+    fail "regress_jit_flush, shared PIC translations"
+fi
+
 # The upper 32 bits of the arena mask must participate. Force compilation
 # on the first call, then rewrite the newest callees and revisit old code.
 for workers in 1 4; do
@@ -167,6 +198,32 @@ for workers in 1 4; do
         fail "regress_jit_arenas, $workers workers"
     fi
 done
+
+# The first pass is always eight visits. Even the callees get at most
+# twice as many visits as the callers. Count only new promotions in the
+# second pass: backward calls can already reheat code during the first.
+test_reheat() {
+    local threshold=$1 visits=$2
+    local calls=$((4 * 8192 * 2 * (8 + visits)))
+    echo "== regress_jit_arenas, reheat at $threshold, $visits visits"
+    out=$(ISH_JIT_PIC=1 ISH_JIT_HOT=8 ISH_JIT_REHOT="$threshold" ISH_JIT_REGION_MB=16 ISH_JIT_ARENA_MB=2 \
+        timeout 120 "$ISH" -r "$ROOT" /tmp/regress_jit_arenas 4 1 1 8 "$visits" 2>&1)
+    if [ $? != 0 ] || ! echo "$out" | grep -Fq "checked $calls calls with 1 workers" ||
+            ! echo "$out" | awk -v threshold="$threshold" -v visits="$visits" '
+                /^after eviction:/ && $3 == threshold {
+                    if (++n == 1) { matches = $5; native = $7 }
+                    else { matches = $5 - matches; native = $7 - native }
+                }
+                END { exit !(n == 2 && matches > 10000 && (threshold <= visits ? native > 10000 : native < 1000)) }
+            '; then
+        echo "$out" | tail -45
+        fail "regress_jit_arenas, reheat at $threshold, $visits visits"
+    fi
+}
+test_reheat 8 2
+test_reheat 2 2
+test_reheat 8 8
+test_reheat 64 8
 
 # scalar FP: each instruction run as gadgets and run hot, the JIT's (PIC, as
 # on iOS, where a block runs as gadgets till hot)

@@ -1,0 +1,55 @@
+--- a/emu/tlb.h
++++ b/emu/tlb.h
+@@ -45,5 +45,9 @@
+ };
+
+-#define TLB_INDEX(addr) ((((addr >> PAGE_BITS) ^ (addr >> (PAGE_BITS + TLB_BITS))) & (TLB_SIZE - 1)))
++#ifdef ISH_JIT
++#error "Split TLB experiment requires an interpreter-only build"
++#endif
++#define TLB_INDEX(addr) ((((addr) >> PAGE_BITS) ^ ((addr) >> (PAGE_BITS + 12))) & 0xfff)
++#define TLB_WRITE_INDEX(addr) (TLB_INDEX(addr) | 0x1000)
+ #define TLB_PAGE(addr) ((addr) & 0xfffffffffffff000ULL)
+ // Not page aligned (no equality check matches it) and above any 48-bit
+@@ -113,5 +117,5 @@
+     }
+ #endif
+-    struct tlb_entry entry = tlb->entries[TLB_INDEX(addr)];
++    struct tlb_entry entry = tlb->entries[TLB_WRITE_INDEX(addr)];
+     if (entry.page_if_writable == TLB_PAGE(addr)
+         && entry.gen == (uintptr_t) __atomic_load_n(&tlb->mmu->changes, __ATOMIC_ACQUIRE)
+--- a/emu/tlb.c
++++ b/emu/tlb.c
+@@ -91,6 +91,9 @@
+         return;
+     }
+-    for (pages_t i = 0; i < pages; i++)
+-        tlb_entry_drop(&tlb->entries[TLB_INDEX((addr_t) (start + i) << PAGE_BITS)], start + i, 1);
++    for (pages_t i = 0; i < pages; i++) {
++        addr_t addr = (start + i) << PAGE_BITS;
++        tlb_entry_drop(&tlb->entries[TLB_INDEX(addr)], start + i, 1);
++        tlb_entry_drop(&tlb->entries[TLB_WRITE_INDEX(addr)], start + i, 1);
++    }
+ }
+
+@@ -255,5 +258,5 @@
+         return result;
+
+-    struct tlb_entry *tlb_ent = &tlb->entries[TLB_INDEX(addr)];
++    struct tlb_entry *tlb_ent = &tlb->entries[type == MEM_READ ? TLB_INDEX(addr) : TLB_WRITE_INDEX(addr)];
+ #ifdef ISH_STAGE_TRACE
+     // Count only stable fills that displace a different page in this slot.
+--- a/asbestos/guest-arm64/gadgets-aarch64/gadgets.h
++++ b/asbestos/guest-arm64/gadgets-aarch64/gadgets.h
+@@ -126,6 +126,9 @@
+     // comparison catches a miss, a denied write and a cross-page access.
+ lookup_\id:
+-    eor x9, x7, x7, lsr #13
+-    ubfx x9, x9, #12, #13
++    eor x9, x7, x7, lsr #12
++    ubfx x9, x9, #12, #12
++    .ifc \type,write
++        orr x9, x9, #0x1000
++    .endif
+     add x9, _tlb, x9, lsl #5
+     .ifc \type,read

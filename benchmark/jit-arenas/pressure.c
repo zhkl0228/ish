@@ -15,6 +15,7 @@ typedef uint32_t block[WORDS];
 typedef uint64_t (*function)(uint64_t, const uint64_t *);
 static block *code;
 static unsigned groups, threads, rewrite;
+static unsigned repeats[2] = {1, 1};
 static pthread_barrier_t checkpoint;
 
 static void stats(void) {
@@ -98,11 +99,13 @@ static void *run(void *arg) {
                 }
                 if (pass && rewrite && group == groups - 1)
                     want -= value;
-                uint64_t got = ((function) code[n])(n, &value);
-                if (got != want) {
-                    fprintf(stderr, "pass %u function %u: expected %llu, got %llu\n",
-                            pass, n, (unsigned long long) want, (unsigned long long) got);
-                    exit(1);
+                for (unsigned visit = 0; visit < repeats[pass]; visit++) {
+                    uint64_t got = ((function) code[n])(n, &value);
+                    if (got != want) {
+                        fprintf(stderr, "pass %u function %u visit %u: expected %llu, got %llu\n",
+                                pass, n, visit, (unsigned long long) want, (unsigned long long) got);
+                        exit(1);
+                    }
                 }
             }
         }
@@ -111,14 +114,18 @@ static void *run(void *arg) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3 && argc != 4) {
-        fprintf(stderr, "usage: pressure GROUPS THREADS [REWRITE]\n");
+    if (argc != 3 && argc != 4 && argc != 6) {
+        fprintf(stderr, "usage: pressure GROUPS THREADS [REWRITE [FIRST SECOND]]\n");
         return 2;
     }
     groups = atoi(argv[1]);
     threads = atoi(argv[2]);
-    rewrite = argc == 4 && atoi(argv[3]);
-    if (!groups || groups > 128 || !threads || threads > groups)
+    rewrite = argc >= 4 && atoi(argv[3]);
+    if (argc == 6) {
+        repeats[0] = atoi(argv[4]);
+        repeats[1] = atoi(argv[5]);
+    }
+    if (!groups || groups > 128 || !threads || threads > groups || !repeats[0] || !repeats[1])
         return 2;
     if (pthread_barrier_init(&checkpoint, NULL, threads))
         return 1;
@@ -132,7 +139,8 @@ int main(int argc, char **argv) {
         if (pthread_join(workers[i], NULL))
             return 1;
 
-    printf("checked %u calls with %u workers\n", groups * PAIRS * 4, threads);
+    unsigned long long calls = groups * PAIRS * 2ULL * (repeats[0] + (unsigned long long) repeats[1]);
+    printf("checked %llu calls with %u workers\n", calls, threads);
     stats();
     return 0;
 }

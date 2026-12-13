@@ -78,9 +78,9 @@ static bool cm_on;        // collect a native code map
 static bool aot_only;     // ISH_JIT_AOT_ONLY=1: install AOT translations, translate nothing
                           // (what a build without the JIT would run)
 static bool aot_only_forced;   // by ISH_JIT_AOT_ONLY=1, not by having no code region
-// jit.h's: the runs as gadgets a block waits for to be translated, if no image
-// and no translation of another's gave it native code. Read by gadget_jit_count.
-uint32_t jit_hot_runs = 8;
+// New blocks snapshot the threshold. The counting gadget only decrements.
+static _Atomic uint32_t jit_hot_runs = 8;
+static _Atomic uint32_t jit_rehot_runs;
 // jit_on and aot_only change once after the start, when a code region comes
 // (jit_region_now()): read with acquire, they say the region and its stubs
 // are there
@@ -91,6 +91,18 @@ static inline bool flag(const bool *f) {
 static bool env_off(const char *name) {
     const char *v = getenv(name);
     return v && (!strcmp(v, "0") || !strcmp(v, "off"));
+}
+
+static uint32_t env_runs(const char *name, uint32_t initial) {
+    const char *value = getenv(name);
+    if (!value)
+        return initial;
+    char *end;
+    unsigned long runs = strtoul(value, &end, 10);
+    if (*value && !*end && runs <= UINT32_MAX)
+        return (uint32_t) runs;
+    fprintf(stderr, "JIT: invalid run count %s=%s, using %u\n", name, value, initial);
+    return initial;
 }
 
 // ---------------------------------------------------------------- stats
@@ -104,6 +116,7 @@ static _Atomic uint64_t st_decided, st_native_blocks;
 // Hot translation: the blocks left till they are hot, and of them those
 // translated when hot (and with native code)
 static _Atomic uint64_t st_later, st_hot, st_hot_native, st_hot_reused;
+static _Atomic uint64_t st_reheat, st_reheat_native;
 
 static double jit_ticks_ms(uint64_t ticks) {
     uint64_t hz;
@@ -3635,6 +3648,27 @@ struct reg_entry {
 static struct reg_entry **reg_table;
 static pthread_mutex_t reg_lock = PTHREAD_MUTEX_INITIALIZER;
 
+// A bounded hint under reg_lock. The first hash picks a slot, the second
+// fingerprints the full translation key (including the guest instructions).
+// A collision can only change the countdown. Never retain executable pointers
+// or bypass fresh decoding, image lookup or registry validation.
+#define REHEAT_SLOTS (1u << 17)
+// Allocated at the first eviction, never for an AOT-only or recording run.
+static uint64_t *evicted;
+
+static void remember_eviction(const struct reg_entry *r) {
+    if (evicted && r->nseg)
+        evicted[r->hash & (REHEAT_SLOTS - 1)] = r->hash2;
+}
+
+void jit_retry_hot(struct fiber_block *b) {
+    uint32_t runs = jit_hot_runs;
+    uint32_t rehot = jit_rehot_runs;
+    if (b->jit_reheat && rehot && runs)
+        runs = rehot;
+    b->jit_remaining = runs ? runs : 1;
+}
+
 // reg_lock protects membership. PIC branches are claimed later, under
 // different address-space locks. Only the winner indexes the source
 // bucket, before publishing the branch. The eviction grace periods drain
@@ -4661,7 +4695,7 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
     bool flush_on = atomic_load(&flushing);
     if (!pic_on) {
         if (flush_on)
-            return hot || jit_hot_runs == 0 ? JIT_GADGETS : JIT_LATER;
+            return hot || !b->jit_remaining ? JIT_GADGETS : JIT_LATER;
         jit_native(b, U, e);
         return e->ninst > 0 ? JIT_NATIVE : JIT_GADGETS;
     }
@@ -4722,7 +4756,7 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
     }
     if (flush_on) {
         pthread_mutex_unlock(&reg_lock);
-        return hot || jit_hot_runs == 0 ? JIT_GADGETS : JIT_LATER;
+        return hot || !b->jit_remaining ? JIT_GADGETS : JIT_LATER;
     }
     // Stripe by file offset so ASLR and the order blocks run in do not affect
     // which image owns a block. Nearby blocks can still link within an image.
@@ -4735,17 +4769,29 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
         h = reg_hash(key, nkey, &h2);
     if (!reg_table)
         reg_table = calloc(REG_BUCKETS, sizeof(*reg_table));
-    struct reg_entry *r = reg_table ? reg_table[h & (REG_BUCKETS - 1)] : NULL;
+    bool have_registry = reg_table != NULL;
+    struct reg_entry *r = have_registry ? reg_table[h & (REG_BUCKETS - 1)] : NULL;
+    // jit_control can release the history independently of arena eviction.
+    // Snapshot just the hint, never its backing storage.
+    bool defer = !hot && b->jit_remaining && !rec_file;
+    uint32_t rehot = defer && evicted && h2 && evicted[h & (REHEAT_SLOTS - 1)] == h2 ? jit_rehot_runs : 0;
+    pthread_mutex_unlock(&reg_lock);
+
+    // Concurrent registrations only prepend. The first grace period of
+    // asbestos_jit_flush drains every pass that saw flushing clear before
+    // it can unlink or free any entry. As for reg_install below, this
+    // snapshot remains valid until the pass ends.
     for (; r; r = r->next)
         if (r->hash == h && r->hash2 == h2 && r->nkey == nkey)
             break;
-    // a translation of its own: not before it is hot (taking no slot till then)
-    if (!r && !hot && jit_hot_runs != 0 && !rec_file) {
-        pthread_mutex_unlock(&reg_lock);
+    if (!r && defer) {
+        if (rehot) {
+            b->jit_reheat = true;
+            b->jit_remaining = rehot;
+            atomic_fetch_add_explicit(&st_reheat, 1, memory_order_relaxed);
+        }
         return JIT_LATER;
     }
-    bool have_registry = reg_table != NULL;
-    pthread_mutex_unlock(&reg_lock);
     if (!have_registry)
         return JIT_GADGETS;
 
@@ -5647,19 +5693,28 @@ int jit_control(const char *cmd, size_t len) {
     }
     if (len == 6 && !memcmp(cmd, "region", 6))
         return jit_region_now(false) ? 0 : -2;
-    // "hot <runs>": for blocks compiled from now on
-    if (len > 4 && len < 16 && !memcmp(cmd, "hot ", 4)) {
-        char digits[16];
-        memcpy(digits, cmd + 4, len - 4);
-        digits[len - 4] = '\0';
-        char *end;
-        unsigned long runs = strtoul(digits, &end, 10);
-        if (*end != '\0' || runs > UINT32_MAX)
-            return -1;
-        jit_hot_runs = (uint32_t) runs;
-        return 0;
+    // Both settings apply to new blocks. A running countdown is unchanged.
+    bool rehot = len > 6 && !memcmp(cmd, "rehot ", 6);
+    if (!rehot && (len <= 4 || memcmp(cmd, "hot ", 4)))
+        return -1;
+    size_t prefix = rehot ? 6 : 4;
+    char digits[16];
+    if (len - prefix >= sizeof(digits))
+        return -1;
+    memcpy(digits, cmd + prefix, len - prefix);
+    digits[len - prefix] = '\0';
+    char *end;
+    unsigned long runs = strtoul(digits, &end, 10);
+    if (end != digits + (len - prefix) || runs > UINT32_MAX)
+        return -1;
+    pthread_mutex_lock(&reg_lock);
+    atomic_store(rehot ? &jit_rehot_runs : &jit_hot_runs, (uint32_t) runs);
+    if (!runs) {
+        free(evicted);
+        evicted = NULL;
     }
-    return -1;
+    pthread_mutex_unlock(&reg_lock);
+    return 0;
 }
 
 // /proc/ish/jit: what runs and whether the AOT images are being used.
@@ -5718,6 +5773,14 @@ size_t jit_describe(char *buf, size_t size) {
         "(%llu with native code), %llu never hot yet\n", jit_hot_runs, (unsigned long long) later,
         (unsigned long long) hot_done, (unsigned long long) st_hot_native,
         (unsigned long long) (later > hot_done ? later - hot_done : 0));
+    if (on && pic_on && !images_only && !rec_file && jit_hot_runs) {
+        uint32_t rehot = jit_rehot_runs;
+        if (rehot)
+            OUT("after eviction: %u runs, %llu matches, %llu with native code\n",
+                rehot, (unsigned long long) st_reheat, (unsigned long long) st_reheat_native);
+        else
+            OUT("after eviction: same threshold (echo rehot <runs> > /proc/ish/jit; 0: disable tracking)\n");
+    }
     OUT("hot decodes reused: %llu\n", (unsigned long long) st_hot_reused);
     OUT("other versions: %s (ISH_AOT_FAMILY=0 turns off)\n", aot_family ? "images serve their family" : "off");
     OUT("image lookups: %.1f ms (%llu answered from the memo; %llu searches of other versions: %.1f ms)\n",
@@ -5957,15 +6020,10 @@ static void jit_init(void) {
     pin_init(pin_on);
     cm_on = getenv("ISH_JIT_MAP") != NULL;
     rec_file = pic_on && have_region ? getenv("ISH_JIT_RECORD") : NULL;
-    const char *hot = getenv("ISH_JIT_HOT");
-    if (hot != NULL) {
-        char *end;
-        unsigned long runs = strtoul(hot, &end, 10);
-        if (*hot != '\0' && *end == '\0' && runs <= UINT32_MAX)
-            jit_hot_runs = (uint32_t) runs;
-        else
-            fprintf(stderr, "⚠️  JIT: ISH_JIT_HOT=%s is no count of runs: %u\n", hot, jit_hot_runs);
-    }
+    jit_hot_runs = env_runs("ISH_JIT_HOT", jit_hot_runs);
+    // Under code pressure, require sustained reuse before spending another
+    // slot. See benchmark/jit-thresholds for the Codex eviction sweep.
+    jit_rehot_runs = env_runs("ISH_JIT_REHOT", 64);
     rec_mod = getenv("ISH_JIT_RECORD_MOD") ? getenv("ISH_JIT_RECORD_MOD") : "ld-musl";
     const char *part = getenv("ISH_JIT_RECORD_PART");
     if (rec_file && part) {
@@ -6187,7 +6245,8 @@ void jit_block_init(struct fiber_block *b) {
     b->jit_idx = 0;
     b->jit_registered = false;
     b->jit_arenas = 0;
-    b->jit_runs = 0;
+    b->jit_reheat = false;
+    b->jit_remaining = jit_hot_runs;
     b->jit_first = 0;
 }
 
@@ -6227,8 +6286,11 @@ bool jit_block_hot(struct fiber_block *b, struct jit_units *U) {
     enum jit_outcome outcome = jit_translate(b, U, &scratch->em, scratch->key, NULL);
     atomic_fetch_add_explicit(&st_ticks, jit_ticks() - t0, memory_order_relaxed);
     atomic_fetch_add_explicit(&st_hot, 1, memory_order_relaxed);
-    if (outcome == JIT_NATIVE)
+    if (outcome == JIT_NATIVE) {
         atomic_fetch_add_explicit(&st_hot_native, 1, memory_order_relaxed);
+        if (b->jit_reheat)
+            atomic_fetch_add_explicit(&st_reheat_native, 1, memory_order_relaxed);
+    }
     count_decided(outcome);
     return outcome == JIT_NATIVE;
 }
@@ -6295,6 +6357,7 @@ static void evict_registry_bucket(unsigned bucket, unsigned k, bool may_link, ui
         if (in) {
             *p = r->next;
             counts->entries++;
+            remember_eviction(r);
             idx_free(r->mod, r->idx);
             free(r->seg);
             free(r);
@@ -6359,11 +6422,15 @@ static void evict_arena(unsigned k) {
 
 void jit_flush_end(int what, uint64_t grace) {
     pthread_mutex_lock(&reg_lock);
+    // No table means the normal cold threshold, including under memory pressure.
+    if (reg_table && !evicted && !rec_file && jit_hot_runs && jit_rehot_runs)
+        evicted = calloc(REHEAT_SLOTS, sizeof(*evicted));
     if (what == JIT_FLUSH_ALL) {
         for (unsigned bucket = 0; reg_table != NULL && bucket < REG_BUCKETS; bucket++) {
             struct reg_entry *r = reg_table[bucket];
             while (r != NULL) {
                 struct reg_entry *next = r->next;
+                remember_eviction(r);
                 free(r->seg);
                 free(r);
                 r = next;

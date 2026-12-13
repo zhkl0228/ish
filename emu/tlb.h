@@ -62,6 +62,9 @@ void mmu_changed(struct mmu *mmu, page_t start, pages_t pages);
 // Pokes every thread running guest code in this address space, so that it
 // leaves it at its next check and lets go of mem->lock (a writer waits).
 void mmu_poke_tlbs(struct mmu *mmu);
+#ifdef ISH_STAGE_TRACE
+void tlb_dump_stats(void);
+#endif
 void tlb_free(struct tlb *tlb);
 void tlb_flush(struct tlb *tlb);
 void *tlb_handle_miss(struct tlb *tlb, addr_t addr, int type);

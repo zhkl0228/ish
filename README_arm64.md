@@ -275,6 +275,12 @@ pages. `/proc/ish/jit` says where the region came from, or why there is none, an
 last steps with their times. It needs Developer Mode, the app signed with a development profile
 (`get-task-allow`), and the Network Extensions capability for the app and its tunnel.
 
+When no AOT or shared translation is available, the JIT compiles on the eighth visit.
+For recently evicted blocks it waits until the 64th visit to reduce repeated evictions.
+Use `echo rehot 0 > /proc/ish/jit` to disable tracking or `echo rehot 64 > /proc/ish/jit`
+to restore the default. Changes apply to new blocks and last until the app restarts.
+See the [threshold measurements](benchmark/jit-thresholds/README.md).
+
 Programs reach the device's services through the same tunnel, with the same pairing file, and
 bring it up and down themselves (`/proc/ish/tunnel`); only on Wi-Fi, as on cellular alone the
 device's Remote Pairing service refuses its connection. `/proc/ish/install` installs an app a
