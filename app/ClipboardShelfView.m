@@ -536,6 +536,14 @@ static UIButton *HeaderButton(NSString *symbol, NSString *label) {
         AudioServicesPlaySystemSound(1105);
     UIView *host = self.superview;
     [self.delegate shelfDidRequestClose:self];
+    if (!prefs.pasteToClipboardOnly) {
+        for (ClipItem *item in items) {
+            if (item.kind == ClipKindImage || (item.kind == ClipKindFile && !plainText)) {
+                [self.delegate shelfPasteAttachments:self];
+                return;
+            }
+        }
+    }
     if (prefs.pasteToClipboardOnly || text == nil) {
         ClipShowToast(host, items.count == 1 && items.firstObject.kind == ClipKindImage ? @"Image Copied" : @"Copied", @"doc.on.clipboard");
         return;

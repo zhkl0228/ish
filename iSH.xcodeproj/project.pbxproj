@@ -23,8 +23,10 @@
 /* Begin PBXBuildFile section */
 		AA6A05770000000000000007 /* GhosttyTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = AA6A05770000000000000002 /* GhosttyTerminal */; };
 		AA6A05770000000000000006 /* GhosttyBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A05770000000000000004 /* GhosttyBridge.swift */; };
+		AA6A05780000000000000006 /* TerminalPaste.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A05780000000000000004 /* TerminalPaste.swift */; };
 		AA6A05770000000000000001 /* GhosttyTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = AA6A05770000000000000002 /* GhosttyTerminal */; };
 		AA6A05770000000000000003 /* GhosttyBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A05770000000000000004 /* GhosttyBridge.swift */; };
+		AA6A05780000000000000003 /* TerminalPaste.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A05780000000000000004 /* TerminalPaste.swift */; };
 		8142C8EA91D93080F9B439FC /* BackgroundKeepAlive.m in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000003 /* BackgroundKeepAlive.m */; };
 		627655DAA05F11193CEAAF30 /* ClipboardItemViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = C9F5184E00E5A825E6039CDE /* ClipboardItemViewController.m */; };
 		0944FE0C9DFB369BAB13DFAE /* ClipboardSettingsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = CE331FAA24D08D73A2254BAF /* ClipboardSettingsViewController.m */; };
@@ -389,6 +391,7 @@
 
 /* Begin PBXFileReference section */
 		AA6A05770000000000000004 /* GhosttyBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyBridge.swift; sourceTree = "<group>"; };
+		AA6A05780000000000000004 /* TerminalPaste.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPaste.swift; sourceTree = "<group>"; };
 		408A2639236440F8008A4E81 /* iOSFS.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iOSFS.m; sourceTree = "<group>"; };
 		408A263B23644102008A4E81 /* iOSFS.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iOSFS.h; sourceTree = "<group>"; };
 		40AEF95FC5D957E4D8F5E6A1 /* AppARM64-ffmpeg.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "AppARM64-ffmpeg.xcconfig"; sourceTree = "<group>"; };
@@ -1008,6 +1011,7 @@
 				BB0FC5901F980A6B00803272 /* Terminal.h */,
 				BB0FC5911F980A6B00803272 /* Terminal.m */,
 				AA6A05770000000000000004 /* GhosttyBridge.swift */,
+				AA6A05780000000000000004 /* TerminalPaste.swift */,
 				343AD69E5B94D3810979AE03 /* MonitorStripView.h */,
 				33A5ED90BCF94E8F02CF71F1 /* MonitorStripView.m */,
 				5AA2200FC3D9942B80D9DE0D /* MonitorDetailViewController.h */,
@@ -2042,6 +2046,7 @@
 				AA00010EAF96D90D00FFB7A4 /* Roots.m in Sources */,
 				AA00010FAF96D90D00FFB7A4 /* Terminal.m in Sources */,
 				AA6A05770000000000000003 /* GhosttyBridge.swift in Sources */,
+				AA6A05780000000000000003 /* TerminalPaste.swift in Sources */,
 				AA000111AF96D90D00FFB7A4 /* UpgradeRootViewController.m in Sources */,
 				AA000112AF96D90D00FFB7A4 /* SceneDelegate.m in Sources */,
 				AA000113AF96D90D00FFB7A4 /* AboutExternalKeyboardViewController.m in Sources */,
@@ -2114,6 +2119,7 @@
 				BB28C7BF2689799800BDC834 /* Roots.m in Sources */,
 				BB28C79A26896B1F00BDC834 /* Terminal.m in Sources */,
 				AA6A05770000000000000006 /* GhosttyBridge.swift in Sources */,
+				AA6A05780000000000000006 /* TerminalPaste.swift in Sources */,
 				BBC3863E276817A900CC8C2E /* UpgradeRootViewController.m in Sources */,
 				BB28C79D26896B1F00BDC834 /* SceneDelegate.m in Sources */,
 				BB28C79E26896B1F00BDC834 /* AboutExternalKeyboardViewController.m in Sources */,

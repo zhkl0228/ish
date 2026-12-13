@@ -7,6 +7,7 @@
 
 #import "iSH-Swift.h"
 #import "TerminalView.h"
+#import "ClipboardUI.h"
 #import "UserPreferences.h"
 #import "UIApplication+OpenURL.h"
 #import "NSObject+SaneKVO.h"
@@ -105,6 +106,10 @@ struct rowcol {
     GhosttyBridge *previous = _terminal.ghostty;
     self.markedText = nil;
     previous.cursorMoved = nil;
+    [previous.transfers cancel];
+    previous.transfers.foregroundGroup = nil;
+    previous.transfers.failed = nil;
+    previous.requestPaste = nil;
     previous.requestKeyboard = nil;
     previous.openURL = nil;
     previous.findResults = nil;
@@ -118,6 +123,16 @@ struct rowcol {
     if (!bridge)
         return;
     __weak typeof(self) weakSelf = self;
+    bridge.requestPaste = ^{
+        [weakSelf paste:nil];
+    };
+    bridge.transfers.foregroundGroup = ^int32_t {
+        return weakSelf.terminal.foregroundProcessGroup;
+    };
+    bridge.transfers.failed = ^(NSString *message) {
+        if (weakSelf)
+            ClipShowToast(weakSelf, message, @"exclamationmark.triangle");
+    };
     bridge.requestKeyboard = ^(CGFloat y) {
         TerminalView *view = weakSelf;
         if (!view || view.keyboardWithheld || view.isFirstResponder)
@@ -450,11 +465,23 @@ static int controlCharacter(unichar key) {
 
 #pragma mark Keyboard Actions
 
++ (BOOL)canPasteClipboard {
+    return TerminalPaste.canPaste || ClipboardStore.shared.stackActive;
+}
+
 - (void)paste:(id)sender {
     if (self.pasteInterceptor != nil && self.pasteInterceptor())
         return;
-    NSString *string = UIPasteboard.generalPasteboard.string;
+    [self pasteSystemClipboard];
+}
+
+- (void)pasteSystemClipboard {
+    if ([self.terminal.ghostty.transfers pasteAttachments])
+        return;
+    UIPasteboard *board = UIPasteboard.generalPasteboard;
+    NSString *string = board.hasStrings ? board.string : board.URL.absoluteString;
     if (string) {
+        [ClipboardStore.shared notePastedItemProviders:@[[[NSItemProvider alloc] initWithObject:string]]];
         // bracketed if the program asked for that, so a pasted line is not
         // run as it comes
         [self.terminal pasteText:string];

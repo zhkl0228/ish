@@ -2076,7 +2076,7 @@ static NSString *ShellQuoted(NSString *string) {
 
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
     if (action == @selector(paste:))
-        return UIPasteboard.generalPasteboard.hasStrings;
+        return [TerminalView canPasteClipboard];
     return [super canPerformAction:action withSender:sender];
 }
 
@@ -2733,7 +2733,7 @@ static NSString *ShellQuoted(NSString *string) {
 }
 
 // The paste key: the Paste Stack's next item while it has one, else the
-// clipboard's text, read as paste: reads it. iOS asks "would like to paste
+// system clipboard, as for the Edit menu. iOS asks "would like to paste
 // from …" of another app's copy (a Mac's too, by Universal Clipboard) unless
 // Settings > iSH > Paste from Other Apps allows it. It was iOS's paste button
 // (UIPasteControl) laid over the key from 2026-11-24, which pastes without
@@ -2741,14 +2741,7 @@ static NSString *ShellQuoted(NSString *string) {
 // and pasted nothing (2026-11-28, 852: neither its paste nor this key's
 // action ran, whoever had copied).
 - (void)pasteKey:(id)sender {
-    if ([self pasteFromStack])
-        return;
-    // nil: none, or the person did not allow it
-    NSString *string = UIPasteboard.generalPasteboard.string;
-    if (string == nil)
-        return;
-    [ClipboardStore.shared notePastedItemProviders:@[[[NSItemProvider alloc] initWithObject:string]]];
-    [self.termView.terminal pasteText:string];
+    [self.termView paste:sender];
 }
 
 - (void)pasteKeyHeld:(UILongPressGestureRecognizer *)recognizer {
@@ -2833,15 +2826,18 @@ static NSString *ShellQuoted(NSString *string) {
         return NO;
     [store copyItems:@[item] plainText:ClipboardPreferences.shared.alwaysPlainText];
     NSString *text = [store textForItems:@[item]];
-    if (text == nil) {
-        ClipShowToast(self.view, @"Image Copied", @"photo");
-        return YES;
-    }
-    [self.termView insertText:text];
+    if (item.kind == ClipKindImage || (item.kind == ClipKindFile && !ClipboardPreferences.shared.alwaysPlainText))
+        [self.termView pasteSystemClipboard];
+    else if (text)
+        [self.termView insertText:text];
     return YES;
 }
 
 #pragma mark ClipboardShelfDelegate
+
+- (void)shelfPasteAttachments:(ClipboardShelfView *)shelf {
+    [self.termView pasteSystemClipboard];
+}
 
 - (void)shelf:(ClipboardShelfView *)shelf pasteText:(NSString *)text {
     [self.termView insertText:text];

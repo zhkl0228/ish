@@ -1,4 +1,5 @@
-import GhosttyHost
+@testable import GhosttyHost
+import UniformTypeIdentifiers
 import UIKit
 import XCTest
 
@@ -76,6 +77,197 @@ final class GhosttyTests: XCTestCase {
             replies.contains("\(self.esc)]12;rgb:0000/6666/0000\(self.bell)") &&
             replies.contains("\(self.esc)[?997;2n")
         }
+    }
+
+    private func pasteRoot() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        TerminalPaste.mountedDirectory = root
+        addTeardownBlock {
+            await MainActor.run { TerminalPaste.mountedDirectory = nil }
+            try FileManager.default.removeItem(at: root)
+        }
+        return root
+    }
+
+    private func transfers(_ bridge: GhosttyBridge) throws -> TerminalPaste {
+        let drops = bridge.view.interactions.compactMap { $0 as? UIDropInteraction }
+        XCTAssertEqual(drops.count, 1)
+        return try XCTUnwrap(drops.first?.delegate as? TerminalPaste)
+    }
+
+    private func provider(_ data: Data, type: UTType, name: String) -> NSItemProvider {
+        let provider = NSItemProvider()
+        provider.suggestedName = name
+        provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { complete in
+            complete(data, nil)
+            return nil
+        }
+        return provider
+    }
+
+    func testPasteClipboardImageAndText() async throws {
+        let window = try host()
+        defer { window.isHidden = true }
+        let root = try pasteRoot()
+        let bridge = GhosttyBridge(style: style)
+        try await attach(bridge, to: window)
+        let paste = try transfers(bridge)
+        var input = ""
+        bridge.input = { input += String(decoding: $0, as: UTF8.self) }
+        paste.failed = { XCTFail($0) }
+        let clipboard = UIPasteboard.general
+        clipboard.string = "中文\nline two"
+        XCTAssertTrue(TerminalPaste.canPaste)
+        XCTAssertFalse(paste.pasteAttachments())
+        XCTAssertEqual(clipboard.string, "中文\nline two")
+        XCTAssertTrue(input.isEmpty)
+        clipboard.image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 3)).image {
+            $0.fill(CGRect(x: 0, y: 0, width: 2, height: 3))
+        }
+        XCTAssertTrue(TerminalPaste.canPaste)
+        XCTAssertTrue(paste.pasteAttachments())
+        try await waitFor("image path") { !input.isEmpty }
+        XCTAssertTrue(input.hasPrefix("'/tmp/ish-paste/"), input)
+        XCTAssertFalse(input.contains("\n"))
+        let path = input.dropFirst().dropLast().dropFirst("/tmp/ish-paste/".count)
+        let saved = root.appendingPathComponent(String(path))
+        XCTAssertTrue(["png", "jpg", "jpeg"].contains(saved.pathExtension.lowercased()), saved.lastPathComponent)
+        XCTAssertNotNil(UIImage(contentsOfFile: saved.path))
+    }
+
+    func testPasteFilesAsSeparateArguments() async throws {
+        let window = try host()
+        defer { window.isHidden = true }
+        let root = try pasteRoot()
+        let bridge = GhosttyBridge(style: style)
+        try await attach(bridge, to: window)
+        let paste = try transfers(bridge)
+        paste.failed = { XCTFail($0) }
+        var input = ""
+        var title = ""
+        bridge.input = { input += String(decoding: $0, as: UTF8.self) }
+        bridge.titleChanged = { title = $0 }
+        bridge.receive(Data("\(esc)[?2004h\(esc)]0;ready\(bell)".utf8))
+        try await waitFor("bracketed paste") { title == "ready" }
+        let name = "单 引'号$;文件.txt"
+        let first = provider(Data("first".utf8), type: .plainText, name: name)
+        let second = provider(Data("second".utf8), type: .plainText, name: name)
+        XCTAssertTrue(paste.receive([first, second]))
+        try await waitFor("two paths") { input.contains("2-单") }
+        let batches = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertEqual(batches.count, 1)
+        let batch = try XCTUnwrap(batches.first)
+        let prefix = "/tmp/ish-paste/\(batch)"
+        let expected = ["'\(prefix)/1-单 引'\\''号$;文件.txt'", " ", "'\(prefix)/2-单 引'\\''号$;文件.txt'"]
+        XCTAssertEqual(input, expected.map { "\(esc)[200~\($0)\(esc)[201~" }.joined())
+        for (i, contents) in ["first", "second"].enumerated() {
+            let url = root.appendingPathComponent("\(batch)/\(i+1)-\(name)")
+            XCTAssertEqual(try Data(contentsOf: url), Data(contents.utf8))
+        }
+    }
+
+    func testCancelChangedJobAndFailedBatch() async throws {
+        let window = try host()
+        defer { window.isHidden = true }
+        let root = try pasteRoot()
+        let bridge = GhosttyBridge(style: style)
+        try await attach(bridge, to: window)
+        let paste = try transfers(bridge)
+        bridge.input = { XCTFail("Unexpected paste: \($0)") }
+        var group: Int32 = 7
+        paste.foregroundGroup = { group }
+        let good = provider(Data([1]), type: .pdf, name: "test.pdf")
+        let failed = NSItemProvider()
+        failed.registerDataRepresentation(forTypeIdentifier: UTType.pdf.identifier, visibility: .all) { complete in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.25) {
+                complete(nil, CocoaError(.fileReadCorruptFile))
+            }
+            return nil
+        }
+        var errors = [String]()
+        paste.failed = { errors.append($0) }
+        paste.receive([good, failed])
+        try await waitFor("partial batch") { (try? FileManager.default.contentsOfDirectory(atPath: root.path).count) == 1 }
+        paste.cancel()
+        try await waitFor("cancel cleanup") { (try? FileManager.default.contentsOfDirectory(atPath: root.path)) == [] }
+        paste.receive([good])
+        group += 1
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(errors.isEmpty)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
+        paste.receive([good, failed])
+        try await waitFor("provider failure") { errors.count == 1 }
+        try await waitFor("failure cleanup") { (try? FileManager.default.contentsOfDirectory(atPath: root.path)) == [] }
+    }
+
+    func testFileURLAndPlainTextDrop() async throws {
+        let window = try host()
+        defer { window.isHidden = true }
+        let root = try pasteRoot()
+        let bridge = GhosttyBridge(style: style)
+        try await attach(bridge, to: window)
+        let paste = try transfers(bridge)
+        paste.failed = { XCTFail($0) }
+        var input = ""
+        bridge.input = { input += String(decoding: $0, as: UTF8.self) }
+        paste.receive([NSItemProvider(object: "普通 text" as NSString)])
+        try await waitFor("plain dropped text") { input == "普通 text" }
+        input = ""
+        let original = root.appendingPathComponent("文件 1.txt")
+        let bytes = Data("hello".utf8)
+        try bytes.write(to: original)
+        var copies = [URL]()
+        // Files can put URL bytes on the pasteboard. The shelf restores
+        // saved file URLs as NSURL objects.
+        for value: Any in [original.dataRepresentation, original as NSURL] {
+            input = ""
+            UIPasteboard.general.items = [[UTType.fileURL.identifier: value]]
+            XCTAssertTrue(TerminalPaste.canPaste)
+            XCTAssertTrue(paste.pasteAttachments())
+            try await waitFor("file URL") { !input.isEmpty }
+            XCTAssertTrue(input.hasPrefix("'/tmp/ish-paste/"), input)
+            XCTAssertTrue(input.hasSuffix("文件 1.txt'"), input)
+            let relative = String(input.dropFirst().dropLast().dropFirst("/tmp/ish-paste/".count))
+            copies.append(root.appendingPathComponent(relative))
+        }
+        try FileManager.default.removeItem(at: original)
+        XCTAssertNotEqual(copies[0], copies[1])
+        for url in copies { XCTAssertEqual(try Data(contentsOf: url), bytes) }
+    }
+
+    func testPasteNameAndImageConversion() throws {
+        let root = try pasteRoot()
+        let files = PasteFiles(root: root)
+        try FileManager.default.createDirectory(at: files.directory, withIntermediateDirectories: false)
+        let source = root.appendingPathComponent("image")
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image {
+            $0.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        }
+        try XCTUnwrap(image.jpegData(compressionQuality: 0.9)).write(to: source)
+        let path = try files.copy(source, name: "../test\n\(esc) 中文", type: .image, index: 0)
+        XCTAssertEqual(path, "/tmp/ish-paste/\(files.id)/1-.._test__ 中文.png")
+        let png = try Data(contentsOf: files.directory.appendingPathComponent("1-.._test__ 中文.png"))
+        XCTAssertEqual(Array(png.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+    }
+
+    func testRemoveOnlyExpiredPasteBatches() throws {
+        let root = try pasteRoot()
+        let files = PasteFiles(root: root)
+        let old = PasteFiles(root: root)
+        let other = root.appendingPathComponent("other")
+        let manager = FileManager.default
+        for url in [files.directory, old.directory, other] {
+            try manager.createDirectory(at: url, withIntermediateDirectories: false)
+        }
+        let yesterday = Date(timeIntervalSinceNow: -90_000)
+        for url in [old.directory, other] {
+            try manager.setAttributes([.modificationDate: yesterday], ofItemAtPath: url.path)
+        }
+        try files.prune()
+        XCTAssertFalse(manager.fileExists(atPath: old.directory.path))
+        XCTAssertTrue(manager.fileExists(atPath: files.directory.path))
+        XCTAssertTrue(manager.fileExists(atPath: other.path))
     }
 
     func testSessionAndKeyboard() async throws {

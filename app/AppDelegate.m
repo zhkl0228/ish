@@ -10,6 +10,7 @@
 #include <netdb.h>
 #import <Network/Network.h>
 #import <UserNotifications/UserNotifications.h>
+#import "iSH-Swift.h"
 #import "AboutViewController.h"
 #import "AppDelegate.h"
 #import "TerminalSession.h"
@@ -205,6 +206,27 @@ static void mount_documents(void) {
         NSLog(@"iSH: the app's Documents (%@) not mounted at /root/Documents: error %d", documents.path, err);
 }
 
+// Files supplied by iOS are temporary. Mount only the paste staging area,
+// so the guest can open the paths that Ghostty sends to the foreground job.
+static void mount_terminal_paste(void) {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSURL *directory = [manager.temporaryDirectory URLByAppendingPathComponent:@"ish-paste" isDirectory:YES];
+    NSError *error;
+    if (![manager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&error]) {
+        NSLog(@"Cannot prepare terminal paste directory: %@", error);
+        return;
+    }
+    const char *path = TerminalPaste.guestDirectory.UTF8String;
+    int err = generic_mkdirat(AT_PWD, path, 0700);
+    if (err == 0 || err == _EEXIST)
+        err = do_mount(&realfs, directory.fileSystemRepresentation, path, "", 0);
+    if (err < 0) {
+        NSLog(@"Cannot mount terminal paste directory at %s: %d", path, err);
+        return;
+    }
+    TerminalPaste.mountedDirectory = directory;
+}
+
 @implementation AppDelegate
 
 - (int)boot {
@@ -259,6 +281,7 @@ static void mount_documents(void) {
     do_mount(&procfs, "proc", "/proc", "", 0);
     do_mount(&devptsfs, "devpts", "/dev/pts", "", 0);
     mount_documents();
+    mount_terminal_paste();
 
     iosfs_init(); // let it mount any filesystems from user defaults
 

@@ -61,6 +61,10 @@ enum OverrideAppearance {
 
 @property (nonatomic, nullable) Terminal *terminal;
 
++ (BOOL)canPasteClipboard;
+// Paste an item already chosen in the shelf or stack without popping another.
+- (void)pasteSystemClipboard;
+
 // Consulted by paste: before it pastes the system clipboard; returns YES if it
 // pasted something itself (the clipboard manager's Paste Stack).
 @property (copy, nullable) BOOL (^pasteInterceptor)(void);

@@ -34,7 +34,8 @@
 >   当前程序变化的按键（esc、tab、回车、/；方向盘和 Ctrl-C，AI 智能体则是上下箭头；vi 的 `:`，
 >   分页器的空格和 q）
 > - **终端**：标签页按上次的目录恢复、剪贴板历史、程序发出的通知（响铃、OSC 9 和 777）、与键盘
->   同宽的键盘栏
+>   同宽的键盘栏。可以[粘贴图片、拖入文件](tests/terminal/README.md#图片粘贴与文件拖入)，
+>   Codex 将图片识别为附件，Shell 收到临时文件路径。
 > - **智能体集成**：`ISHShellExecutor`（Obj-C shell API）、`DebugServer`（基于 HTTP 的
 >   JSON-RPC）、`Native Offload`（指定程序绕过仿真）、宿主与客体共享文件的绑定挂载
 > - **设备自身的服务给程序用**，经 JIT 的隧道、在 Wi-Fi 下：程序签好名的 App 由 iSH 原生安装

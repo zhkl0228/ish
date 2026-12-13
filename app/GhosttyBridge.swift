@@ -6,6 +6,38 @@ import UIKit
 private final class GhosttyView: UITerminalView {
     var requestKeyboard: ((CGFloat) -> Void)?
     private var tapY: CGFloat = 0
+    var requestPaste: (() -> Void)?
+
+    override func paste(_ sender: Any?) {
+        if let requestPaste { requestPaste() }
+        else { super.paste(sender) }
+    }
+
+    // Ghostty's stock menu calls its own clipboard binding directly.
+    private func pasteMenu(_ items: [UIMenuElement]) -> [UIMenuElement] {
+        guard requestPaste != nil else { return items }
+        let id = UIAction.Identifier("terminal.paste")
+        var menu = items
+        let index = menu.firstIndex { ($0 as? UIAction)?.identifier == id }
+        if index != nil || TerminalPaste.canPaste {
+            let action = UIAction(title: index.map { menu[$0].title } ?? NSLocalizedString("Paste", comment: ""),
+                                  image: UIImage(systemName: "doc.on.clipboard"), identifier: id) { [weak self] _ in
+                self?.requestPaste?()
+            }
+            if let index { menu[index] = action }
+            else { menu.insert(action, at: 0) }
+        }
+        return menu
+    }
+
+    override func touchMenuItems(for context: TerminalTouchMenuContext) -> [UIMenuElement] {
+        pasteMenu(super.touchMenuItems(for: context))
+    }
+
+    override func touchSelectionMenuItems(for context: TerminalTouchSelectionMenuContext) -> [UIMenuElement] {
+        pasteMenu(super.touchSelectionMenuItems(for: context))
+    }
+
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if let touch = touches.first {
@@ -139,6 +171,10 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     )
 
     public var view: UIView { terminal }
+    public private(set) lazy var transfers = TerminalPaste(view: terminal)
+    public var requestPaste: (() -> Void)? {
+        didSet { terminal.requestPaste = requestPaste }
+    }
     public var input: ((Data) -> Void)?
     public var resize: (([NSNumber]) -> Void)?
     public var programStatus: ((String, Data) -> Void)?
@@ -174,6 +210,7 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
         terminal.delegate = self
         terminal.configuration = TerminalSurfaceOptions(backend: .inMemory(session), scrollBehavior: .restsAnywhere)
         terminal.controller = controller
+        _ = transfers
         for gesture in terminal.gestureRecognizers ?? [] where gesture is UIPinchGestureRecognizer {
             gesture.isEnabled = false
         }

@@ -19,6 +19,7 @@ NS_ASSUME_NONNULL_BEGIN
 @protocol ClipboardShelfDelegate <NSObject>
 // Types text into the terminal the shelf was opened over.
 - (void)shelf:(ClipboardShelfView *)shelf pasteText:(NSString *)text;
+- (void)shelfPasteAttachments:(ClipboardShelfView *)shelf;
 - (void)shelfDidRequestClose:(ClipboardShelfView *)shelf;
 - (UIViewController *)presentingViewControllerForShelf:(ClipboardShelfView *)shelf;
 - (void)shelfDidRequestSettings:(ClipboardShelfView *)shelf;

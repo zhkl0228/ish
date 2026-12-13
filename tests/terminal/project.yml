@@ -18,6 +18,7 @@ targets:
     sources:
       - Host.swift
       - GhosttyBridge.swift
+      - TerminalPaste.swift
       - Terminal.m
       - DelayedUITask.m
       - TTYFixture.m
