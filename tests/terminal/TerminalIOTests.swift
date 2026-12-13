@@ -149,6 +149,151 @@ final class TerminalIOTests: XCTestCase {
         try await until { bridge.scrollbackText().contains("row 3999  中文") }
     }
 
+    // Probe the queue while the producer is still writing as fast as it can.
+    // Only split between complete rows so a probe cannot break UTF-8 or CSI.
+    func testBacklogBenchmark() async throws {
+        let fixture = TTYFixture()
+        defer { window?.isHidden = true }
+        let bridge = try await attach(fixture)
+        var titleTime = 0.0
+        let reportTitle = bridge.titleChanged
+        bridge.titleChanged = { value in
+            titleTime = CACurrentMediaTime()
+            reportTitle?(value)
+        }
+        let chunk = Data((0..<10).map { "\u{1b}[36mrow \($0)\u{1b}[0m  中文  abcdefghijklmnop\r\n" }.joined().utf8)
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+        defer { link.invalidate() }
+        try await until { self.ticks.count >= 3 }
+
+        for round in 1...5 {
+            ticks.removeAll(keepingCapacity: true)
+            let start = CACurrentMediaTime()
+            let producer = Task.detached(priority: .userInitiated) {
+                var count = 0
+                while !Task.isCancelled {
+                    fixture.writeOutput(chunk)
+                    count += 1
+                }
+                return count
+            }
+            defer { producer.cancel() }
+            var echoMS = [Double]()
+            var full = 0
+            for i in 0..<40 {
+                try await Task.sleep(for: .milliseconds(5 + (i * 7) % 19))
+                let value = "loaded-\(round)-\(i)"
+                let probe = title(value)
+                if !bridge.acceptsOutput { full += 1 }
+                let sent = CACurrentMediaTime()
+                fixture.sendInput(probe)
+                try await until { fixture.title == value }
+                echoMS.append((titleTime - sent) * 1000)
+            }
+            producer.cancel()
+            let count = await producer.value
+            let finish = "drained-\(round)"
+            fixture.writeOutput(title(finish))
+            try await until { fixture.title == finish }
+            let gaps = zip(ticks.dropFirst(), ticks).map { ($0 - $1) * 1000 }
+            let longestGap = try XCTUnwrap(gaps.max())
+            let rate = Double(count * chunk.count) / (1024 * 1024) / (titleTime - start)
+            NSLog("BACKLOGBENCH round=%d full=%d echo_p95_ms=%.2f tick_p95_ms=%.2f tick_max_ms=%.2f loaded_mib_s=%.2f",
+                  round, full, p95(echoMS), p95(gaps), longestGap, rate)
+        }
+    }
+
+    // Use the split observed during Codex wheel redraws. The fake tty echoes
+    // the first fragment so that input takes the same fast path as a key.
+    // Insert the title before the final sync marker to keep the suffix intact.
+    func testRedrawBenchmark() async throws {
+        let fixture = TTYFixture()
+        defer { window?.isHidden = true }
+        let bridge = try await attach(fixture)
+        var titleTime = 0.0
+        let reportTitle = bridge.titleChanged
+        bridge.titleChanged = { value in
+            titleTime = CACurrentMediaTime()
+            reportTitle?(value)
+        }
+        let start = Data("\u{1b}[?2026h\u{1b}[?25l".utf8)
+        let finish = Data("\u{1b}[?25h\u{1b}[?2026l".utf8)
+        let block = Data(String(repeating: "中文 0123456789abcdefghijklmnop\r\n", count: 30).utf8)
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+        defer { link.invalidate() }
+        try await until { self.ticks.count >= 3 }
+
+        for mode in ["follow", "wheel", "history"] {
+            if mode == "history" {
+                fixture.writeOutput(Data(String(repeating: "history\r\n", count: 400).utf8) + title("history"))
+                try await until { fixture.title == "history" }
+                bridge.performAction("scroll_to_top")
+                try await until { bridge.farFromBottom }
+            }
+            for round in 1...3 {
+                var delays = [Double]()
+                let before = fixture.batches
+                ticks.removeAll(keepingCapacity: true)
+                for i in 0..<24 {
+                    let marker = "\(mode)-\(round)-\(i)"
+                    let row = Data("row \(i) 中文\r\n".utf8)
+                    let deadline = ContinuousClock.now + .milliseconds(mode == "wheel" ? 50 : 20)
+                    let data: Data
+                    switch mode {
+                    case "wheel":
+                        let batches = fixture.batches
+                        fixture.sendInput(start)
+                        try await until { fixture.batches > batches }
+                        fixture.writeOutput(block)
+                        try await Task.sleep(for: .milliseconds(4))
+                        data = block + block + title(marker) + finish
+                    case "follow":
+                        data = start + row + title(marker) + finish
+                    default:
+                        data = row + title(marker)
+                    }
+                    let sent = CACurrentMediaTime()
+                    fixture.writeOutput(data)
+                    try await until { fixture.title == marker }
+                    delays.append((titleTime - sent) * 1000)
+                    try await Task.sleep(until: deadline, clock: .continuous)
+                }
+                let gaps = zip(ticks.dropFirst(), ticks).map { ($0 - $1) * 1000 }
+                _ = try XCTUnwrap(gaps.last)
+                NSLog("REDRAWBENCH mode=%@ round=%d tail_p95_ms=%.2f tick_p95_ms=%.2f batches=%d",
+                      mode, round, p95(delays), p95(gaps), fixture.batches - before)
+            }
+        }
+        XCTAssertTrue(bridge.farFromBottom)
+        bridge.performAction("scroll_to_bottom")
+        try await until { !bridge.farFromBottom && bridge.scrollbackText().hasSuffix("row 23 中文") }
+    }
+
+    func testSplitRedrawSurvivesTabSwitch() async throws {
+        let fixture = TTYFixture()
+        defer { window?.isHidden = true }
+        let bridge = try await attach(fixture)
+        let start = Data("\u{1b}[?2026h\u{1b}[?25l".utf8)
+        let finish = Data("\u{1b}[?25h\u{1b}[?2026l".utf8)
+        // A redraw can cross a drain, a tab switch or both. The scheduling
+        // hint must never consume any bytes or hold a partial sequence.
+        fixture.writeOutput(start + Data("before ".utf8))
+        try await until { fixture.batches > 0 }
+        bridge.prepareForBackgroundOutput()
+        fixture.writeOutput(Data("hidden ".utf8))
+        fixture.writeOutput(finish + title("hidden"))
+        try await until { fixture.title == "hidden" }
+        window?.isHidden = true
+        _ = try await attach(fixture)
+        fixture.writeOutput(start + Data("after 中文".utf8))
+        for byte in finish { fixture.writeOutput(Data([byte])) }
+        fixture.writeOutput(title("complete"))
+        try await until { fixture.title == "complete" }
+        XCTAssertEqual(bridge.scrollbackText(), "before hidden after 中文")
+    }
+
     func testEcho() async throws {
         let fixture = TTYFixture()
         defer { window?.isHidden = true }

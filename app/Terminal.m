@@ -8,6 +8,7 @@
 #import "Terminal.h"
 #import "iSH-Swift.h"
 #import <QuartzCore/QuartzCore.h>
+#import <os/signpost.h>
 #import "DelayedUITask.h"
 #import "UserPreferences.h"
 #include "fs/devices.h"
@@ -33,6 +34,8 @@ typedef struct tty *tty_t;
     lock_t _dataLock;
     cond_t _dataConsumed;
     CFTimeInterval _lastPartialDrain;
+    CFTimeInterval _frameInterval; // Zero while the surface is hidden.
+    CFTimeInterval _lastSyncHint;
     NSMutableData *_pendingData;
     BOOL _destroyed;
     BOOL _hungUp; // Protected by @synchronized (self).
@@ -56,6 +59,9 @@ typedef struct tty *tty_t;
 
 // Batch small writes before submitting the raw bytes to Ghostty's parser.
 static char inputQueueKey;
+// Correlate the tty queues with input and display events in Instruments.
+// Never include terminal content in the trace.
+static os_log_t terminalLog;
 static const NSUInteger OutputBatch = 32 * 1024;
 static const NSUInteger OutputHighWater = 64 * 1024;
 static const CFTimeInterval OutputIdle = 2.0 / 60;
@@ -166,6 +172,9 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     };
     _ghostty.surfaceChanged = ^{
         [weakSelf surfaceChanged];
+    };
+    _ghostty.outputFrameRateChanged = ^(NSInteger rate) {
+        [weakSelf setOutputFrameRate:rate];
     };
     [_ghostty.output onResume:^{
         [weakSelf resumeOutput];
@@ -337,15 +346,30 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     }
 }
 
-// Called with _dataLock held. A full batch or an echo advances a pending
-// timer. Small writes in a stream share one wakeup per frame.
-- (void)scheduleDrainLocked:(BOOL)immediate {
+- (void)setOutputFrameRate:(NSInteger)rate {
+    lock(&_dataLock);
+    _frameInterval = rate > 0 ? 1.0 / rate : 0;
+    unlock(&_dataLock);
+}
+
+// A scheduling hint only. Codex 0.177.3 ends synchronized redraws with
+// these bytes, sometimes in a separate write. Ghostty still gets every
+// byte and is the only parser. All other writes keep their normal timer.
+static BOOL EndsSynchronizedUpdate(NSData *data) {
+    static const char end[] = "\033[?2026l";
+    const NSUInteger size = sizeof(end) - 1;
+    return data.length >= size && !memcmp((const char *)data.bytes + data.length - size, end, size);
+}
+
+// Called with _dataLock held. A full batch, an echo or a completed
+// redraw can advance a pending timer. Later writes never postpone it.
+- (void)scheduleDrainLockedAfter:(CFTimeInterval)delay {
     if (!_output || !_pendingData.length || _destroyed || _drainState == DrainImmediate)
         return;
-    if (_drainState == DrainDelayed && !immediate)
+    if (_drainState == DrainDelayed && delay > 0)
         return;
-    _drainState = immediate ? DrainImmediate : DrainDelayed;
-    dispatch_time_t deadline = immediate ? DISPATCH_TIME_NOW : dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 60);
+    _drainState = delay > 0 ? DrainDelayed : DrainImmediate;
+    dispatch_time_t deadline = delay > 0 ? dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)) : DISPATCH_TIME_NOW;
     dispatch_source_set_timer(_drainTimer, deadline, DISPATCH_TIME_FOREVER, 0);
 }
 
@@ -370,11 +394,28 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
             [self prepareBackgroundOutput];
         });
     }
-    if (!before || _awaitingEcho || (before < OutputBatch && _pendingData.length >= OutputBatch)) {
-        BOOL urgent = _awaitingEcho || _pendingData.length >= OutputBatch ||
-                CACurrentMediaTime() - _lastPartialDrain >= OutputIdle;
+    BOOL full = before < OutputBatch && _pendingData.length >= OutputBatch;
+    BOOL syncEnd = _frameInterval > 0 && _drainState != DrainImmediate && len > 0 &&
+            ((const char *)buf)[len - 1] == 'l' && EndsSynchronizedUpdate(_pendingData);
+    if (!before || _awaitingEcho || full || syncEnd) {
+        CFTimeInterval now = CACurrentMediaTime();
+        CFTimeInterval elapsed = now - _lastPartialDrain;
+        // Charge the gap between writes to the frame budget. Hidden tabs
+        // keep the original batching policy. Allow at most one sync hint
+        // per frame to advance the tail of a split redraw.
+        CFTimeInterval delay = _frameInterval > 0 ? _frameInterval - elapsed :
+                (elapsed >= OutputIdle ? 0 : 1.0 / 60);
+        if (syncEnd && now - _lastSyncHint >= _frameInterval) {
+            _lastSyncHint = now;
+            delay = 0;
+        }
+        if (_awaitingEcho || full)
+            delay = 0;
+        if (os_signpost_enabled(terminalLog))
+            os_signpost_event_emit(terminalLog, os_signpost_id_make_with_id(terminalLog, self), "TTY output",
+                    "bytes=%lu echo=%d sync=%d", (unsigned long)_pendingData.length, _awaitingEcho, syncEnd);
         _awaitingEcho = NO;
-        [self scheduleDrainLocked:urgent];
+        [self scheduleDrainLockedAfter:delay];
     }
     unlock(&_dataLock);
     return len;
@@ -401,13 +442,13 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     GhosttyOutput *output = _ghostty.attachedOutput;
     lock(&_dataLock);
     _output = output;
-    [self scheduleDrainLocked:YES];
+    [self scheduleDrainLockedAfter:0];
     unlock(&_dataLock);
 }
 
 - (void)resumeOutput {
     lock(&_dataLock);
-    [self scheduleDrainLocked:YES];
+    [self scheduleDrainLockedAfter:0];
     unlock(&_dataLock);
 }
 
@@ -427,6 +468,9 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     notify(&_dataConsumed);
     unlock(&_dataLock);
     self.outputCount++;
+    if (os_signpost_enabled(terminalLog))
+        os_signpost_event_emit(terminalLog, os_signpost_id_make_with_id(terminalLog, self), "Ghostty submit",
+                "bytes=%lu", (unsigned long)data.length);
     [output receive:data];
 }
 
@@ -434,6 +478,9 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 // hold the output buffer lock while entering the line discipline: it can
 // echo synchronously through ios_tty_write.
 - (void)sendInputBytes:(NSData *)input {
+    if (os_signpost_enabled(terminalLog) && NSThread.isMainThread)
+        os_signpost_event_emit(terminalLog, os_signpost_id_make_with_id(terminalLog, self), "Terminal input",
+                "mouseCaptured=%d", _ghostty.mouseCaptured);
     NSData *bytes = [input copy];
     dispatch_async(_inputQueue, ^{
         @synchronized (self) {
@@ -446,6 +493,8 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         lock(&self->_dataLock);
         self->_awaitingEcho = YES;
         unlock(&self->_dataLock);
+        if (os_signpost_enabled(terminalLog))
+            os_signpost_event_emit(terminalLog, os_signpost_id_make_with_id(terminalLog, self), "TTY input");
         tty_input(tty, bytes.bytes, bytes.length, false);
         [self releaseTty:tty];
     });
@@ -598,6 +647,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 
 + (void)initialize {
     if (self == Terminal.class) {
+        terminalLog = os_log_create("app.ish", OS_LOG_CATEGORY_DYNAMIC_TRACING);
         terminals = [NSMapTable strongToWeakObjectsMapTable];
         terminalsByUUID = [NSMapTable strongToWeakObjectsMapTable];
         NSArray<NSNumber *> *size = [NSUserDefaults.standardUserDefaults arrayForKey:kLastWinsizeKey];

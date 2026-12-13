@@ -109,3 +109,139 @@ Apple M4，Xcode 27.2，iPhone 17 模拟器，iOS 27.2，Release。基线为 `68
 输入后的下一批输出会提前提交。在 40 次模拟回显的负载下，提交批次增加约 28%，回显少等了约 18 毫秒。持续吞吐量的中位数提高约 12%。显示回调间隔几乎相同，尚无法判断真机上的滚动流畅度和耗电变化。
 
 早期只测短突发和连续输出时，五轮突发耗时的中位数曾从 7.90 ms 增至 11.80 ms。加入长写入并交换测试顺序后没有复现该方向的变化。不同负载下的短突发计时波动较大，不宜单独作为性能结论。
+
+## 2026-12-13 输出积压与滚屏
+
+保留 iSH 当前的 256 KiB 高水位和 64 KiB 低水位。[Swipterm 的终端会话](https://github.com/swipt-automation/Swipterm/blob/bf2cbe1f34ac318cd84d72fb3ef45552f42b7a13/Swipterm/Terminal/TerminalSession.swift#L51-L62)采用 4 MiB 和 1 MiB，在收到积压通知时暂停向 Ghostty 送数据。这里仅替换 iSH 的两个水位，仍使用 iSH 的 TTY、批处理和唤醒逻辑。结果只说明调整 iSH 参数的影响。
+
+Apple M4，Xcode 27.2，iPhone 17 模拟器，iOS 27.2，Release。应用代码取自 `df7c76c3`。每种负载按原值、大缓冲、大缓冲、原值的顺序独立启动四次，每次五轮。下表取每种配置十轮的中位数，P95 在每轮内先算。显示间隔是主线程 `CADisplayLink` 的回调间隔，回显计时到标题回调。两者都不能直接代表真机画面呈现时间。
+
+| 负载 | 指标 | 256 KiB / 64 KiB | 4 MiB / 1 MiB |
+| --- | --- | ---: | ---: |
+| [常规测试](runs-2026-12-13.csv) | 周期输出中模拟回显 P95 | 0.105 ms | 0.180 ms |
+| | 周期输出中显示回调间隔 P95 | 18.125 ms | 18.460 ms |
+| | 持续吞吐量 | 236.275 MiB/s | 245.845 MiB/s |
+| [满速输出并输入](backlog-2026-12-13.csv) | 模拟回显 P95 | 1.545 ms | 54.205 ms |
+| | 显示回调间隔 P95 | 17.715 ms | 128.460 ms |
+| | 每轮最长显示回调间隔 | 18.085 ms | 264.470 ms |
+| | 同时输入时的吞吐量 | 321.950 MiB/s | 350.385 MiB/s |
+
+`testBacklogBenchmark` 在后台不停写入十行一组的中文和 ANSI 文本，用完整行避免在多字节字符或控制序列中插入回显。主线程按常规测试的间隔发出 40 次输入，每次等回显确认后再继续。最后停止写入，用标题确认队列已排空。吞吐量按这段时间内产生的文本字节计算。两种测试的分块和运行时长不同，吞吐量只在同一行内比较。
+
+`full` 只统计发起输入前 `acceptsOutput` 为假的次数。Ghostty 取出一批数据后才开始解析，主线程也可能延后执行，采样时未到高水位不能说明整个过程没有积压。大缓冲组十轮的回显 P95 最低为 21.92 ms，原值组最高为 2.17 ms。正序和反序的结果方向一致。常规测试的吞吐量在各轮之间波动较大。
+
+按当前水位运行完整模拟器回归，31 项单元测试和 2 项界面测试全部通过。在仓库根目录执行以下命令复跑水位对照，测试源需要包含 `testBacklogBenchmark`。
+
+```sh
+set -eu
+work=$(mktemp -d)
+git archive df7c76c3 app/Terminal.h app/Terminal.m app/GhosttyBridge.swift | tar -x -C "$work"
+cp -R "$work/app" "$work/large"
+sed 's/private static let limit = 256 \* 1024/private static let limit = 4 * 1024 * 1024/' \
+    "$work/app/GhosttyBridge.swift" > "$work/large/GhosttyBridge.swift"
+grep 'let limit = 4 ' "$work/large/GhosttyBridge.swift"
+for test in testStreamBenchmark testBacklogBenchmark; do
+    session=0
+    for variant in app large large app; do
+        session=$((session + 1))
+        log="$work/$test-$session-$variant.log"
+        ISH_TERMINAL_SOURCE="$work/$variant" tests/terminal/run.sh "$UDID" -configuration Release \
+            -derivedDataPath "$work/derived" "-only-testing:GhosttyTests/TerminalIOTests/$test" > "$log" 2>&1
+        grep -E 'TTYBENCH|BACKLOGBENCH|TEST SUCCEEDED' "$log"
+    done
+done
+```
+
+### Codex 伪终端流量
+
+Apple M1 Ultra，macOS 15.6.1，iSH ARM64 CLI，PIC JIT，Codex 0.177.3，120 × 40 伪终端。使用[录制用的本地模拟服务](../../benchmark/aojit/guest/llm/mock_llm.py)。表内均为伪终端读到的字节数。每个方向发送 12 次滚轮事件，间隔 50 ms，再等待一秒内没有新输出。各阶段按脚本观察到的时间划分，第一段包含启动和工具调用，最后一列还计入退出过程。
+
+| 轮次 | 启动到读到 Tests passed | 向上滚动 | 向下滚动 | 全程 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 19,149 | 40,065 | 38,518 | 102,730 |
+| 2 | 20,802 | 38,134 | 38,518 | 102,452 |
+| 3 | 17,749 | 38,134 | 38,518 | 99,266 |
+
+三次完整交互的输出都小于 256 KiB。在这组样本中，Codex 接收滚轮事件后会重绘。真机应单独测手势到客体收到滚轮、客体写回到 Ghostty 处理、处理到画面更新三个阶段，并与普通 Shell 回看历史对照。这里没有运行 UIKit，不能用流量推算实际掉帧。
+
+在 Mac 上使用[装有 Codex 的 AOJIT 测试根目录](../../benchmark/aojit/README.md)复跑。下列命令同时复测滚动流量和分段时间。
+
+```sh
+set -eu
+work=$(mktemp -d)
+echo 'session,step,reads,bytes,first_us,last_us,span_us' > "$work/wheel.csv"
+for run in 1 2 3; do
+    ISH_JIT=1 ISH_JIT_PIC=1 gtimeout 100 build-jit/ish -f "$AOT_ROOT" /bin/sh -ec '
+        . /tmp/aojit/codex/setup.sh
+        "$codex" --version >&2
+        SCREEN_TIMEOUT=45 python3 -c "$1" "$codex" "$2"
+        grep -Fx "limit = 20" app.py >&2
+    ' sh "$(cat tests/terminal/codex-scroll.py)" "$run" >> "$work/wheel.csv"
+done
+```
+
+## 2026-12-13 分段重绘和提交延迟
+
+[滚轮采样脚本](codex-scroll.py)另跑三次。[72 个滚轮事件](wheel-2026-12-13.csv)中，从发送事件到读到首批输出的中位数为 7.46 ms，到下一次输入前最后一批输出为 12.09 ms。每个事件对应 2 至 6 次读取，中位数 3 次。首末两次读取的间隔中位数为 4.64 ms。这里按输入划分观察窗口，程序可能同时发出标题或状态更新。伪终端的读取边界与应用收到的 TTY 写入边界可能不同。
+
+Codex 0.177.3 滚动时，读到过以 `1b5b3f32303236681b5b3f32356c` 开头的 14 字节片段，随后约 1 KiB 和 2 KiB。完整重绘末尾见 `1b5b3f3235681b5b3f323032366c`，也单独读到过最后 8 字节 `1b5b3f323032366c`。旧版可能只提前提交开头，后续片段又要等一轮定时器。
+
+新版按上次小批提交时间计算还需等待多久。可见标签积压的数据以这 8 字节结尾时，可提前提交，每个目标刷新间隔最多使用一次该提示。匹配只影响调度，字节按原顺序交给 Ghostty，不依赖后续标记才能继续。普通输入回显和满批仍可立即提交，后台沿用旧策略。目标间隔取屏幕支持的最高刷新率，最高 120 Hz，低电量模式上限 60 Hz。实际显示节奏交给系统和 Ghostty 管理。
+
+### 模拟器对照
+
+Apple M4，iPhone 17 模拟器，iOS 27.2，Release。按旧版、直接提交、新版、新版、直接提交、旧版的顺序测试。[重绘记录](redraw-2026-12-13.csv)每组每种场景有 6 轮，每轮 24 次。表中是每轮 P95 的中位数，从写入末段到主线程收到标题回调。计时标记放在同步更新结束序列前，未改变待提交数据的后缀。
+
+| 场景 | 旧版 | 直接提交 | 新版 |
+| --- | ---: | ---: | ---: |
+| 跟随输出，每 20 ms 一次完整更新 | 18.715 ms | 0.185 ms | 0.190 ms |
+| 模拟滚轮重绘，每 50 ms 一次分段更新 | 13.960 ms | 0.170 ms | 0.180 ms |
+| 回看 Shell 历史期间追加文本，每 20 ms 一行 | 18.580 ms | 0.180 ms | 0.180 ms |
+| 每轮滚轮重绘提交批次 | 48 | 72 | 48 |
+
+模拟滚轮测试通过 TTY 回显首段，等待提交后写第二段，约 4 ms 后写入末段。没有把客体计算时间算进末段等待。回看测试固定在历史顶部，最后确认位置保持、回到底部能读到新增文本。新版刚进入回看时，两次首轮 P95 分别为 11.62 和 10.84 ms。滚轮测试中主线程显示回调间隔 P95 从 18.385 变为 18.320 ms。这里只能确认交给 Ghostty 的等待缩短，真实触摸到上屏的延迟仍待测量。
+
+[连续输出记录](cadence-2026-12-13.csv)从第 3 次启动开始采集。每轮 400 次小写入和 40 次模拟回显，旧版、直接提交、新版分别测 5、5、10 轮，提交批次数中位数分别为 99、438、110。新版回显 P95 中位数 0.20 ms，与旧版相同。
+
+第 7 至 10 次启动只在临时副本中把屏幕上限固定为 60、120、120、60 Hz。两档各 10 轮，提交批次数中位数为 110 和 186，持续吞吐量为 232.25 和 226.91 MiB/s。两档下模拟滚轮每轮仍是 48 批。强制设置只改变了输出队列的调度，未改变模拟器显示刷新率，提交批次也不能直接换算成耗电量。
+
+复跑时，在仓库根目录使用同一套测试和同一台模拟器。
+
+```sh
+set -eu
+work=$(mktemp -d)
+git archive df7c76c3 app/Terminal.h app/Terminal.m app/GhosttyBridge.swift | tar -x -C "$work"
+cp -R "$work/app" "$work/direct"
+sed 's/BOOL urgent = _awaitingEcho/BOOL urgent = YES || _awaitingEcho/' \
+    "$work/app/Terminal.m" > "$work/direct/Terminal.m"
+for variant in updated force60 force120; do
+    mkdir "$work/$variant"
+    cp app/Terminal.[hm] app/GhosttyBridge.swift "$work/$variant/"
+done
+for rate in 60 120; do
+    sed "s/min(limit, scene.screen.maximumFramesPerSecond)/min(limit, $rate)/" \
+        app/GhosttyBridge.swift > "$work/force$rate/GhosttyBridge.swift"
+done
+session=0
+for variant in app direct updated updated direct app force60 force120 force120 force60; do
+    session=$((session + 1))
+    set -- -only-testing:GhosttyTests/TerminalIOTests/testRedrawBenchmark
+    if [ "$session" -ge 3 ]; then
+        set -- "$@" -only-testing:GhosttyTests/TerminalIOTests/testStreamBenchmark
+    fi
+    log="$work/$session-$variant.log"
+    ISH_TERMINAL_SOURCE="$work/$variant" tests/terminal/run.sh "$UDID" -configuration Release \
+        -derivedDataPath "$work/derived" "$@" > "$log" 2>&1
+    grep -E 'REDRAWBENCH|TTYBENCH|TEST SUCCEEDED' "$log"
+done
+```
+
+### 真机验证
+
+模拟器完整回归通过 33 项单元测试和 2 项界面测试，包括中途换标签和逐字节写入更新结束序列。ARM64 无签名归档通过，并在归档中验证了 [iPhone 高刷新率许可](https://developer.apple.com/documentation/bundleresources/information-property-list/cadisableminimumframedurationonphone)。
+
+真机用 Instruments 同时采集输入事件、`app.ish` 的 `DynamicTracing` 标记和显示时间线。按终端标识分组，比较同一段 Codex 回复的自动跟随、手动上滑和普通 Shell 回看。分别记录正常与低电量模式下的帧间隔、长帧、CPU 时间和能耗。
+
+- `Terminal input` 记录应用向客体转发输入时的鼠标捕获状态。结合手势时间线区分滚轮、按键和终端自身应答。普通 Shell 本地滚动可没有客体输入。
+- `TTY input` 是输入队列即将进入行规程的时间。`TTY output` 记录准备调度的批次字节数、是否等待回显和同步结束提示，`Ghostty submit` 表示即将提交给 Ghostty。标记中不包含输入输出内容。
+- 提交后仍有解析和绘制开销。结合实际呈现时间核对卡顿发生在哪一段。连续输入与输出可能合并，不能按相邻两条标记假设一一对应。

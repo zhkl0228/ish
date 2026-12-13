@@ -187,6 +187,8 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     public var notice: ((String) -> Void)?
     public private(set) lazy var output = GhosttyOutput(session: session, bridge: self)
     public var surfaceChanged: (() -> Void)?
+    public var outputFrameRateChanged: ((Int) -> Void)?
+    private var visible = false
     public var openURL: ((String) -> Void)?
     public var requestKeyboard: ((CGFloat) -> Void)? {
         didSet { terminal.requestKeyboard = requestKeyboard }
@@ -212,6 +214,11 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
         controller = TerminalController(theme: TerminalTheme(), terminalConfiguration: Self.configuration(style))
         super.init()
         terminal.overrideUserInterfaceStyle = Self.appearance(style)
+        let center = NotificationCenter.default
+        for name in [UIScene.didActivateNotification, UIScene.didEnterBackgroundNotification,
+                     Notification.Name.NSProcessInfoPowerStateDidChange] {
+            center.addObserver(self, selector: #selector(refreshOutputRate(_:)), name: name, object: nil)
+        }
         terminal.delegate = self
         terminal.configuration = TerminalSurfaceOptions(backend: .inMemory(session), scrollBehavior: .restsAnywhere)
         terminal.controller = controller
@@ -233,7 +240,7 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
 
     public func prepareForBackgroundOutput() {
         guard backgroundWindow == nil else { return }
-        terminal.setSurfaceVisible(false)
+        setVisible(false)
         guard let scene = terminal.window?.windowScene ??
                 UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
             terminal.removeFromSuperview()
@@ -275,7 +282,10 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     }
 
     public func terminalDidAttachSurface(_ surface: TerminalSurface) {
-        DispatchQueue.main.async { [weak self] in self?.surfaceChanged?() }
+        DispatchQueue.main.async { [weak self] in
+            self?.updateOutputRate()
+            self?.surfaceChanged?()
+        }
     }
 
     public func terminalDidDetachSurface() {
@@ -284,7 +294,25 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
 
     public func setVisible(_ visible: Bool) {
         if visible { backgroundWindow = nil }
+        self.visible = visible
         terminal.setSurfaceVisible(visible)
+        updateOutputRate()
+    }
+
+    // Power notifications may arrive off the main thread. Keep all access
+    // to the scene and screen here, away from the tty's output queue.
+    @objc nonisolated private func refreshOutputRate(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in self?.updateOutputRate() }
+    }
+
+    private func updateOutputRate() {
+        guard visible, let scene = terminal.window?.windowScene, scene.activationState == .foregroundActive else {
+            outputFrameRateChanged?(0)
+            return
+        }
+        // Ghostty already runs its own display link at up to 120 Hz.
+        let limit = ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : 120
+        outputFrameRateChanged?(min(limit, scene.screen.maximumFramesPerSecond))
     }
 
     private func resized(_ size: InMemoryTerminalViewport) {

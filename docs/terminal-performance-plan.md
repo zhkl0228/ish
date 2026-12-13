@@ -51,7 +51,18 @@
 
 每两分钟采样，切换前后台时补采。退出时结算剩余 CPU 时间，包含两次采样之间就退出的短命令。把退出线程的 CPU 时间和 I/O 一起转到进程，避免和正在运行的线程重复计算。详见[统计口径、测试和开销](../tests/terminal/README.md#进程的-cpu-时间和能耗)。
 
-候选交互改进还包括短查询延迟搜索、搜索历史、中文组合输入和外接键盘协作。根据第一步的测量决定搜索优化的优先级。
+## 第六步之后的性能排查顺序
+
+2026-12-13 对照 Swipterm 和 SwiptermKit 的固定版本，优先改善 Codex 交互。
+
+1. **分开测量跟随输出、Shell 回看和 Codex 滚动。已完成模拟器和 Mac 验证，待真机测量。** [Swipterm](https://github.com/swipt-automation/Swipterm/blob/bf2cbe1f34ac318cd84d72fb3ef45552f42b7a13/Swipterm/Terminal/TerminalSession.swift#L151-L169)在后台持续读取伪终端，积压时暂停提交。iSH 保留 256 KiB / 64 KiB 水位，按屏幕上限和低电量状态安排前台小批次，让完整同步重绘提前提交。隐藏标签保留原策略。模拟滚轮重绘末段到标题回调的 P95 中位数从 13.96 ms 降到 0.18 ms，每轮仍提交 48 批。连续输出的批次数有所增加。详见[72 次滚轮采样和三组对照](../tests/terminal/README.md#2026-12-13-分段重绘和提交延迟)。[真机验证](../tests/terminal/README.md#真机验证)要对齐手势、TTY 和实际显示时间，并比较高刷下的耗电。
+2. **减少多标签时的主线程查询。** [Swipterm 的标题和目录更新](https://github.com/swipt-automation/Swipterm/blob/bf2cbe1f34ac318cd84d72fb3ef45552f42b7a13/Swipterm/Terminal/TerminalExtras.swift#L39-L82)由终端事件驱动。iSH 隐藏的标签已暂停绘制，但[会话列表](../app/TerminalSession.m#L428-L451)每秒仍逐个刷新，标题和程序状态事件也触发刷新。先比较 1、4、8 个标签下主线程等待进程锁、取工作目录和更新标题的耗时。再试合并重复查询，对没有报告状态的 Shell 保留轮询，核对前台任务结束、通知和实时活动。
+3. **统计无 JIT 时的间接跳转。** [SwiptermKit](https://github.com/swipt-automation/SwiptermKit/blob/12384d711b95fce50da5ec43acba78e3be45c0b6/VMM/cpu/cpu_fast_arm64.S#L1009-L1016)在汇编中查找目标页。iSH 的 [JIT](../asbestos/guest-arm64/jit.c#L3191-L3219)已查每线程块缓存，[解释器](../asbestos/guest-arm64/gadgets-aarch64/control.S#L116-L181)的 `BR` 和 `BLR` 仍回到主循环。[Node 记录](../benchmark/jit-thresholds/trace-2026-12-12.csv)中约 6058 万次调度仅 28.8 万次块缓存未命中，尚未区分跳转类型。参考[慢路径指令统计](https://github.com/swipt-automation/SwiptermKit/blob/12384d711b95fce50da5ec43acba78e3be45c0b6/VMM/cpu/cpu_exec.c#L183-L225)，先按调度原因统计次数和命中率，再决定是否在解释器复用块缓存。需要覆盖页面失效、重映射、信号和线程唤醒。
+4. **按文件类型统计向量 I/O 的复制成本。** [SwiptermKit 块设备](https://github.com/swipt-automation/SwiptermKit/blob/12384d711b95fce50da5ec43acba78e3be45c0b6/VMM/virtio/virtio_blk.c#L131-L153)将多个片段交给宿主 `preadv`、`pwritev`。[iSH](../kernel/fs.c#L348-L445)读写向量时会分配或复用连续缓冲区，再逐段复制。先在 Git、ripgrep 编译和 Codex 中按大小统计分配次数和复制量。若普通文件占比高，再验证减少中转复制的可行性，覆盖短读写、并发解除映射和写时复制。
+
+[两种水位的 40 轮对照](../tests/terminal/README.md#2026-12-13-输出积压与滚屏)显示，移植 Swipterm 的 4 MiB / 1 MiB 水位后，iSH 在满速输出时的模拟回显 P95 中位数从 1.545 ms 增至 54.205 ms。保留 256 KiB / 64 KiB。已有 512 MiB 代码区的 Codex 样本也未触发 JIT 回收，暂不继续调回收阈值。
+
+候选交互改进还包括[延迟短查询](https://github.com/swipt-automation/Swipterm/blob/bf2cbe1f34ac318cd84d72fb3ef45552f42b7a13/Swipterm/Terminal/TerminalSearch.swift#L303-L332)、搜索历史、中文组合输入和外接键盘协作。可单独测量长滚动历史中的搜索开销。
 
 ## 对照资料
 
