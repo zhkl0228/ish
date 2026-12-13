@@ -175,6 +175,11 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     public var requestPaste: (() -> Void)? {
         didSet { terminal.requestPaste = requestPaste }
     }
+    // Terminal replies also go through input. Only explicit keyboard or
+    // paste actions should cancel a pending quick session command.
+    public var willSendUserInput: (() -> Void)? {
+        didSet { transfers.willSendUserInput = willSendUserInput }
+    }
     public var input: ((Data) -> Void)?
     public var resize: (([NSNumber]) -> Void)?
     public var programStatus: ((String, Data) -> Void)?
@@ -367,6 +372,7 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
         case UInt8(ascii: "D"): key = .arrowLeft
         default: preconditionFailure("Unknown cursor key \(direction)")
         }
+        willSendUserInput?()
         terminal.sendKey(key, modifiers: TerminalInputModifiers(from: modifiers))
     }
 
@@ -392,10 +398,12 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
             default: break
             }
         }
+        willSendUserInput?()
         return terminal.sendKey(key, modifiers: TerminalInputModifiers(from: modifiers))
     }
 
     public func setComposition(_ text: String) {
+        if !text.isEmpty { willSendUserInput?() }
         terminal.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
     }
 
@@ -406,6 +414,7 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     }
 
     public func paste(_ text: String) {
+        willSendUserInput?()
         terminal.paste(text: text)
     }
 

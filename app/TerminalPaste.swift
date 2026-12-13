@@ -109,6 +109,7 @@ public final class TerminalPaste: NSObject, UIDropInteractionDelegate {
         }
     }
 
+    var willSendUserInput: (() -> Void)?
     public var foregroundGroup: (() -> Int32)?
     public var failed: ((String) -> Void)?
     private weak var view: UITerminalView?
@@ -210,6 +211,7 @@ public final class TerminalPaste: NSObject, UIDropInteractionDelegate {
     @discardableResult
     func receive(_ providers: [NSItemProvider]) -> Bool {
         guard !providers.isEmpty else { return false }
+        willSendUserInput?()
         cancel()
         let sources = providers.compactMap(Source.source)
         guard sources.count == providers.count, let root = Self.mountedDirectory else {

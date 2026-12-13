@@ -102,6 +102,8 @@ typedef NS_ENUM(NSInteger, TerminalSessionState) {
 // Whether a shell, rather than a job like vim or ssh, owns the terminal: typed
 // text goes to a prompt.
 @property (readonly) BOOL shellIsForeground;
+// Check the shell and read its directory from the same foreground task.
+@property (readonly, nullable) NSString *foregroundShellDirectory;
 // The programs of the job that owns the terminal when the shell does not
 // (claude, top, a script): what closing the tab ends, as the hangup goes to
 // them. Empty while the shell owns it.
@@ -126,7 +128,7 @@ extern NSString *const TerminalSessionNotificationUUIDKey;
 // Starts the configured launch command in a new pseudo terminal. Returns nil
 // and sets *error (a negative errno) on failure. Main thread only.
 - (nullable TerminalSession *)startSessionWithError:(int *_Nullable)error;
-// The same, for a tab restored when the app starts again: its shell goes back
+// Restored tabs and quick sessions ask the login shell to change
 // to directory (nil: home, as any shell), through /ish/session/<pts>, which
 // /etc/profile.d/ish-session.sh reads.
 - (nullable TerminalSession *)startSessionInDirectory:(nullable NSString *)directory

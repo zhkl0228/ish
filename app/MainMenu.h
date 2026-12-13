@@ -17,6 +17,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)buildWithBuilder:(id<UIMenuBuilder>)builder;
 // The same commands as one menu, for a touch surface such as the tab strip's ⋯ button.
 + (UIMenu *)commandsMenu;
+// Also shown inline when holding the tab strip's + button.
++ (UIDeferredMenuElement *)quickSessions;
 
 @end
 

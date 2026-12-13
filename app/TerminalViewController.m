@@ -7,6 +7,7 @@
 
 #import <GameController/GameController.h>
 #import "TerminalViewController.h"
+#import "iSH-Swift.h"
 #import "AppDelegate.h"
 #import "TerminalView.h"
 #import "TerminalSession.h"
@@ -673,13 +674,19 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
 // Opens a shell in a new tab at the given position and selects it. Returns nil (after
 // telling the user) if the shell could not be started.
 - (TerminalSession *)startNewSessionAtIndex:(NSUInteger)index {
+    return [self startNewSessionAtIndex:index directory:nil title:nil];
+}
+
+- (TerminalSession *)startNewSessionAtIndex:(NSUInteger)index directory:(NSString *)directory title:(NSString *)title {
     int err = 0;
-    TerminalSession *session = [TerminalSessionStore.shared startSessionWithError:&err];
+    TerminalSession *session = [TerminalSessionStore.shared startSessionInDirectory:directory error:&err];
     if (session == nil) {
         [self showMessage:@"could not start session"
                  subtitle:[NSString stringWithFormat:@"error code %d", err]];
         return nil;
     }
+    if (title != nil)
+        session.title = title;
     [self.tabs insertObject:session atIndex:MIN(index, self.tabs.count)];
     self.selectedSession = session;
     return session;
@@ -2132,6 +2139,60 @@ static NSString *ShellQuoted(NSString *string) {
 
 - (void)newTab:(id)sender {
     [self startNewSession];
+}
+
+- (void)addQuickSession:(id)sender {
+    TerminalSession *tab = self.selectedSession;
+    UIAlertController *editor = [QuickSessionStore.shared editorForSession:nil directory:tab.currentDirectory title:tab.title];
+    [self presentViewController:editor animated:YES completion:nil];
+}
+
+- (void)editQuickSession:(UICommand *)sender {
+    QuickSession *quick = [QuickSessionStore.shared sessionWithIdentifier:sender.propertyList];
+    if (quick == nil)
+        return;
+    UIAlertController *editor = [QuickSessionStore.shared editorForSession:quick directory:nil title:nil];
+    [self presentViewController:editor animated:YES completion:nil];
+}
+
+- (void)openQuickSession:(UICommand *)sender {
+    QuickSession *quick = [QuickSessionStore.shared sessionWithIdentifier:sender.propertyList];
+    if (quick == nil)
+        return;
+    // A mounted Files folder may need to wait for its file provider.
+    NSString *path = quick.directory;
+    __weak TerminalViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *directory = FsResolveDirectory(path);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if ([QuickSessionStore.shared sessionWithIdentifier:quick.identifier] != nil)
+                [weakSelf startQuickSession:quick inDirectory:directory];
+        });
+    });
+}
+
+- (void)startQuickSession:(QuickSession *)quick inDirectory:(NSString *)directory {
+    if (directory == nil) {
+        [self showMessage:@"Quick session directory unavailable" subtitle:quick.directory];
+        return;
+    }
+    TerminalSession *tab = [self startNewSessionAtIndex:self.tabs.count directory:directory title:quick.name];
+    if (tab == nil)
+        return;
+    // Only an explicit launch gets a command. Restored tabs keep just the
+    // title and their last working directory.
+    __weak TerminalViewController *weakSelf = self;
+    [quick startInDirectory:directory cancelled:^BOOL{
+        return tab.state != TerminalSessionStateRunning || tab.terminal.hasUserInput;
+    } shellDirectory:^NSString *{
+        return tab.foregroundShellDirectory;
+    } completion:^(NSData *input) {
+        if (input != nil)
+            [tab.terminal sendInput:input];
+        else
+            [weakSelf showMessage:@"Quick session command skipped"
+                         subtitle:[NSString stringWithFormat:@"No foreground shell in %@.", directory]];
+    }];
 }
 
 - (void)duplicateTab:(id)sender {

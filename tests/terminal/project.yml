@@ -19,6 +19,7 @@ targets:
       - Host.swift
       - GhosttyBridge.swift
       - TerminalPaste.swift
+      - QuickSession.swift
       - Terminal.m
       - DelayedUITask.m
       - TTYFixture.m
@@ -53,8 +54,11 @@ targets:
     sources:
       - GhosttyTests.swift
       - TerminalIOTests.swift
+      - QuickSessionTests.swift
+      - TerminalShellTests.m
     settings:
       base:
+        HEADER_SEARCH_PATHS: "$(inherited) $(ISH_ROOT)"
         SWIFT_OBJC_BRIDGING_HEADER: TTYFixture.h
     dependencies:
       - target: GhosttyHost

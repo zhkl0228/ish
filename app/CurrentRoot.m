@@ -148,13 +148,27 @@ static int apply_time_zone(NSString *name) {
     return err;
 }
 
-// Settings runs on the main thread, which has no guest task of its own.
+// App threads doing guest filesystem work have no task of their own.
 static struct task *use_init_task(void) {
     struct task *saved = current;
     lock(&pids_lock);
     current = pid_get_task(1);
     unlock(&pids_lock);
     return saved;
+}
+
+NSString *FsResolveDirectory(NSString *directory) {
+    struct task *saved = use_init_task();
+    char path[MAX_PATH];
+    struct statbuf stat;
+    NSString *resolved = nil;
+    if (current && path_normalize(AT_PWD, directory.UTF8String, path, N_SYMLINK_FOLLOW) == 0) {
+        const char *absolute = *path ? path : "/";
+        if (generic_statat(AT_PWD, absolute, &stat, true) == 0 && S_ISDIR(stat.mode))
+            resolved = [NSString stringWithUTF8String:absolute];
+    }
+    current = saved;
+    return resolved;
 }
 
 NSString *FsTimeZoneName(void) {

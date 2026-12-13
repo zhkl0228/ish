@@ -4,6 +4,7 @@
 //
 
 #import "MainMenu.h"
+#import "iSH-Swift.h"
 #import "Theme.h"
 #import "UserPreferences.h"
 #import "UIApplication+OpenURL.h"
@@ -15,6 +16,9 @@
 // for @selector, which warned of each (-Wundeclared-selector). Nothing
 // adopts it.
 @protocol MainMenuActions
+- (void)addQuickSession:(id)sender;
+- (void)editQuickSession:(id)sender;
+- (void)openQuickSession:(id)sender;
 - (void)addSavedCommand:(id)sender;
 - (void)clearScreen:(id)sender;
 - (void)clearScrollback:(id)sender;
@@ -123,6 +127,7 @@ static UIMenu *ShellMenu(void) {
         Group(@"shell.new", @[
             Key(@"New Tab", @"plus", @selector(newTab:), @"t", kCmd, nil),
             Cmd(@"Duplicate Tab", @"plus.square.on.square", @selector(duplicateTab:), nil),
+            Submenu(@"Quick Sessions", @"bookmark", @"quickSessions", @[MainMenu.quickSessions]),
         ]),
         Group(@"shell.manage", @[
             Key(@"Rename Tab…", @"pencil", @selector(renameCurrentTab:), @"i", kCmd, nil),
@@ -295,6 +300,28 @@ static UICommand *SettingsCommand(void) {
 #pragma mark - MainMenu
 
 @implementation MainMenu
+
++ (UIDeferredMenuElement *)quickSessions {
+    return [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
+        NSMutableArray *items = [NSMutableArray new];
+        NSMutableArray *edit = [NSMutableArray new];
+        for (QuickSession *session in QuickSessionStore.shared.all) {
+            UICommand *open = Cmd(session.name, session.command.length ? @"terminal" : @"folder",
+                                  @selector(openQuickSession:), session.identifier);
+            open.subtitle = session.directory;
+            [items addObject:open];
+            UICommand *change = Cmd(session.name, nil, @selector(editQuickSession:), session.identifier);
+            change.subtitle = session.directory;
+            [edit addObject:change];
+        }
+        NSMutableArray *manage = [NSMutableArray arrayWithObject:Cmd(@"Add Quick Session…", @"plus",
+                                                                    @selector(addQuickSession:), nil)];
+        if (edit.count)
+            [manage addObject:Submenu(@"Edit Quick Session…", @"pencil", @"quickSessions.edit", edit)];
+        [items addObject:Group(@"quickSessions.manage", manage)];
+        completion(items);
+    }];
+}
 
 + (void)buildWithBuilder:(id<UIMenuBuilder>)builder {
     // Stock menus that make no sense for a terminal. Their key equivalents would

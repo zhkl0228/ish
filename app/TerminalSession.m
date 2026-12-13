@@ -9,7 +9,7 @@
 #import "UserPreferences.h"
 #include <stdatomic.h>
 #include "kernel/init.h"
-#include "kernel/task.h"
+#include "TerminalShell.h"
 #include "kernel/calls.h"
 #include "fs/devices.h"
 #include "fs/path.h"
@@ -213,12 +213,17 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
     if (self.state != TerminalSessionStateRunning)
         return nil;
     int fg_group = self.terminal.foregroundProcessGroup;
-    if (fg_group == 0 || fg_group == self.terminal.sessionId)
+    int session = self.terminal.sessionId;
+    if (fg_group == 0 || fg_group == session)
         return nil;
     // The group's leader, else whichever of it is left (a pipeline's)
     lock(&pids_lock);
     struct task *leader = pid_get_task(fg_group);
-    NSString *program = leader != NULL && !leader->zombie ? [NSString stringWithUTF8String:leader->comm] : nil;
+    if (TerminalIsSessionShell(leader, session)) {
+        unlock(&pids_lock);
+        return nil;
+    }
+    NSString *program = leader != NULL ? [NSString stringWithUTF8String:leader->comm] : nil;
     unlock(&pids_lock);
     return program ?: self.foregroundJobPrograms.firstObject;
 }
@@ -330,16 +335,26 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 }
 
 - (NSString *)currentDirectory {
+    return [self directoryRequiringShell:NO];
+}
+
+- (NSString *)foregroundShellDirectory {
+    return [self directoryRequiringShell:YES];
+}
+
+- (NSString *)directoryRequiringShell:(BOOL)requireShell {
     if (self.state != TerminalSessionStateRunning)
         return nil;
     // login forks the shell, so the process that owns the terminal (the shell, or
     // a job it started from the same directory) is the one to ask; the session's
     // own process is login, whose directory never changes.
     int fg_group = self.terminal.foregroundProcessGroup;
+    int session = requireShell ? self.terminal.sessionId : 0;
     NSString *directory = nil;
     lock(&pids_lock);
     struct task *task = pid_get_task(fg_group != 0 ? fg_group : self.pid);
-    if (task != NULL && task->fs != NULL) {
+    if (task != NULL && task->fs != NULL &&
+            (!requireShell || (fg_group != 0 && TerminalIsSessionShell(task, session)))) {
         char path[MAX_PATH + 1];
         lock(&task->fs->lock);
         int err = generic_getpath(task->fs->pwd, path);
@@ -354,31 +369,19 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 - (BOOL)shellIsForeground {
     if (self.state != TerminalSessionStateRunning)
         return NO;
-    // The shell leads the session (login execs it there) and owns the terminal
-    // while the session's process group is the foreground one: a job has a
-    // group of its own, a script run by `sh` too. Until login has exec'd the
-    // shell the leader is login, whose terminal setup would throw typed text
-    // away: the leader's program tells.
     int fg_group = self.terminal.foregroundProcessGroup;
-    if (fg_group == 0 || fg_group != self.terminal.sessionId)
+    int session = self.terminal.sessionId;
+    if (fg_group == 0)
         return NO;
-    static NSSet<NSString *> *shells;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        shells = [NSSet setWithArray:@[@"sh", @"ash", @"bash", @"dash", @"zsh", @"fish", @"ksh", @"mksh", @"busybox"]];
-    });
     lock(&pids_lock);
-    struct task *task = pid_get_task(fg_group);
-    NSString *comm = task != NULL ? [NSString stringWithUTF8String:task->comm] : nil;
+    BOOL shell = TerminalIsSessionShell(pid_get_task(fg_group), session);
     unlock(&pids_lock);
-    return comm != nil && [shells containsObject:comm];
+    return shell;
 }
 
 - (NSArray<NSString *> *)foregroundJobPrograms {
     if (self.state != TerminalSessionStateRunning)
         return @[];
-    // The session's leader is the shell (login execs it), and its process
-    // group is the session's: any other group in the foreground is a job.
     int fg_group = self.terminal.foregroundProcessGroup;
     int session = self.terminal.sessionId;
     if (fg_group == 0 || fg_group == session)
@@ -386,7 +389,7 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
     NSMutableOrderedSet<NSString *> *programs = [NSMutableOrderedSet orderedSet];
     lock(&pids_lock);
     struct pid *pid = pid_get(fg_group);
-    if (pid != NULL) {
+    if (pid != NULL && !TerminalIsSessionShell(pid->task, session)) {
         struct tgroup *group;
         list_for_each_entry(&pid->pgroup, group, pgroup) {
             if (!group->leader->zombie)
@@ -503,7 +506,7 @@ static void wait_for_boot(void) {
 }
 
 // The directory a shell on the pts goes back to (/etc/profile.d/ish-session.sh):
-// written for a restored tab; one an earlier session there left removed, so
+// written for restored tabs and quick sessions. Remove any stale file so
 // that no other shell takes it. Returns a negative errno.
 static int set_start_directory(int pts, NSString *directory) {
     char path[64];
@@ -516,10 +519,13 @@ static int set_start_directory(int pts, NSString *directory) {
     struct fd *fd = generic_open(path, O_WRONLY_|O_CREAT_|O_TRUNC_, 0644);
     if (IS_ERR(fd))
         return (int) PTR_ERR(fd);
-    const char *dir = directory.fileSystemRepresentation;
-    ssize_t written = fd->ops->write(fd, dir, strlen(dir));
+    const char *dir = directory.UTF8String;
+    size_t length = strlen(dir);
+    ssize_t written = fd->ops->write(fd, dir, length);
     fd_close(fd);
-    return written < 0 ? (int) written : 0;
+    if (written < 0)
+        return (int) written;
+    return (size_t) written == length ? 0 : _EIO;
 }
 
 // Creates the pty and the process, leaving it ready for task_start. Returns a negative errno.

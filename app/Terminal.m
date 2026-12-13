@@ -44,6 +44,7 @@ typedef struct tty *tty_t;
     dispatch_queue_t _inputQueue;
 }
 @property (nonatomic) tty_t tty;
+@property (nonatomic, readwrite) BOOL hasUserInput;
 @property (atomic) NSUInteger outputCount;
 @property DelayedUITask *scrollToBottomTask;
 @property NSNumber *terminalsKey;
@@ -145,6 +146,9 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     UserPreferences *prefs = UserPreferences.shared;
     _ghostty = [[GhosttyBridge alloc] initWithStyle:[prefs terminalStyleWithPalette:prefs.palette]];
     __weak Terminal *weakSelf = self;
+    _ghostty.willSendUserInput = ^{
+        weakSelf.hasUserInput = YES;
+    };
     _ghostty.input = ^(NSData *bytes) {
         [weakSelf sendInputBytes:bytes];
     };
@@ -449,6 +453,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 
 // Mouse reports and terminal replies should leave the scroll position alone.
 - (void)sendInput:(NSData *)input {
+    _hasUserInput = YES;
     [self sendInputBytes:input];
     [self.scrollToBottomTask schedule];
 }

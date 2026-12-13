@@ -5,6 +5,7 @@
 
 #import <GameController/GameController.h>
 #import "TabBarView.h"
+#import "MainMenu.h"
 #import "Theme.h"
 
 // As tall as a finger needs, at least: a tab takes the touches in all of it
@@ -287,7 +288,7 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
         _addTabButton.translatesAutoresizingMaskIntoConstraints = NO;
         _addTabButton.pointerInteractionEnabled = YES;
         [_addTabButton addTarget:self action:@selector(newTabPressed:) forControlEvents:UIControlEventPrimaryActionTriggered];
-        // Held: a new tab, or one in the selected tab's directory
+        // Keep the primary tap for a plain new tab.
         _addTabButton.menu = [UIMenu menuWithChildren:@[
             [UIAction actionWithTitle:@"New Tab" image:[UIImage systemImageNamed:@"plus"] identifier:nil handler:^(UIAction *action) {
                 [weakSelf.delegate tabBarDidRequestNewTab:weakSelf];
@@ -297,6 +298,8 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
                 if (strongSelf != nil && strongSelf.selectedIndex < strongSelf.sessions.count)
                     [strongSelf.delegate tabBar:strongSelf didRequestDuplicateTabAtIndex:strongSelf.selectedIndex];
             }],
+            [UIMenu menuWithTitle:@"Quick Sessions" image:nil identifier:nil
+                          options:UIMenuOptionsDisplayInline children:@[MainMenu.quickSessions]],
         ]];
         [self addSubview:_addTabButton];
 

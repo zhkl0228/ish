@@ -22,6 +22,8 @@ struct tty;
 + (void)convertCommand:(NSArray<NSString *> *)command toArgs:(char *)argv limitSize:(size_t)maxSize;
 
 - (int)sendOutput:(const void *)buf length:(int)len;
+// A pending startup command yields to typing or pasting into its new tab.
+@property (nonatomic, readonly) BOOL hasUserInput;
 - (void)sendInput:(NSData *)input;
 // The surface applies the program's bracketed paste mode.
 - (void)pasteText:(NSString *)text;
@@ -42,9 +44,7 @@ struct tty;
 // signal it, e.g. to kill a job that ignores Ctrl+C.
 @property (readonly) int foregroundProcessGroup;
 - (void)sendSignalToForegroundJob:(int)signal;
-// The session the terminal is the controlling terminal of: its leader's pid,
-// and its process group while the shell, not a job, owns the terminal. 0 if
-// none.
+// The controlling session's leader (login or the shell), or 0 if none.
 @property (readonly) int sessionId;
 // The title a program set (OSC 0 or 2), and the process group that owned the
 // terminal then: the title is that job's (TerminalSession.displayTitle).

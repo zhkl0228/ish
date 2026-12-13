@@ -13,6 +13,8 @@ extern int fs_ish_version;
 extern int fs_ish_apk_version;
 
 void FsInitialize(void);
+// Resolves symlinks in an absolute guest path. Returns nil for a missing directory.
+NSString *_Nullable FsResolveDirectory(NSString *directory);
 NSString *_Nullable FsTimeZoneName(void);
 int FsSetTimeZone(NSString *name);
 bool FsIsManaged(void);

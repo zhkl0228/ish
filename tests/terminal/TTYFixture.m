@@ -86,6 +86,8 @@ ssize_t tty_input(struct tty *tty, const char *bytes, size_t size, bool blocking
     _tty->driver->ops->write(_tty, bytes.bytes, bytes.length, true);
 }
 - (void)sendInput:(NSData *)bytes { [_terminal sendInput:bytes]; }
+// Allow the benchmark to build against Terminal.h from before quick sessions.
+- (BOOL)hasUserInput { return [[_terminal valueForKey:@"hasUserInput"] boolValue]; }
 - (BOOL)lookupMatches {
     return [Terminal terminalWithType:_tty->type number:_tty->num] == _terminal;
 }

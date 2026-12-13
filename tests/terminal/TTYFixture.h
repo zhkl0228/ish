@@ -14,6 +14,7 @@ __attribute__((visibility("default")))
 @property (nonatomic, readonly, nullable) NSString *title NS_SWIFT_MAIN_ACTOR;
 - (void)writeOutput:(NSData *)bytes;
 - (void)sendInput:(NSData *)bytes NS_SWIFT_MAIN_ACTOR;
+@property (nonatomic, readonly) BOOL hasUserInput NS_SWIFT_MAIN_ACTOR;
 - (BOOL)lookupMatches NS_SWIFT_MAIN_ACTOR;
 - (void)hangup NS_SWIFT_MAIN_ACTOR;
 - (void)destroy NS_SWIFT_MAIN_ACTOR;

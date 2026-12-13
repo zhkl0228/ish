@@ -1,4 +1,4 @@
-import GhosttyHost
+@testable import GhosttyHost
 import UIKit
 import XCTest
 
@@ -45,6 +45,30 @@ final class TerminalIOTests: XCTestCase {
 
     private func p95(_ sample: [Double]) -> Double {
         sample.sorted()[Int(ceil(Double(sample.count) * 0.95)) - 1]
+    }
+
+    func testOnlyUserInputCancelsStartup() async throws {
+        let actions: [(TTYFixture, GhosttyBridge) -> Void] = [
+            { fixture, _ in fixture.sendInput(Data("a".utf8)) },
+            { _, bridge in bridge.setComposition("拼") },
+            { _, bridge in bridge.sendCursorKey(65, modifiers: []) },
+            { _, bridge in bridge.paste("pwd") },
+            { _, bridge in
+                let drops = bridge.view.interactions.compactMap { $0 as? UIDropInteraction }
+                let paste = drops.first?.delegate as? TerminalPaste
+                paste?.receive([NSItemProvider(object: "pwd" as NSString)])
+            },
+        ]
+        for action in actions {
+            let fixture = TTYFixture()
+            defer { window?.isHidden = true }
+            let bridge = try await attach(fixture)
+            fixture.writeOutput(Data("\u{1b}[c".utf8) + title("ready"))
+            try await until { fixture.title == "ready" }
+            XCTAssertFalse(fixture.hasUserInput)
+            action(fixture, bridge)
+            XCTAssertTrue(fixture.hasUserInput)
+        }
     }
 
     func testStreamBenchmark() async throws {

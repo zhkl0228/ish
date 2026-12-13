@@ -8,7 +8,7 @@
 | 2 | Mac 回归通过，待真机验证 | 缩小 JIT 回收粒度，按目标区域索引跨区跳转。 | 对照 128、32、16、8 MiB 区域的最长回收时间、等待时间、再编译量和内存占用。覆盖多线程运行和代码失效。 |
 | 3 | Mac 回归通过，待真机验证 | 分开设置首次编译和淘汰后的再次编译阈值。缩短 PIC 翻译表查询的持锁时间。统计无 JIT 慢路径，减少调度循环的检查和写入。 | 比较 Codex 的六档再编译阈值、Node 和 Git 的共享与独立读写 TLB。复跑[五项编译及文件基准](../benchmark/swipterm/README.md)，检查内置 rg 的 AOT 命中率。 |
 | 4 | 模拟器和 Codex CLI 通过，待真机验证 | 让 Codex 支持粘贴图片和拖入文件。 | 验证中文、空格、多文件、取消、临时文件清理和纯文本粘贴。 |
-| 5 | 待做 | 以工作目录和启动命令保存快捷会话。 | 验证一键进入项目、目录失效、手动开标签和会话恢复。 |
+| 5 | 模拟器和 Mac CLI 通过，待真机验证 | 以工作目录和启动命令保存快捷会话。 | 验证一键进入项目、目录失效、手动开标签和会话恢复。 |
 | 6 | 待做 | 记录前后台进程的 CPU 时间和能耗趋势。 | 核对采样开销和留存空间，区分实际测量值和估计值。 |
 
 ## 第一步进展
@@ -39,11 +39,18 @@
 
 [终端回归与 Codex 附件测试](../tests/terminal/README.md#图片粘贴与文件拖入)已通过。iOS 模拟器共 17 项测试，另在 Mac 上用真实 Codex 0.177.3 和本地模拟服务连续验证了 3 次双图粘贴。真机仍需核对从“照片”和“文件”跨应用拖入、大文件取消、首次粘贴授权和剪贴板面板。
 
+## 第五步进展
+
+2026-12-13 长按标签栏的「＋」或进入 Shell → Quick Sessions，可以保存项目目录和可选的单行启动命令。打开快捷会话会新建标签。目录失效时提示，前台 Shell 进入目标目录后才发送命令。普通新标签和应用恢复都不会运行快捷会话命令。
+
+[快捷会话验证](../tests/terminal/README.md#快捷会话)覆盖了保存和编辑、旧菜单失效、三种 Shell 的登录脚本和 Codex 项目目录。若用户已开始输入或粘贴，取消待执行的命令。修正了 BusyBox login 启动的 zsh 被误判为普通任务的问题，这也影响虚拟键盘上的 `a→`。真机还需核对长按菜单、外接键盘和恢复标签。
+
 候选交互改进还包括短查询延迟搜索、搜索历史、中文组合输入和外接键盘协作。根据第一步的测量决定搜索优化的优先级。
 
 ## 对照资料
 
 - [Swipterm 终端会话](https://github.com/swipt-automation/Swipterm/blob/bf2cbe1f34ac318cd84d72fb3ef45552f42b7a13/Swipterm/Terminal/TerminalSession.swift)
+- [Swipterm 快捷会话](https://github.com/swipt-automation/Swipterm/blob/bf2cbe1f34ac318cd84d72fb3ef45552f42b7a13/Swipterm/Terminal/TerminalShortcut.swift)
 - [SwiptermKit 分段回收和热点计数](https://github.com/swipt-automation/SwiptermKit/blob/12384d711b95fce50da5ec43acba78e3be45c0b6/VMM/cpu/cpu_jit.inc)
 - [iSH 同机基准](../benchmark/swipterm/results-2026-12-12.md)
 
