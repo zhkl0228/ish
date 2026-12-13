@@ -23,85 +23,43 @@ private final class GhosttyView: UITerminalView {
     #endif
 }
 
-@MainActor
+// A tty can submit data from its serial output queue without touching a
+// view. The lock also serializes direct writes from UI commands with the
+// stream scanner. Ghostty parses the data on its own session queue.
 @objcMembers
-public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, TerminalSurfaceBellDelegate,
-    TerminalSurfaceDesktopNotificationDelegate, TerminalSurfaceOpenURLDelegate,
-    TerminalSurfaceSearchDelegate, TerminalSurfaceScrollbarDelegate, TerminalSurfaceLifecycleDelegate {
-    private let terminal = GhosttyView(frame: .zero)
-    private let controller: TerminalController
-    private lazy var session = InMemoryTerminalSession(
-        write: { [weak self] bytes in
-            DispatchQueue.main.async { [weak self] in self?.deliverInput(bytes) }
-        },
-        resize: { [weak self] size in
-            DispatchQueue.main.async { [weak self] in self?.resized(size) }
-        },
-        suppressesPixelOnlyResizes: true
-    )
+public final class GhosttyOutput: NSObject {
+    private let session: InMemoryTerminalSession
+    private weak var bridge: GhosttyBridge?
+    private let lock = NSLock()
+    private var tracksCursor = false
+    private static let limit = 256 * 1024
 
-    public var view: UIView { terminal }
-    public var input: ((Data) -> Void)?
-    public var resize: (([NSNumber]) -> Void)?
-    public var programStatus: ((String, Data) -> Void)?
-    public var titleChanged: ((String) -> Void)?
-    public var notice: ((String) -> Void)?
-    public var outputReady: (() -> Void)?
-    public var openURL: ((String) -> Void)?
-    public var requestKeyboard: ((CGFloat) -> Void)? {
-        didSet { terminal.requestKeyboard = requestKeyboard }
+    fileprivate init(session: InMemoryTerminalSession, bridge: GhosttyBridge) {
+        self.session = session
+        self.bridge = bridge
     }
-    public var cursorMoved: (() -> Void)?
-    private var cursorCheckPending = false
-    public var findResults: ((Int, Int) -> Void)?
-    public var scrollChanged: ((Bool) -> Void)?
-    public private(set) var farFromBottom = false
-    public var cellSize: CGSize { cursorRect.size }
-    public var mouseCaptured: Bool { terminal.isMouseCaptured }
-    public private(set) var columns = 0
-    public private(set) var rows = 0
-    private var totalRows = 0
-    private var selectFirstMatch = false
-    private var searchCount = 0
-    private var searchIndex = -1
-    private static let outputLimit = 256 * 1024
 
-    public init(style: [String: Any]) {
-        // The package's default theme overrides explicit palette entries.
-        controller = TerminalController(theme: TerminalTheme(), terminalConfiguration: Self.configuration(style))
-        super.init()
-        terminal.overrideUserInterfaceStyle = Self.appearance(style)
-        terminal.delegate = self
-        terminal.configuration = TerminalSurfaceOptions(backend: .inMemory(session), scrollBehavior: .restsAnywhere)
-        terminal.controller = controller
-        for gesture in terminal.gestureRecognizers ?? [] where gesture is UIPinchGestureRecognizer {
-            gesture.isEnabled = false
+    public var acceptsOutput: Bool { session.pendingOutputByteCount < Self.limit }
+
+    // Called outside Ghostty's lock, on whichever queue drained the backlog.
+    public func onResume(_ callback: @escaping @Sendable () -> Void) {
+        session.setOutputBacklogHandler(highWater: Self.limit, lowWater: Self.limit / 4) { backlogged in
+            if !backlogged { callback() }
         }
-        session.setOutputBacklogHandler(highWater: Self.outputLimit, lowWater: Self.outputLimit / 4) {
-            [weak self] backlogged in
-            if !backlogged {
-                DispatchQueue.main.async { [weak self] in self?.outputReady?() }
+    }
+
+    fileprivate func trackCursor(_ enabled: Bool) {
+        lock.withLock { tracksCursor = enabled }
+    }
+
+    public func receive(_ data: Data) {
+        lock.withLock {
+            data.withUnsafeBytes(observeProgramStatus)
+            session.receive(data)
+            if tracksCursor {
+                DispatchQueue.main.async { [weak bridge] in bridge?.checkCursorAfterOutput() }
             }
         }
-    }
-
-    // Wait for the first surface before draining the tty. The session caps
-    // pre-attachment output and would discard the oldest bytes on overflow.
-    public var acceptsOutput: Bool {
-        terminal.surface != nil && session.pendingOutputByteCount < Self.outputLimit
-    }
-
-    // Give a login console or restored tab a surface before its first
-    // presentation if it has filled the tty buffer. The surface survives
-    // detachment and will be reused when the tab is shown.
-    public func prepareForBackgroundOutput() {
-        guard terminal.surface == nil, terminal.window == nil, terminal.superview == nil,
-              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
-        let host = UIWindow(windowScene: scene)
-        terminal.setSurfaceVisible(false)
-        terminal.frame = host.bounds
-        host.addSubview(terminal)
-        terminal.removeFromSuperview()
     }
 
     // The embedded runtime consumes OSC 7501 without forwarding it to
@@ -134,9 +92,14 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
             if escaped ? byte == 0x5c : byte == 0x07 {
                 let body = statusFrame.dropFirst(prefix.count).dropLast(escaped ? 2 : 1)
                 if body.elementsEqual("?".utf8) {
-                    input?(Data("\u{1b}]7501;?\u{1b}\\".utf8))
+                    DispatchQueue.main.async { [weak bridge] in
+                        bridge?.input?(Data("\u{1b}]7501;?\u{1b}\\".utf8))
+                    }
                 } else if let report = String(bytes: body, encoding: .utf8) {
-                    programStatus?(report, Data(statusFrame))
+                    let frame = Data(statusFrame)
+                    DispatchQueue.main.async { [weak bridge] in
+                        bridge?.programStatus?(report, frame)
+                    }
                 } else {
                     warnInvalidStatus("expected UTF-8")
                 }
@@ -156,16 +119,97 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
         let hex = statusFrame.map { String(format: "%02x", $0) }.joined()
         NSLog("Ignoring tty OSC 7501 metadata (%@), passing output to Ghostty: %@", reason, hex)
     }
+}
+
+@MainActor
+@objcMembers
+public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, TerminalSurfaceBellDelegate,
+    TerminalSurfaceDesktopNotificationDelegate, TerminalSurfaceOpenURLDelegate,
+    TerminalSurfaceSearchDelegate, TerminalSurfaceScrollbarDelegate, TerminalSurfaceLifecycleDelegate {
+    private let terminal = GhosttyView(frame: .zero)
+    private let controller: TerminalController
+    private lazy var session = InMemoryTerminalSession(
+        write: { [weak self] bytes in
+            DispatchQueue.main.async { [weak self] in self?.deliverInput(bytes) }
+        },
+        resize: { [weak self] size in
+            DispatchQueue.main.async { [weak self] in self?.resized(size) }
+        },
+        suppressesPixelOnlyResizes: true
+    )
+
+    public var view: UIView { terminal }
+    public var input: ((Data) -> Void)?
+    public var resize: (([NSNumber]) -> Void)?
+    public var programStatus: ((String, Data) -> Void)?
+    public var titleChanged: ((String) -> Void)?
+    public var notice: ((String) -> Void)?
+    public private(set) lazy var output = GhosttyOutput(session: session, bridge: self)
+    public var surfaceChanged: (() -> Void)?
+    public var openURL: ((String) -> Void)?
+    public var requestKeyboard: ((CGFloat) -> Void)? {
+        didSet { terminal.requestKeyboard = requestKeyboard }
+    }
+    public var cursorMoved: (() -> Void)? {
+        didSet { output.trackCursor(cursorMoved != nil) }
+    }
+    private var cursorCheckPending = false
+    public var findResults: ((Int, Int) -> Void)?
+    public var scrollChanged: ((Bool) -> Void)?
+    public private(set) var farFromBottom = false
+    public var cellSize: CGSize { cursorRect.size }
+    public var mouseCaptured: Bool { terminal.isMouseCaptured }
+    public private(set) var columns = 0
+    public private(set) var rows = 0
+    private var totalRows = 0
+    private var selectFirstMatch = false
+    private var searchCount = 0
+    private var searchIndex = -1
+
+    public init(style: [String: Any]) {
+        // The package's default theme overrides explicit palette entries.
+        controller = TerminalController(theme: TerminalTheme(), terminalConfiguration: Self.configuration(style))
+        super.init()
+        terminal.overrideUserInterfaceStyle = Self.appearance(style)
+        terminal.delegate = self
+        terminal.configuration = TerminalSurfaceOptions(backend: .inMemory(session), scrollBehavior: .restsAnywhere)
+        terminal.controller = controller
+        for gesture in terminal.gestureRecognizers ?? [] where gesture is UIPinchGestureRecognizer {
+            gesture.isEnabled = false
+        }
+    }
+
+    // Wait for the first surface before draining the tty. The session caps
+    // pre-attachment output and would discard the oldest bytes on overflow.
+    public var attachedOutput: GhosttyOutput? { terminal.surface == nil ? nil : output }
+    public var acceptsOutput: Bool { attachedOutput?.acceptsOutput == true }
+
+    // Ghostty suspends mailbox delivery when the view has no window.
+    // A hidden, non-key window keeps titles, bells and replies flowing
+    // without rendering the tab or changing its last visible dimensions.
+    private var backgroundWindow: UIWindow?
+
+    public func prepareForBackgroundOutput() {
+        guard backgroundWindow == nil else { return }
+        terminal.setSurfaceVisible(false)
+        guard let scene = terminal.window?.windowScene ??
+                UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            terminal.removeFromSuperview()
+            return
+        }
+        let host = UIWindow(windowScene: scene)
+        if terminal.surface == nil { terminal.frame = host.bounds }
+        backgroundWindow = host
+        host.addSubview(terminal)
+    }
 
     public func receive(_ data: Data) {
-        data.withUnsafeBytes(observeProgramStatus)
-        session.receive(data)
-        checkCursorAfterOutput()
+        output.receive(data)
     }
 
     // Only the floating letter pad needs to follow a moving cursor. Coalesce
     // writes and sample after the asynchronous parser has caught up.
-    private func checkCursorAfterOutput() {
+    fileprivate func checkCursorAfterOutput() {
         guard cursorMoved != nil, !cursorCheckPending else { return }
         cursorCheckPending = true
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(20)) { [weak self] in
@@ -189,12 +233,15 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     }
 
     public func terminalDidAttachSurface(_ surface: TerminalSurface) {
-        DispatchQueue.main.async { [weak self] in self?.outputReady?() }
+        DispatchQueue.main.async { [weak self] in self?.surfaceChanged?() }
     }
 
-    public func terminalDidDetachSurface() {}
+    public func terminalDidDetachSurface() {
+        surfaceChanged?()
+    }
 
     public func setVisible(_ visible: Bool) {
+        if visible { backgroundWindow = nil }
         terminal.setSurfaceVisible(visible)
     }
 

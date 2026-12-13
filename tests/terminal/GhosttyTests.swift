@@ -92,13 +92,19 @@ final class GhosttyTests: XCTestCase {
         bridge.notice = { notices.append($0) }
         try await attach(bridge, to: window)
         let query = "\(esc)]7501;?\(esc)\\"
-        let messages = "\(query)\(esc)[c\(esc)]7501;state=working:app=codex\(esc)\\\(esc)]7501;?\(bell)"
+        // The status reply must precede DA. A later query is a separate
+        // exchange, so don't race its reply against the asynchronous parser.
+        for byte in "\(query)\(esc)[c".utf8 { bridge.receive(Data([byte])) }
+        try await waitFor("DA") { input.last == 99 }
+        XCTAssertEqual(input, Data("\(query)\(esc)[?62;22;52c".utf8))
+        input.removeAll()
+        let messages = "\(esc)]7501;state=working:app=codex\(esc)\\\(esc)]7501;?\(bell)"
         for byte in messages.utf8 { bridge.receive(Data([byte])) }
         bridge.receive(Data("\(esc)]0;my title\(bell)\(esc)[?2004h\(esc)]52;c;Y29waWVkIOKckw==\(bell)".utf8))
         bridge.receive(Data("\(bell)\(esc)]9;Claude Code: Claude is waiting for your input\(bell)".utf8))
-        try await waitFor("title, DA and notifications") { title == "my title" && input.last == 99 && notices.count == 2 }
+        try await waitFor("title, status and notifications") { title == "my title" && !input.isEmpty && notices.count == 2 }
         XCTAssertEqual(statuses, ["state=working:app=codex"])
-        XCTAssertEqual(input, Data("\(query)\(query)\(esc)[?62;22;52c".utf8))
+        XCTAssertEqual(input, Data(query.utf8))
         XCTAssertEqual(UIPasteboard.general.string, "copied ✓")
         XCTAssertEqual(notices, ["", "Claude Code: Claude is waiting for your input"])
         input.removeAll()
@@ -132,8 +138,7 @@ final class GhosttyTests: XCTestCase {
         try await waitFor("end of the transcript") { first.scrollbackText().contains("output 3999 中文") }
         first.performAction("scroll_to_top")
         try await waitFor("scroll indicator") { first.farFromBottom }
-        first.setVisible(false)
-        first.view.removeFromSuperview()
+        first.prepareForBackgroundOutput()
         first.receive(Data("hidden-output\r\n".utf8))
 
         let second = GhosttyBridge(style: style)
@@ -142,8 +147,7 @@ final class GhosttyTests: XCTestCase {
         second.receive(Data("other-tab".utf8))
         try await attach(second, to: window)
         try await waitFor("second tab") { second.scrollbackText().contains("other-tab") }
-        second.setVisible(false)
-        second.view.removeFromSuperview()
+        second.prepareForBackgroundOutput()
         try await attach(first, to: window)
         let previousRows = first.rows
         var larger = style

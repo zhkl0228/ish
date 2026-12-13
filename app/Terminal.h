@@ -59,10 +59,8 @@ struct tty;
 // TerminalProgramStatusDidChangeNotification.
 @property (readonly) NSString *programStatus;
 @property (readonly) int programStatusGroup;
-// Output rendered so far, counted in the pieces it was rendered in: a tab
-// tells from it that something was written while it was not looked at.
-// Main thread.
-@property (readonly) NSUInteger outputCount;
+// Batches submitted on the tty output queue, read by the tab on the main thread.
+@property (atomic, readonly) NSUInteger outputCount;
 // What a program asked to be told of (a bell or notification),
 // counted, and the text of the last ("" for the bell). Each posts
 // TerminalAttentionNotification. Main thread.

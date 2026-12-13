@@ -32,7 +32,8 @@ private struct GestureFixture: UIViewControllerRepresentable {
 
 private final class FixtureController: UIViewController {
     private let prefs = UserPreferences.shared()
-    private lazy var terminal = GhosttyBridge(style: prefs.terminalStyle(for: prefs.palette))
+    private let fixture = TTYFixture()
+    private lazy var terminal = fixture.bridge as! GhosttyBridge
     private let status = UILabel()
 
     override func viewDidLoad() {
@@ -70,6 +71,6 @@ private final class FixtureController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         let text = (0..<4000).map { "output \($0) 中文\r\n" }.joined()
-        terminal.receive(Data((text + "$ \u{1b}]0;Ready\u{7}").utf8))
+        fixture.writeOutput(Data((text + "$ \u{1b}]0;Ready\u{7}").utf8))
     }
 }

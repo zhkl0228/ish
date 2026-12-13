@@ -18,12 +18,18 @@ targets:
     sources:
       - Host.swift
       - GhosttyBridge.swift
+      - Terminal.m
+      - DelayedUITask.m
+      - TTYFixture.m
       - Preferences.m
       - Theme.m
       - UserPreferences.m
     settings:
       base:
-        SWIFT_OBJC_BRIDGING_HEADER: UserPreferences.h
+        SWIFT_OBJC_BRIDGING_HEADER: TTYFixture.h
+        ENABLE_TESTABILITY: YES
+        SWIFT_OBJC_INTERFACE_HEADER_NAME: iSH-Swift.h
+        HEADER_SEARCH_PATHS: "$(inherited) $(ISH_ROOT)"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
     dependencies:
@@ -45,5 +51,9 @@ targets:
     platform: iOS
     sources:
       - GhosttyTests.swift
+      - TerminalIOTests.swift
+    settings:
+      base:
+        SWIFT_OBJC_BRIDGING_HEADER: TTYFixture.h
     dependencies:
       - target: GhosttyHost

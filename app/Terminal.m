@@ -32,13 +32,19 @@ typedef struct tty *tty_t;
 @interface Terminal () {
     lock_t _dataLock;
     cond_t _dataConsumed;
-    CFTimeInterval _lastDrain;
+    CFTimeInterval _lastPartialDrain;
     NSMutableData *_pendingData;
     BOOL _destroyed;
+    BOOL _hungUp; // Protected by @synchronized (self).
+    // Protected by _dataLock. The output queue never accesses UIKit.
+    GhosttyOutput *_output;
+    dispatch_source_t _drainTimer;
+    enum { DrainIdle, DrainDelayed, DrainImmediate } _drainState;
+    BOOL _awaitingEcho;
+    dispatch_queue_t _inputQueue;
 }
 @property (nonatomic) tty_t tty;
-@property (nonatomic) BOOL hungUp;
-@property DelayedUITask *refreshTask;
+@property (atomic) NSUInteger outputCount;
 @property DelayedUITask *scrollToBottomTask;
 @property NSNumber *terminalsKey;
 @property NSUUID *uuid;
@@ -48,6 +54,7 @@ typedef struct tty *tty_t;
 @synthesize ghostty = _ghostty;
 
 // Batch small writes before submitting the raw bytes to Ghostty's parser.
+static char inputQueueKey;
 static const NSUInteger OutputBatch = 32 * 1024;
 static const NSUInteger OutputHighWater = 64 * 1024;
 static const CFTimeInterval OutputIdle = 2.0 / 60;
@@ -105,7 +112,16 @@ static struct winsize_ InitialWinsize(void) {
 
         if (self = [super init]) {
             _pendingData = [NSMutableData data];
-            self.refreshTask = [[DelayedUITask alloc] initWithTarget:self action:@selector(refresh)];
+            dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
+            _inputQueue = dispatch_queue_create("app.ish.tty.input", attr);
+            dispatch_queue_set_specific(_inputQueue, &inputQueueKey, (__bridge void *)self, NULL);
+            dispatch_queue_t outputQueue = dispatch_queue_create("app.ish.tty.output", attr);
+            _drainTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, outputQueue);
+            __weak Terminal *weakSelf = self;
+            dispatch_source_set_event_handler(_drainTimer, ^{
+                [weakSelf drainOutput];
+            });
+            dispatch_activate(_drainTimer);
             self.scrollToBottomTask = [[DelayedUITask alloc] initWithTarget:self action:@selector(scrollToBottom)];
             lock_init(&_dataLock);
             cond_init(&_dataConsumed);
@@ -144,9 +160,12 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     _ghostty.notice = ^(NSString *text) {
         [weakSelf reportAttention:text];
     };
-    _ghostty.outputReady = ^{
-        [weakSelf refresh];
+    _ghostty.surfaceChanged = ^{
+        [weakSelf surfaceChanged];
     };
+    [_ghostty.output onResume:^{
+        [weakSelf resumeOutput];
+    }];
     return _ghostty;
 }
 
@@ -286,7 +305,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         tty_set_winsize(tty, size);
     unlock(&tty->lock);
     [self releaseTty:tty];
-    if (view.window != nil &&
+    if (view.window != nil && !view.window.hidden &&
             UIApplication.sharedApplication.applicationState != UIApplicationStateBackground) {
         NSInteger width = lround(view.window.bounds.size.width);
         if (width > 0) {
@@ -307,58 +326,128 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 }
 
 - (NSString *)ttyName {
-    struct tty *tty = self.tty;
-    if (tty == NULL)
-        return @"no tty";
-    return [NSString stringWithFormat:@"%s%d", tty->type == TTY_PSEUDO_SLAVE_MAJOR ? "pts/" : "tty", tty->num];
+    @synchronized (self) {
+        if (_tty == NULL)
+            return @"no tty";
+        return [NSString stringWithFormat:@"%s%d", _tty->type == TTY_PSEUDO_SLAVE_MAJOR ? "pts/" : "tty", _tty->num];
+    }
+}
+
+// Called with _dataLock held. A full batch or an echo advances a pending
+// timer. Small writes in a stream share one wakeup per frame.
+- (void)scheduleDrainLocked:(BOOL)immediate {
+    if (!_output || !_pendingData.length || _destroyed || _drainState == DrainImmediate)
+        return;
+    if (_drainState == DrainDelayed && !immediate)
+        return;
+    _drainState = immediate ? DrainImmediate : DrainDelayed;
+    dispatch_time_t deadline = immediate ? DISPATCH_TIME_NOW : dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 60);
+    dispatch_source_set_timer(_drainTimer, deadline, DISPATCH_TIME_FOREVER, 0);
 }
 
 - (int)sendOutput:(const void *)buf length:(int)len {
     lock(&_dataLock);
-    if (!NSThread.isMainThread) {
-        // The main thread is the only one that can unblock this, so sleeping here would be a deadlock.
-        // The only reason for this to be called on the main thread is if input is echoed.
-        while (_pendingData.length >= OutputHighWater && !_destroyed) {
+    // Echo runs with tty->lock held. Neither it nor a UI caller can wait
+    // for a surface that may still need the main thread to attach.
+    if (!NSThread.isMainThread && dispatch_get_specific(&inputQueueKey) != (__bridge void *)self) {
+        while (_pendingData.length >= OutputHighWater && !_destroyed)
             wait_for_ignore_signals(&_dataConsumed, &_dataLock, NULL);
-        }
     }
     if (_destroyed) {
-        // Nobody will ever render this; pretend it was written so the writer moves on to its EIO.
         unlock(&_dataLock);
         return len;
     }
     NSUInteger before = _pendingData.length;
     [_pendingData appendBytes:buf length:len];
-    BOOL first = before == 0 && len > 0;
-    BOOL fullBatch = before < OutputBatch && _pendingData.length >= OutputBatch;
-    // A partial batch may already have tried to drain before the tab
-    // acquired a surface. Wake it again when the next writer would block.
-    BOOL fullBuffer = before < OutputHighWater && _pendingData.length >= OutputHighWater;
-    if (fullBuffer || fullBatch || (first && CACurrentMediaTime() - _lastDrain >= OutputIdle)) {
-        // Echo after idle and a full batch need no frame delay. Even for a
-        // main-thread echo, release _dataLock before entering refresh.
+    if (!_output && before < OutputHighWater && _pendingData.length >= OutputHighWater) {
+        // Most consoles are never shown. Create their first surface only
+        // when another write would otherwise wait indefinitely.
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self.refreshTask cancel];
-            [self refresh];
+            [self prepareBackgroundOutput];
         });
-    } else if (first) {
-        [self.refreshTask schedule];
+    }
+    if (!before || _awaitingEcho || (before < OutputBatch && _pendingData.length >= OutputBatch)) {
+        BOOL urgent = _awaitingEcho || _pendingData.length >= OutputBatch ||
+                CACurrentMediaTime() - _lastPartialDrain >= OutputIdle;
+        _awaitingEcho = NO;
+        [self scheduleDrainLocked:urgent];
     }
     unlock(&_dataLock);
     return len;
 }
 
-
-// Terminal replies and mouse reports must not pull a reader back to the
-// prompt. Only input from the app's keyboard scrolls the native view.
-- (void)sendInputBytes:(NSData *)input {
-    struct tty *tty = [self retainTty];
-    if (!tty)
+- (void)prepareBackgroundOutput {
+    lock(&_dataLock);
+    BOOL needsSurface = !_destroyed && !_output && _pendingData.length >= OutputHighWater;
+    unlock(&_dataLock);
+    // The tab may have acquired a visible view before this main-queue block ran.
+    if (!needsSurface || self.ghostty.view.superview != nil)
         return;
-    tty_input(tty, input.bytes, input.length, 0);
-    [self releaseTty:tty];
+    [self.ghostty prepareForBackgroundOutput];
+    if (!UIApplication.sharedApplication.connectedScenes.count)
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sceneConnected:) name:UISceneDidActivateNotification object:nil];
 }
 
+- (void)sceneConnected:(NSNotification *)notification {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:UISceneDidActivateNotification object:nil];
+    [self prepareBackgroundOutput];
+}
+
+- (void)surfaceChanged {
+    GhosttyOutput *output = _ghostty.attachedOutput;
+    lock(&_dataLock);
+    _output = output;
+    [self scheduleDrainLocked:YES];
+    unlock(&_dataLock);
+}
+
+- (void)resumeOutput {
+    lock(&_dataLock);
+    [self scheduleDrainLocked:YES];
+    unlock(&_dataLock);
+}
+
+- (void)drainOutput {
+    lock(&_dataLock);
+    _drainState = DrainIdle;
+    GhosttyOutput *output = _output;
+    if (_destroyed || !_pendingData.length || !output.acceptsOutput) {
+        unlock(&_dataLock);
+        return;
+    }
+    NSMutableData *data = _pendingData;
+    _pendingData = [NSMutableData data];
+    // Don't hold the tail of a large burst for another frame. Once a
+    // partial batch goes out, small writes resume their usual cadence.
+    _lastPartialDrain = data.length >= OutputBatch ? 0 : CACurrentMediaTime();
+    notify(&_dataConsumed);
+    unlock(&_dataLock);
+    self.outputCount++;
+    [output receive:data];
+}
+
+// One serial queue per tty preserves the order of input and replies. Never
+// hold the output buffer lock while entering the line discipline: it can
+// echo synchronously through ios_tty_write.
+- (void)sendInputBytes:(NSData *)input {
+    NSData *bytes = [input copy];
+    dispatch_async(_inputQueue, ^{
+        @synchronized (self) {
+            if (self->_hungUp)
+                return;
+        }
+        struct tty *tty = [self retainTty];
+        if (!tty)
+            return;
+        lock(&self->_dataLock);
+        self->_awaitingEcho = YES;
+        unlock(&self->_dataLock);
+        tty_input(tty, bytes.bytes, bytes.length, false);
+        [self releaseTty:tty];
+    });
+}
+
+// Mouse reports and terminal replies should leave the scroll position alone.
 - (void)sendInput:(NSData *)input {
     [self sendInputBytes:input];
     [self.scrollToBottomTask schedule];
@@ -370,40 +459,6 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 
 - (void)scrollToBottom {
     [_ghostty performAction:@"scroll_to_bottom"];
-}
-
-- (void)sceneConnected:(NSNotification *)notification {
-    [NSNotificationCenter.defaultCenter removeObserver:self name:UISceneDidActivateNotification object:nil];
-    [self refresh];
-}
-
-- (void)refresh {
-    lock(&_dataLock);
-    NSUInteger waiting = _pendingData.length;
-    unlock(&_dataLock);
-    if (!waiting)
-        return;
-
-    // Most login consoles are never shown. Only build an offscreen surface
-    // when a writer would otherwise wait indefinitely for its first view.
-    if (waiting >= OutputHighWater && !_ghostty.acceptsOutput) {
-        [self.ghostty prepareForBackgroundOutput];
-        if (!_ghostty.view.window && !_ghostty.acceptsOutput && !UIApplication.sharedApplication.connectedScenes.count)
-            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sceneConnected:) name:UISceneDidActivateNotification object:nil];
-    }
-    if (!_ghostty.acceptsOutput)
-        return;
-
-    lock(&_dataLock);
-    NSMutableData *data = _pendingData;
-    _pendingData = [NSMutableData data];
-    _lastDrain = CACurrentMediaTime();
-    notify(&_dataConsumed);
-    unlock(&_dataLock);
-    if (data.length) {
-        _outputCount++;
-        [_ghostty receive:data];
-    }
 }
 
 + (void)convertCommand:(NSArray<NSString *> *)command toArgs:(char *)argv limitSize:(size_t)maxSize {
@@ -507,25 +562,26 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
 }
 
 - (void)destroy {
-    [self hangup];
-    // Drop unrendered output and wake a writer blocked in sendOutput; its next
-    // write fails with EIO now that the tty is hung up.
+    // Wake blocked writers before taking the tty locks during hangup.
     lock(&_dataLock);
     _destroyed = YES;
     _pendingData.length = 0;
     notify(&_dataConsumed);
     unlock(&_dataLock);
+    [self hangup];
 }
 
 - (void)dealloc {
     // ios_tty_cleanup can drop the last reference on an emulator thread.
     // Release the surface and the timers together on the main thread.
-    DelayedUITask *refreshTask = _refreshTask, *scrollToBottomTask = _scrollToBottomTask;
+    // A duplicate lookup returns the existing instance before creating a timer.
+    if (_drainTimer)
+        dispatch_source_cancel(_drainTimer);
+    DelayedUITask *scrollToBottomTask = _scrollToBottomTask;
     GhosttyBridge *ghostty = _ghostty;
-    _refreshTask = _scrollToBottomTask = nil;
+    _scrollToBottomTask = nil;
     _ghostty = nil;
     dispatch_block_t cleanup = ^{
-        [refreshTask cancel];
         [scrollToBottomTask cancel];
         [ghostty setVisible:NO];
     };

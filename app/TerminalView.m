@@ -109,8 +109,8 @@ struct rowcol {
     previous.openURL = nil;
     previous.findResults = nil;
     previous.scrollChanged = nil;
-    [previous setVisible:NO];
-    [previous.view removeFromSuperview];
+    if (previous.view.superview == self)
+        [previous prepareForBackgroundOutput];
 
     _terminal = terminal;
     GhosttyBridge *bridge = terminal.ghostty;
