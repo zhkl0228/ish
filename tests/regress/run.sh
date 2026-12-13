@@ -198,10 +198,12 @@ else
     fi
 
     echo
-    section "preadv/pwritev(2) offset on a 64-bit guest"
-    if "$CC_GUEST" -static -O0 -Wall -o "$GUEST_ROOT/tmp/regress_preadv2" \
+    section "vector I/O offsets, short transfers and guest memory"
+    if "$CC_GUEST" -static -O0 -pthread -Wall -o "$GUEST_ROOT/tmp/regress_preadv2" \
             tests/regress/regress_preadv2.c; then
-        "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_preadv2 || status=1
+        out=$(timeout 60 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_preadv2 2>&1) || status=1
+        echo "$out"
+        echo "$out" | grep -Eq '^[0-9]+ passed, 0 failed$' || status=1
         rm -f "$GUEST_ROOT/tmp/regress_preadv2"
     else
         echo "failed to build regress_preadv2" >&2

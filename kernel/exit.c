@@ -342,6 +342,12 @@ noreturn void do_exit_group(int status) {
     /* Per-process PC histogram for cross-subprocess aggregation (pip build). */
     { extern char *getenv(const char *);
       if (current && getenv("ISH_PC_HIST_DIR")) { extern void dump_pc_hist(void); dump_pc_hist(); } }
+#ifdef ISH_IOV_TRACE
+    if (current->pid == 1) {
+        extern void dump_iov_trace(void);
+        dump_iov_trace();
+    }
+#endif
     /* Stage trace: dump when init exits (covers all forked guest processes). */
     { extern void dump_stage_trace(void);
       static int st_dumped = 0;

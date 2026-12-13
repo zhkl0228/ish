@@ -247,8 +247,7 @@ dword_t sys_mknod(addr_t path_addr, mode_t_ mode, dev_t_ dev) {
     return sys_mknodat(AT_FDCWD_, path_addr, mode, dev);
 }
 
-static ssize_t sys_read_buf(fd_t fd_no, void *buf, size_t size) {
-    struct fd *fd = f_get(fd_no);
+static ssize_t sys_read_buf(struct fd *fd, void *buf, size_t size) {
     if (fd == NULL)
         return _EBADF;
     if (S_ISDIR(fd->type))
@@ -279,7 +278,7 @@ static ssize_t sys_read_buf(fd_t fd_no, void *buf, size_t size) {
 
 // Keep small transfers on the syscall's stack. Guest pages can move while
 // the host blocks, so the driver still gets its own contiguous buffer.
-enum { IO_INLINE = 4096, IOV_INLINE = 8, IOV_LIMIT = 1024 };
+enum { IO_INLINE = 4096, IOV_INLINE = 8, IOV_LIMIT = 1024, IO_MAX_RW_COUNT = 0x7ffff000u };
 
 dword_t sys_read(fd_t fd_no, addr_t buf_addr, dword_t size) {
     STRACE("read(%d, 0x%x, %d)", fd_no, buf_addr, size);
@@ -287,7 +286,7 @@ dword_t sys_read(fd_t fd_no, addr_t buf_addr, dword_t size) {
     char *buf = size <= sizeof(small) ? small : malloc(size);
     if (buf == NULL)
         return _ENOMEM;
-    int_t res = sys_read_buf(fd_no, buf, size);
+    int_t res = sys_read_buf(f_get(fd_no), buf, size);
     if (res >= 0) {
         if (user_write(buf_addr, buf, res))
             res = _EFAULT;
@@ -297,8 +296,8 @@ dword_t sys_read(fd_t fd_no, addr_t buf_addr, dword_t size) {
     return res;
 }
 
-static ssize_t sys_write_buf(fd_t fd_no, void *buf, size_t size) {
-    struct fd *fd = f_get_retained(fd_no);
+// Consumes the retained reference, including on error.
+static ssize_t sys_write_buf(struct fd *fd, void *buf, size_t size) {
     if (fd == NULL)
         return _EBADF;
 
@@ -334,7 +333,7 @@ dword_t sys_write(fd_t fd_no, addr_t buf_addr, dword_t size) {
     if (print_size > 100) print_size = 100;
     STRACE("write(%d, \"%.*s\", %d)", fd_no, print_size, buf, size);
 
-    res = sys_write_buf(fd_no, buf, size);
+    res = sys_write_buf(f_get_retained(fd_no), buf, size);
 
 out:
     if (buf != small)
@@ -351,7 +350,20 @@ struct io_vec {
     size_t size;
     _Alignas(16) char small[IO_INLINE];
     char *buf;
+#ifdef ISH_IOV_TRACE
+    unsigned kind, segments;
+    size_t copied;
+    uint64_t copy_ns;
+#endif
 };
+
+#ifdef ISH_IOV_TRACE
+#include "kernel/iov-trace.h"
+#else
+#define iov_target(io, fd) ((void) 0)
+#define iov_copy(io, bytes, expr) (expr)
+#define iov_record(io, op, res) ((void) 0)
+#endif
 
 static void io_vec_free(struct io_vec *io) {
     if (io->buf != io->small)
@@ -368,6 +380,11 @@ static int io_vec_init(struct io_vec *io, addr_t addr, unsigned count) {
     if (!io->vec)
         return _ENOMEM;
     io->count = count;
+#ifdef ISH_IOV_TRACE
+    io->kind = IOV_NO_FD;
+    io->segments = io->copied = 0;
+    io->copy_ns = 0;
+#endif
     io->buf = NULL;
     if (bytes && user_read(addr, io->vec, bytes)) {
         io_vec_free(io);
@@ -376,7 +393,7 @@ static int io_vec_init(struct io_vec *io, addr_t addr, unsigned count) {
     // Linux limits the total transfer to MAX_RW_COUNT.
     io->size = 0;
     for (unsigned i = 0; i < count; i++) {
-        size_t left = 0x7ffff000u - io->size;
+        size_t left = IO_MAX_RW_COUNT - io->size;
         if (io->vec[i].len > INT64_MAX) {
             io_vec_free(io);
             return _EINVAL;
@@ -394,7 +411,7 @@ static int io_vec_init(struct io_vec *io, addr_t addr, unsigned count) {
 }
 
 // Only scatter the bytes actually read, including a partial last vector.
-static ssize_t io_scatter(const struct io_vec *io, ssize_t res) {
+static ssize_t io_scatter(struct io_vec *io, ssize_t res) {
     if (res <= 0)
         return res;
     size_t offset = 0;
@@ -402,18 +419,18 @@ static ssize_t io_scatter(const struct io_vec *io, ssize_t res) {
         size_t n = io->vec[i].len;
         if (n > (size_t) res - offset)
             n = res - offset;
-        if (n && user_write(io->vec[i].base, io->buf + offset, n))
+        if (n && iov_copy(io, n, user_write(io->vec[i].base, io->buf + offset, n)))
             return _EFAULT;
         offset += n;
     }
     return res;
 }
 
-static int io_gather(const struct io_vec *io) {
+static int io_gather(struct io_vec *io) {
     size_t offset = 0;
     for (unsigned i = 0; i < io->count && offset < io->size; i++) {
         size_t n = io->vec[i].len;
-        if (n && user_read(io->vec[i].base, io->buf + offset, n))
+        if (n && iov_copy(io, n, user_read(io->vec[i].base, io->buf + offset, n)))
             return _EFAULT;
         offset += n;
     }
@@ -426,7 +443,10 @@ dword_t sys_readv(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count) {
     int err = io_vec_init(&io, iovec_addr, iovec_count);
     if (err)
         return err;
-    ssize_t res = io_scatter(&io, sys_read_buf(fd_no, io.buf, io.size));
+    struct fd *fd = f_get(fd_no);
+    iov_target(&io, fd);
+    ssize_t res = io_scatter(&io, sys_read_buf(fd, io.buf, io.size));
+    iov_record(&io, IOV_READ, res);
     io_vec_free(&io);
     return res;
 }
@@ -438,8 +458,12 @@ dword_t sys_writev(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count) {
     if (err)
         return err;
     ssize_t res = io_gather(&io);
-    if (!res)
-        res = sys_write_buf(fd_no, io.buf, io.size);
+    if (!res) {
+        struct fd *fd = f_get_retained(fd_no);
+        iov_target(&io, fd);
+        res = sys_write_buf(fd, io.buf, io.size);
+    }
+    iov_record(&io, IOV_WRITE, res);
     io_vec_free(&io);
     return res;
 }
@@ -601,6 +625,7 @@ dword_t sys_preadv(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count,
     int err = io_vec_init(&io, iovec_addr, iovec_count);
     if (err)
         return err;
+    iov_target(&io, fd);
     lock(&fd->lock);
     ssize_t res;
     if (fd->ops->pread) {
@@ -621,6 +646,7 @@ dword_t sys_preadv(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count,
     if (res > 0)
         inotify_fd(fd, IN_ACCESS_);
     res = io_scatter(&io, res);
+    iov_record(&io, IOV_PREAD, res);
     io_vec_free(&io);
     return res;
 }
@@ -636,7 +662,9 @@ dword_t sys_pwritev(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count,
     int err = io_vec_init(&io, iovec_addr, iovec_count);
     if (err)
         return err;
+    iov_target(&io, fd);
     if (io_gather(&io)) {
+        iov_record(&io, IOV_PWRITE, _EFAULT);
         io_vec_free(&io);
         return _EFAULT;
     }
@@ -659,6 +687,7 @@ dword_t sys_pwritev(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count,
     unlock(&fd->lock);
     if (res > 0)
         inotify_fd(fd, IN_MODIFY_);
+    iov_record(&io, IOV_PWRITE, res);
     io_vec_free(&io);
     return res;
 }
