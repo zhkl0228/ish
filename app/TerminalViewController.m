@@ -1161,6 +1161,8 @@ static NSURL *SavedTabsDirectory(void) {
         return;
     if (self.pendingKeyboardNotice != nil && !self.keyboardNoticeScheduled)
         [self scheduleKeyboardNotice];
+    // The phone may actually have folded while snapshot layouts were ignored.
+    [self.termView setNeedsLayout];
     // The column's meters under the status bar again: in the background (the
     // scene's snapshots) the status bar is said hidden, and they went under
     // the tab bar, where it covered them once back. traitCollectionDidChange:

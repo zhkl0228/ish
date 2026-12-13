@@ -310,7 +310,8 @@ static const int kMaxFontSize = 72;
     CGFloat margin = self.marginView ? 18 : 4;
     CGFloat width = CGRectGetWidth(self.bounds);
     CGFloat height = CGRectGetHeight(self.bounds);
-    self.terminal.ghostty.view.frame = CGRectMake(4, 4, MAX(0, width - margin - 4), MAX(0, height - 8));
+    CGRect frame = CGRectMake(4, 4, MAX(0, width - margin - 4), MAX(0, height - 8));
+    [self.terminal.ghostty setTerminalFrame:frame sceneState:self.window.windowScene.activationState];
     self.marginView.frame = CGRectMake(width - margin, 0, margin, height);
 }
 

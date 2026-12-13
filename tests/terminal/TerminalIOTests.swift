@@ -402,6 +402,62 @@ final class TerminalIOTests: XCTestCase {
         }
     }
 
+    #if !ISH_TERMINAL_BASELINE
+    func testBackgroundSnapshot() async throws {
+        let fixture = TTYFixture()
+        defer { window?.isHidden = true }
+        let bridge = try XCTUnwrap(fixture.bridge as? GhosttyBridge)
+        bridge.updateStyle(TestAppearance.style(dark: true))
+        // The phone's app switcher snapshots went from 48 x 39 to 112 x 38
+        // and back before the foreground program saw a change in dimensions.
+        let portrait = CGRect(x: 4, y: 48, width: 372, height: 592)
+        let wide = CGRect(x: 4, y: 48, width: 862, height: 577)
+        _ = try await attach(fixture, frame: portrait)
+        let rows = bridge.rows
+        let columns = bridge.columns
+        let resize = bridge.resize
+        var sizes = [[Int]]()
+        bridge.resize = { size in
+            sizes.append([size[0].intValue, size[1].intValue])
+            resize?(size)
+        }
+        defer { bridge.resize = resize }
+
+        let esc = "\u{1b}["
+        let progress = rows - 7, footer = rows - 3
+        var lines = (1 ... rows).map { "line \($0)" }
+        // Kimi Code repaints only changed rows when the size is unchanged.
+        func update(_ minutes: Int, _ tasks: String) -> Data {
+            lines[progress] = "Working for \(minutes)m"
+            lines[footer] = "Never Ask  [\(tasks)]"
+            let redraw = [progress, footer].map { "\(esc)\($0 + 1);1H\(esc)2K\(lines[$0])" }.joined()
+            return Data("\(esc)?2026h\(redraw)\(esc)\(rows - 4);3H\(esc)?2026l".utf8)
+        }
+        let screen = "\(esc)?1049h\(esc)?7l\(esc)2J\(esc)H" + lines.joined(separator: "\r\n")
+        fixture.writeOutput(Data(screen.utf8) + update(10, "1 task") + title("initial"))
+        try await until { fixture.title == "initial" }
+        XCTAssertEqual(bridge.scrollbackText(), lines.joined(separator: "\n"))
+        let cursor = bridge.cursorRect
+
+        bridge.setTerminalFrame(wide, sceneState: .background)
+        XCTAssertEqual(bridge.view.frame, portrait)
+        bridge.setTerminalFrame(portrait, sceneState: .background)
+        bridge.setTerminalFrame(portrait, sceneState: .foregroundActive)
+        fixture.writeOutput(update(13, "2 tasks") + title("updated"))
+        try await until { fixture.title == "updated" }
+        XCTAssertEqual(bridge.scrollbackText(), lines.joined(separator: "\n"))
+        XCTAssertEqual(bridge.cursorRect, cursor)
+        XCTAssertTrue(sizes.isEmpty)
+
+        // A real unfold while away must reach both Ghostty and the tty.
+        bridge.setTerminalFrame(wide, sceneState: .background)
+        XCTAssertEqual(bridge.view.frame, portrait)
+        bridge.setTerminalFrame(wide, sceneState: .foregroundActive)
+        try await until { bridge.columns > columns && bridge.rows < rows }
+        XCTAssertEqual(sizes, [[bridge.columns, bridge.rows]])
+    }
+    #endif
+
     func testSplitRedrawSurvivesTabSwitch() async throws {
         let fixture = TTYFixture()
         defer { window?.isHidden = true }

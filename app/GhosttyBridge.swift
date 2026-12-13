@@ -238,6 +238,15 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     public var attachedOutput: GhosttyOutput? { outputReady && terminal.surface != nil ? output : nil }
     public var acceptsOutput: Bool { attachedOutput?.acceptsOutput == true }
 
+    // UIKit can lay out a background scene at several sizes for app switcher
+    // snapshots. Resizing a live grid even briefly can shift rows that an
+    // incremental redraw will leave untouched. Allow the first frame so a
+    // new terminal can still consume output in the background.
+    public func setTerminalFrame(_ frame: CGRect, sceneState: UIScene.ActivationState) {
+        guard sceneState != .background || terminal.surface == nil else { return }
+        terminal.frame = frame
+    }
+
     // Ghostty suspends mailbox delivery when the view has no window.
     // A hidden, non-key window keeps titles, bells and replies flowing
     // without rendering the tab or changing its last visible dimensions.

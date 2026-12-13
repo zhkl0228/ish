@@ -10,6 +10,10 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/ish-ghostty.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 # Use the same test harness with either the current or a baseline terminal.
 app=${ISH_TERMINAL_SOURCE:-../../app}
+# The benchmark baselines predate GhosttyBridge.setTerminalFrame.
+if [ -n "${ISH_TERMINAL_SOURCE:-}" ]; then
+    set -- "$@" 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) ISH_TERMINAL_BASELINE'
+fi
 cp TTYFixture.[hm] TerminalIOTests.swift "$app"/Terminal.[hm] ../../app/DelayedUITask.[hm] "$work/"
 cp project.yml Host.swift GhosttyTests.swift GestureTests.swift Preferences.m "$work/"
 sessions=${ISH_SESSION_SOURCE:-../../app}
