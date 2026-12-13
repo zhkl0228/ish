@@ -12,6 +12,9 @@ trap 'rm -rf "$work"' EXIT
 app=${ISH_TERMINAL_SOURCE:-../../app}
 cp TTYFixture.[hm] TerminalIOTests.swift "$app"/Terminal.[hm] ../../app/DelayedUITask.[hm] "$work/"
 cp project.yml Host.swift GhosttyTests.swift GestureTests.swift Preferences.m "$work/"
+sessions=${ISH_SESSION_SOURCE:-../../app}
+cp "$sessions"/TerminalSession.[hm] "$sessions"/TabBarView.[hm] TerminalSessionTests.m "$work/"
+cp ../../app/TerminalShell.h ../../app/MainMenu.h ../../app/AppDelegate.h "$work/"
 cp ../../app/QuickSession.swift QuickSessionTests.swift TerminalShellTests.m "$work/"
 cp ../../app/Usage*.swift ../../app/ProcessUsage.[hm] UsageFixture.m UsageTests.swift "$work/"
 cp "$app"/GhosttyBridge.swift ../../app/TerminalPaste.swift ../../app/Theme.[hm] ../../app/UserPreferences.[hm] "$work/"

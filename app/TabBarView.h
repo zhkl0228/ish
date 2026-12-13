@@ -39,8 +39,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (weak, nullable) id <TabBarViewDelegate> delegate;
 
-// Updates the strip in place. Cheap enough to call on every change; tab counts are small.
+// The order, selection or lifecycle of the tabs changed.
 - (void)setSessions:(NSArray<TerminalSession *> *)sessions selectedIndex:(NSUInteger)selectedIndex;
+
+// A running session changed without changing the tab list or selection.
+- (void)updateSession:(TerminalSession *)session;
 
 // Colors follow the terminal theme: background is the terminal background.
 - (void)setBackgroundColor:(UIColor *)background foregroundColor:(UIColor *)foreground;

@@ -431,6 +431,47 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
     return item;
 }
 
+- (void)updateItem:(TabItemView *)item forSession:(TerminalSession *)session {
+    item.exited = session.state == TerminalSessionStateExited;
+    item.activity = session.activity;
+    item.agent = item.exited ? TerminalSessionAgentNone : session.agent;
+    // Not on the tab shown, as its other marks are not: its agent stopped
+    // in sight (2026-11-27: a check on the tab in front till it was left)
+    item.agentStopped = !item.exited && !item.tabSelected && session.agentStoppedUnseen;
+    NSString *title = session.displayTitle;
+    item.label.text = title;
+    [self updateIconOfItem:item program:session.foregroundProgram];
+    item.accessibilityLabel = title;
+    if (item.exited)
+        item.accessibilityValue = @"exited";
+    else if (item.agent == TerminalSessionAgentWorking)
+        item.accessibilityValue = @"working";
+    else if (item.agentStopped)
+        item.accessibilityValue = @"stopped";
+    else if (!item.tabSelected && item.activity == TerminalSessionActivityBell)
+        item.accessibilityValue = @"bell";
+    else if (!item.tabSelected && item.activity == TerminalSessionActivityFinished)
+        item.accessibilityValue = @"finished";
+    else if (!item.tabSelected && item.activity == TerminalSessionActivityOutput)
+        item.accessibilityValue = @"new output";
+    else
+        item.accessibilityValue = nil;
+}
+
+// A running tab changed its title, program or activity. Keep the stack,
+// selection, accessibility actions and any gesture in flight intact.
+- (void)updateSession:(TerminalSession *)session {
+    NSUInteger index = [self.sessions indexOfObjectIdenticalTo:session];
+    if (index == NSNotFound)
+        return;
+    TabItemView *item = self.stack.arrangedSubviews[index];
+    [self updateItem:item forSession:session];
+    item.icon.tintColor = item.agentStopped ? UIColor.systemGreenColor : item.label.textColor;
+    BOOL hints = self.hardwareKeyboard && self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular;
+    [self updateAccessoriesOfItem:item showingHint:hints && item.hintLabel.text != nil];
+    [self setNeedsLayout];
+}
+
 - (void)setSessions:(NSArray<TerminalSession *> *)sessions selectedIndex:(NSUInteger)selectedIndex {
     BOOL grew = sessions.count > self.sessions.count;
     self.sessions = [sessions copy];
@@ -458,35 +499,12 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
         TabItemView *item = items[i];
         item.index = i;
         item.tabSelected = i == selectedIndex;
-        item.exited = session.state == TerminalSessionStateExited;
-        item.activity = session.activity;
-        item.agent = item.exited ? TerminalSessionAgentNone : session.agent;
-        // Not on the tab shown, as its other marks are not: its agent stopped
-        // in sight (2026-11-27: a check on the tab in front till it was left)
-        item.agentStopped = !item.exited && !item.tabSelected && session.agentStoppedUnseen;
-        NSString *title = session.displayTitle;
-        item.label.text = title;
-        [self updateIconOfItem:item program:session.foregroundProgram];
+        [self updateItem:item forSession:session];
         // ⌘1 to ⌘8 the first eight, ⌘9 the last (TerminalViewController)
         if (i < 8)
             item.hintLabel.text = [NSString stringWithFormat:@"⌘%lu", (unsigned long) i + 1];
         else
             item.hintLabel.text = i == sessions.count - 1 ? @"⌘9" : nil;
-        item.accessibilityLabel = title;
-        if (item.exited)
-            item.accessibilityValue = @"exited";
-        else if (item.agent == TerminalSessionAgentWorking)
-            item.accessibilityValue = @"working";
-        else if (item.agentStopped)
-            item.accessibilityValue = @"stopped";
-        else if (!item.tabSelected && item.activity == TerminalSessionActivityBell)
-            item.accessibilityValue = @"bell";
-        else if (!item.tabSelected && item.activity == TerminalSessionActivityFinished)
-            item.accessibilityValue = @"finished";
-        else if (!item.tabSelected && item.activity == TerminalSessionActivityOutput)
-            item.accessibilityValue = @"new output";
-        else
-            item.accessibilityValue = nil;
         item.accessibilityIdentifier = [NSString stringWithFormat:@"tab %lu", (unsigned long) i + 1];
         item.accessibilityTraits = item.tabSelected ? UIAccessibilityTraitButton | UIAccessibilityTraitSelected : UIAccessibilityTraitButton;
         item.accessibilityCustomActions = @[

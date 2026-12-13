@@ -70,8 +70,9 @@ typedef NS_ENUM(NSInteger, TerminalSessionState) {
 // which agent tells), else that job's program and the directory (top ·
 // ~), else the directory while the shell owns the terminal (~ for root's
 // home, else its last component), else "Shell <number>". It follows the
-// terminal: TerminalSessionStore checks it every second and on each title a
-// program sets, and a change posts TerminalSessionDidChangeNotification.
+// terminal: title and status events update it immediately. A background
+// sample follows silent changes once a second. The tab strip and Live
+// Activity read the same values on TerminalSessionDidChangeNotification.
 @property (readonly) NSString *displayTitle;
 // What it did since its tab was last looked at: a program asked to be told
 // of (the bell, a notification: claude waiting for an answer), else a job
@@ -92,9 +93,11 @@ typedef NS_ENUM(NSInteger, TerminalSessionState) {
 // The agent's name, as a person says it (Claude, Kimi, Codex, Antigravity), while one it
 // can tell of owns the terminal (agent not none)
 @property (readonly, nullable) NSString *agentName;
-// The program of the job that owns the terminal (top, claude), nil while the
-// shell does
+// The foreground program as last sampled for display, nil for a shell.
+// Use the live queries below for actions that depend on the current job.
 @property (readonly, nullable) NSString *foregroundProgram;
+@property (readonly) BOOL displaysShell;
+@property (readonly) NSArray<NSString *> *displayedPrograms;
 
 // The shell's working directory, or nil if it cannot be determined (e.g. after
 // the shell exited).

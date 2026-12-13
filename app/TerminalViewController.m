@@ -473,7 +473,7 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
     __weak typeof(self) weakSelf = self;
     self.termView.limitKeyboardTapToInput = ^BOOL(BOOL alternate) {
         TerminalViewController *controller = weakSelf;
-        ColumnKeyProfile profile = [controller programProfileForSession:controller.selectedSession];
+        ColumnKeyProfile profile = [controller programProfileForPrograms:controller.selectedSession.foregroundJobPrograms];
         return profile == ColumnKeyProfileAgent || (!alternate && profile != ColumnKeyProfileTop);
     };
     self.termView.marginTapped = self.monitorStrip.activated = ^{
@@ -902,10 +902,16 @@ static NSURL *SavedTabsDirectory(void) {
     if (session == self.selectedSession && session.agentStoppedUnseen &&
         self.view.window.windowScene.activationState == UISceneActivationStateForegroundActive)
         [session markSeen];
-    [self tabsDidChange];
+    if (session.state == TerminalSessionStateRunning) {
+        [self.tabBar updateSession:session];
+        if (session == self.selectedSession)
+            [self updateColumnProfile];
+    } else {
+        [self tabsDidChange];
+    }
 }
 
-// Called whenever the tab list, the selection or a tab's state/title changes.
+// Rebuild the strip only for a new list, a selection change or an exited tab.
 - (void)tabsDidChange {
     NSUInteger selected = self.selectedSession ? [self.tabs indexOfObject:self.selectedSession] : NSNotFound;
     [self.tabBar setSessions:self.tabs selectedIndex:selected];
@@ -1408,8 +1414,11 @@ static const char *SceneActivationStateName(UISceneActivationState state) {
 // Only the software keyboard's bar follows the shell here. A foreground
 // job such as ssh shares the default column profile but still needs /.
 - (void)updateSymbolKey {
+    [self updateSymbolKeyForShell:self.softwareKeyboardVisible && self.selectedSession.shellIsForeground];
+}
+
+- (void)updateSymbolKeyForShell:(BOOL)shell {
     BarButton *key = self.symbolKey;
-    BOOL shell = self.softwareKeyboardVisible && self.selectedSession.shellIsForeground;
     NSString *input = shell ? @"\x06" : kSymbolKeySymbol; // Ctrl-F in zsh
     if (!key || [self.symbolKeyInput isEqualToString:input])
         return;
@@ -1746,20 +1755,19 @@ static const CGFloat kColumnKeysBottom = 24;
     // as the terminal's bottom is (applyBottomPad)
     self.columnKeysAboveKeyboard = [room.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor];
     self.columnKeyFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    // What runs in the selected tab, seen once a second as the tabs' titles
-    // are (TerminalSessionStore): a pager a job runs (git log's less) owns no
-    // title of its own. And, in front, where the column's meters begin: UIKit
+    // Session updates include changes to the selected job's programs.
+    // The timer only tracks where the column's meters begin: UIKit
     // says no change of where the status bar ends as the Dynamic Island, the
     // app back in front, gives up the app's own Live Activity (2026-11-28:
     // back in front, at times the status bar's region 264 or 217 points, then
     // 174 unsaid, and the meters as far under it till the keyboard moved; at
     // times 174 at once)
-    NSTimer *profile = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *_) {
-        [weakSelf updateColumnProfile];
+    NSTimer *meters = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *_) {
         if (weakSelf.view.window.windowScene.activationState == UISceneActivationStateForegroundActive)
             [weakSelf updateMonitorColumn];
     }];
-    [NSRunLoop.mainRunLoop addTimer:profile forMode:NSRunLoopCommonModes];
+    meters.tolerance = 0.1;
+    [NSRunLoop.mainRunLoop addTimer:meters forMode:NSRunLoopCommonModes];
 }
 
 // The column's up and down arrows, with the bar's modifiers as its arrows'
@@ -1792,13 +1800,11 @@ static const CGFloat kColumnKeysBottom = 24;
 - (ColumnKeyProfile)columnProfileForSession:(TerminalSession *)session {
     if (!UserPreferences.shared.columnKeysFollowProgram)
         return ColumnKeyProfileDefault;
-    return [self programProfileForSession:session];
+    return [self programProfileForPrograms:session.displayedPrograms];
 }
 
 // The profile of what runs, whether the keys follow it or not
-- (ColumnKeyProfile)programProfileForSession:(TerminalSession *)session {
-    if (session == nil)
-        return ColumnKeyProfileDefault;
+- (ColumnKeyProfile)programProfileForPrograms:(NSArray<NSString *> *)programs {
     static NSSet<NSString *> *pagers, *editors, *agents;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -1806,7 +1812,6 @@ static const CGFloat kColumnKeysBottom = 24;
         editors = [NSSet setWithArray:@[@"vi", @"vim", @"nvim", @"view", @"vimdiff"]];
         agents = [NSSet setWithArray:@[@"claude", @"kimi-code", @"codex", @"agy"]];
     });
-    NSArray<NSString *> *programs = session.foregroundJobPrograms;
     for (NSString *program in programs)
         if ([pagers containsObject:program])
             return ColumnKeyProfilePager;
@@ -1823,7 +1828,7 @@ static const CGFloat kColumnKeysBottom = 24;
 
 - (void)updateColumnProfile {
     // The keyboard bar also follows tab and job changes with the column hidden.
-    [self updateSymbolKey];
+    [self updateSymbolKeyForShell:self.softwareKeyboardVisible && self.selectedSession.displaysShell];
     if (self.columnKeys.hidden)
         return;
     ColumnKeyProfile profile = [self columnProfileForSession:self.selectedSession];

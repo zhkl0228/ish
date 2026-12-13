@@ -245,3 +245,42 @@ done
 - `Terminal input` 记录应用向客体转发输入时的鼠标捕获状态。结合手势时间线区分滚轮、按键和终端自身应答。普通 Shell 本地滚动可没有客体输入。
 - `TTY input` 是输入队列即将进入行规程的时间。`TTY output` 记录准备调度的批次字节数、是否等待回显和同步结束提示，`Ghostty submit` 表示即将提交给 Ghostty。标记中不包含输入输出内容。
 - 提交后仍有解析和绘制开销。结合实际呈现时间核对卡顿发生在哪一段。连续输入与输出可能合并，不能按相邻两条标记假设一一对应。
+
+## 2026-12-13 多标签标题与进程锁
+
+在 Apple M4、Xcode 27.2、iOS 27.2 模拟器上用 Release 交错运行基线、新版、新版、基线。两版共用[同一套测试](TerminalSessionTests.m)，只替换 `TerminalSession` 和 `TabBarView`。每轮创建 1、4、8 个标签，第一个标签模拟正在工作的 Codex，其他标签为没有标题的 Shell。预热后让同一个任务交替设置两个标题 100 次。表中为两轮的平均值，[原始数据](tabs-2026-12-13.csv)按执行顺序保存。
+
+| 标签数 | 每次更新，基线 → 新版 | 进程查询次数 | 目录读取次数 | 锁被占用时，基线 → 新版 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 21.75 µs → 5.76 µs | 6 → 0 | 0 → 0 | 12.93 ms → 18.06 µs |
+| 4 | 46.54 µs → 5.67 µs | 9 → 0 | 3 → 0 | 15.16 ms → 16.65 µs |
+| 8 | 82.45 µs → 5.58 µs | 13 → 0 | 7 → 0 | 15.19 ms → 9.36 µs |
+
+- `refresh_us` 从会话刷新计到标签栏更新并读取智能体名称和状态，包含 UIKit 属性赋值。测试使用模拟的前台进程组和进程表，在真实目录描述符上调用 `F_GETPATH`。不含终端解析、后续布局绘制、快捷键刷新或系统实时活动请求。
+- `pid_lookups` 和 `paths` 分别统计每次更新调用 `pid_get_task` 和 `generic_getpath` 的次数。新版只在该任务已有可用信息的连续更新中跳过查询。换任务、缺目录时仍会同步取值。静默变化由串行队列每秒检查，每个标签同时最多有一次检查。
+- `busy_us` 单独计时一次标题和标签栏更新。另一个线程持有 `pids_lock`，等更新完成或信号量的 10 ms 超时到达再释放。线程调度可能让实际等待超过 10 ms。每轮只有一个样本，用于验证是否依赖这把锁，不能据此推算真机长帧比例。
+
+### 复现多标签对照
+
+在仓库根目录运行，`UDID` 指向专用模拟器。最后一条命令仅对新版运行会话回归测试。
+
+```sh
+work=$(mktemp -d)
+git archive e880b57f app/TerminalSession.m app/TerminalSession.h app/TabBarView.m app/TabBarView.h |
+    tar -x -C "$work"
+for version in old new new old
+do
+    if [ "$version" = old ]; then
+        source_dir="$work/app"
+    else
+        source_dir="$PWD/app"
+    fi
+    echo "VARIANT $version"
+    ISH_SESSION_SOURCE="$source_dir" tests/terminal/run.sh "$UDID" -configuration Release \
+        -derivedDataPath "$work/derived" -only-testing:GhosttyTests/TerminalSessionTests/testTabBenchmark
+done
+tests/terminal/run.sh "$UDID" -configuration Release -derivedDataPath "$work/derived" \
+    -only-testing:GhosttyTests/TerminalSessionTests
+```
+
+模拟器完整回归通过 39 项单元测试和 2 项界面测试，ARM64 无签名归档通过。会话测试覆盖工作与等待切换、未读标记、响铃、重命名、标签重排、目录变化、管道加入分页器、进程名截断，以及后台采样返回前已切换任务或退出的情况。目录测试还验证后台线程在读取路径前已释放进程表锁和文件系统锁。真机还要核对切换标签时的虚拟键盘、关闭确认、系统通知和实时活动，并分别记录 1、4、8 个标签时的主线程等待和空闲耗电。

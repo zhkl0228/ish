@@ -18,6 +18,19 @@
 NSNotificationName const TerminalSessionDidChangeNotification = @"TerminalSessionDidChangeNotification";
 NSString *const TerminalSessionNotificationUUIDKey = @"session";
 
+// Sampled together. Only display code uses this snapshot. Actions such as
+// closing a tab or starting a command still query the foreground task.
+@interface TerminalForeground : NSObject
+@property int group;
+@property BOOL shell;
+@property NSArray<NSString *> *programs;
+@property (nullable) NSString *program;
+@property (nullable) NSString *directory;
+@end
+
+@implementation TerminalForeground
+@end
+
 @interface TerminalSession ()
 @property Terminal *terminal;
 @property int pid;
@@ -25,6 +38,8 @@ NSString *const TerminalSessionNotificationUUIDKey = @"session";
 @property int exitCode;
 @property NSUInteger number;
 @property NSDate *startDate;
+@property (nullable) TerminalForeground *foreground;
+@property BOOL polling;
 @property (nullable) NSString *shownTitle; // displayTitle as last announced
 @property TerminalSessionActivity shownActivity; // activity as last announced
 @property TerminalSessionAgent shownAgent; // agent as last announced
@@ -37,10 +52,9 @@ NSString *const TerminalSessionNotificationUUIDKey = @"session";
 @property NSUInteger seenOutputCount;
 @property NSUInteger seenAttentionCount;
 @property BOOL finishedUnseen;
-// A job owned the terminal when last checked
-@property BOOL jobRan;
 - (void)refreshState;
-- (void)attentionAsked;
+- (void)pollOnQueue:(dispatch_queue_t)queue;
+- (void)observeTerminal;
 @end
 
 @implementation TerminalSession
@@ -52,8 +66,21 @@ NSString *const TerminalSessionNotificationUUIDKey = @"session";
 - (NSString *)displayTitle {
     if (self.title.length > 0)
         return self.title;
-    TerminalSessionAgent agent;
-    return [self displayTitleForProgram:self.foregroundProgram agent:&agent];
+    if (self.state == TerminalSessionStateRunning && self.shownTitle)
+        return self.shownTitle;
+    return [NSString stringWithFormat:@"Shell %lu", (unsigned long) self.number];
+}
+
+- (nullable NSString *)foregroundProgram {
+    return self.state == TerminalSessionStateRunning ? self.foreground.program : nil;
+}
+
+- (BOOL)displaysShell {
+    return self.state == TerminalSessionStateRunning && self.foreground.shell;
+}
+
+- (NSArray<NSString *> *)displayedPrograms {
+    return self.state == TerminalSessionStateRunning ? self.foreground.programs : @[];
 }
 
 // Claude Code's titles' glyphs (TerminalSessionAgent), each with the space
@@ -112,7 +139,7 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
     *agent = TerminalSessionAgentNone;
     if (self.state != TerminalSessionStateRunning)
         return nil;
-    int fg_group = self.terminal.foregroundProcessGroup;
+    int fg_group = self.foreground.group;
     if ([program isEqualToString:@"kimi-code"] || [program isEqualToString:@"claude"] ||
         [program isEqualToString:@"codex"] || [program isEqualToString:@"agy"])
         *agent = [self reportedAgentForGroup:fg_group];
@@ -173,17 +200,13 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 }
 
 - (TerminalSessionAgent)agent {
-    TerminalSessionAgent agent;
-    [self jobTitleForProgram:self.foregroundProgram agent:&agent];
-    return agent;
+    return self.state == TerminalSessionStateRunning ? self.shownAgent : TerminalSessionAgentNone;
 }
 
 - (nullable NSString *)agentName {
-    NSString *program = self.foregroundProgram;
-    TerminalSessionAgent agent;
-    [self jobTitleForProgram:program agent:&agent];
-    if (agent == TerminalSessionAgentNone)
+    if (self.agent == TerminalSessionAgentNone)
         return nil;
+    NSString *program = self.foregroundProgram;
     if ([program isEqualToString:@"kimi-code"])
         return @"Kimi";
     if ([program isEqualToString:@"codex"])
@@ -209,29 +232,75 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
     return program ?: place ?: [NSString stringWithFormat:@"Shell %lu", (unsigned long) self.number];
 }
 
-- (nullable NSString *)foregroundProgram {
-    if (self.state != TerminalSessionStateRunning)
+// With pids_lock held. Keep the directory alive after dropping the task
+// and filesystem locks. F_GETPATH can involve a filesystem traversal.
+static struct fd *RetainDirectory(struct task *task) {
+    if (task == NULL || task->fs == NULL)
+        return NULL;
+    lock(&task->fs->lock);
+    struct fd *pwd = fd_retain(task->fs->pwd);
+    unlock(&task->fs->lock);
+    return pwd;
+}
+
+static NSString *ReadDirectory(struct fd *pwd) {
+    if (pwd == NULL)
         return nil;
-    int fg_group = self.terminal.foregroundProcessGroup;
-    int session = self.terminal.sessionId;
-    if (fg_group == 0 || fg_group == session)
-        return nil;
-    // The group's leader, else whichever of it is left (a pipeline's)
-    lock(&pids_lock);
-    struct task *leader = pid_get_task(fg_group);
-    if (TerminalIsSessionShell(leader, session)) {
-        unlock(&pids_lock);
-        return nil;
+    char path[MAX_PATH + 1];
+    int err = generic_getpath(pwd, path);
+    fd_close(pwd);
+    return err < 0 ? nil : [NSString stringWithUTF8String:path];
+}
+
+// Called with pids_lock held. A thread can rename itself under general_lock.
+static NSString *ProgramName(struct task *task) {
+    char name[sizeof(task->comm) + 1] = {};
+    lock(&task->general_lock);
+    memcpy(name, task->comm, sizeof(task->comm));
+    unlock(&task->general_lock);
+    // Linux comm can end in the middle of a UTF-8 character. Keep
+    // that process identifiable in the tab and close confirmation.
+    return [NSString stringWithUTF8String:name] ?: [NSString stringWithFormat:@"PID %d", task->pid];
+}
+
+// A pipeline can outlive its leader. Keep the other names too, for
+// programs such as git's pager that don't own the terminal title.
+static void ReadPrograms(TerminalForeground *info, struct task *leader) {
+    struct pid *pid = pid_get(info.group);
+    NSString *name = leader ? ProgramName(leader) : nil;
+    NSMutableOrderedSet<NSString *> *programs = [NSMutableOrderedSet orderedSet];
+    if (pid != NULL) {
+        struct tgroup *member;
+        list_for_each_entry(&pid->pgroup, member, pgroup) {
+            if (!member->leader->zombie)
+                [programs addObject:member->leader == leader ? name : ProgramName(member->leader)];
+        }
     }
-    NSString *program = leader != NULL ? [NSString stringWithUTF8String:leader->comm] : nil;
+    info.programs = programs.array;
+    info.program = name ?: info.programs.firstObject;
+}
+
+- (TerminalForeground *)readForeground:(int)group directory:(BOOL)needsDirectory {
+    TerminalForeground *info = [TerminalForeground new];
+    info.group = group;
+    int session = self.terminal.sessionId;
+    lock(&pids_lock);
+    struct task *leader = pid_get_task(group ?: self.pid);
+    info.shell = group && TerminalIsSessionShell(leader, session);
+    if (group && group != session && !info.shell)
+        ReadPrograms(info, leader);
+    else
+        info.programs = @[];
+    struct fd *pwd = needsDirectory ? RetainDirectory(leader) : NULL;
     unlock(&pids_lock);
-    return program ?: self.foregroundJobPrograms.firstObject;
+    info.directory = ReadDirectory(pwd);
+    return info;
 }
 
 // The working directory as a tab shows it: ~ for root's home, else its last
 // component
 - (nullable NSString *)placeName {
-    NSString *directory = self.currentDirectory;
+    NSString *directory = self.foreground.directory;
     if (directory == nil)
         return nil;
     if ([directory isEqualToString:@"/root"])
@@ -256,40 +325,73 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 - (void)markSeen {
     self.seenOutputCount = self.terminal.outputCount;
     self.seenAttentionCount = self.terminal.attentionCount;
-    self.finishedUnseen = NO;
-    self.agentStoppedUnseen = NO;
-    [self announceChangesForProgram:self.foregroundProgram];
+    if (self.state == TerminalSessionStateRunning)
+        [self refreshGroup:self.terminal.foregroundProcessGroup seen:YES];
 }
 
-// Checks what runs (TerminalSessionStore): a job that owned the terminal and
-// no longer does has ended. Seen once a second, a job shorter than that may
-// go unnoticed: what ended at once needs no word.
+// A title or a status report needs an immediate update, including brief
+// working -> waiting transitions. Reuse the last sample for that job.
 - (void)refreshState {
     if (self.state != TerminalSessionStateRunning)
         return;
-    NSString *program = self.foregroundProgram;
-    BOOL jobRuns = program != nil;
-    if (self.jobRan && !jobRuns)
-        self.finishedUnseen = YES;
-    self.jobRan = jobRuns;
-    [self announceChangesForProgram:program];
+    [self refreshGroup:self.terminal.foregroundProcessGroup seen:NO];
 }
 
-// Announces displayTitle, activity, agent or agentStoppedUnseen if one
-// changed. Only while it runs: a session that exited announced that already,
-// and another change of one would read as its exit again (a tab kept for a
-// shell that died at once would close).
-- (void)announceChangesForProgram:(NSString *)program {
-    if (self.state != TerminalSessionStateRunning)
+- (void)refreshGroup:(int)group seen:(BOOL)seen {
+    BOOL needsDirectory = !self.title.length &&
+            (!self.terminal.windowTitle.length || self.terminal.windowTitleGroup != group);
+    TerminalForeground *info = self.foreground;
+    if (!info || info.group != group || (needsDirectory && !info.directory))
+        info = [self readForeground:group directory:needsDirectory];
+    [self applyForeground:info seen:seen];
+}
+
+// Shell directory changes, jobs without titles and exec in an existing
+// group need a periodic check. Keep at most one outstanding per tab.
+- (void)pollOnQueue:(dispatch_queue_t)queue {
+    if (self.state != TerminalSessionStateRunning || self.polling)
         return;
+    self.polling = YES;
+    TerminalForeground *previous = self.foreground;
+    BOOL customTitle = self.title.length > 0;
+    int titleGroup = self.terminal.windowTitle.length ? self.terminal.windowTitleGroup : -1;
+    dispatch_async(queue, ^{
+        int group = self.terminal.foregroundProcessGroup;
+        BOOL needsDirectory = !customTitle && group != titleGroup;
+        TerminalForeground *info = [self readForeground:group directory:needsDirectory];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.polling = NO;
+            // A synchronous change may have switched jobs or restored
+            // the directory while this sample was in flight.
+            if (self.state != TerminalSessionStateRunning || self.foreground != previous)
+                return;
+            if (!needsDirectory && !self.title.length &&
+                    (!self.terminal.windowTitle.length || self.terminal.windowTitleGroup != group))
+                return;
+            [self applyForeground:info seen:NO];
+        });
+    });
+}
+
+- (void)applyForeground:(TerminalForeground *)info seen:(BOOL)seen {
+    TerminalForeground *old = self.foreground;
+    self.foreground = info;
+    NSString *program = info.program;
+    if (seen)
+        self.finishedUnseen = NO;
+    else if (old.program && !program)
+        self.finishedUnseen = YES;
+    // An icon can change even if a custom title stays the same.
+    BOOL sameProgram = (old.program == program || [old.program isEqualToString:program]) &&
+            old.shell == info.shell && [old.programs isEqualToArray:info.programs];
     TerminalSessionAgent agent;
     NSString *title = [self displayTitleForProgram:program agent:&agent];
     TerminalSessionActivity activity = self.activity;
-    if (agent == TerminalSessionAgentWorking)
+    if (seen || agent == TerminalSessionAgentWorking)
         self.agentStoppedUnseen = NO;
     else if (self.shownAgent == TerminalSessionAgentWorking)
         self.agentStoppedUnseen = YES;
-    if ([title isEqualToString:self.shownTitle] && activity == self.shownActivity && agent == self.shownAgent &&
+    if (sameProgram && [title isEqualToString:self.shownTitle] && activity == self.shownActivity && agent == self.shownAgent &&
         self.agentStoppedUnseen == self.shownAgentStoppedUnseen)
         return;
     self.shownTitle = title;
@@ -303,7 +405,7 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 // keep-alive's, or behind Control Center), a notification of the system's,
 // the tab's title over what it said ("Bell" for the bell). A session's next
 // takes the place of its last. Tapped, it shows the tab (AppDelegate).
-- (void)attentionAsked {
+- (void)attentionAsked:(NSNotification *)notification {
     [self refreshState];
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive)
         return;
@@ -322,7 +424,10 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 
 - (void)setTitle:(NSString *)title {
     _title = [title copy];
-    [self notifyChanged];
+    if (self.state == TerminalSessionStateRunning)
+        [self refreshState];
+    else
+        [self notifyChanged];
 }
 
 - (void)notifyChanged {
@@ -350,20 +455,12 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
     // own process is login, whose directory never changes.
     int fg_group = self.terminal.foregroundProcessGroup;
     int session = requireShell ? self.terminal.sessionId : 0;
-    NSString *directory = nil;
     lock(&pids_lock);
-    struct task *task = pid_get_task(fg_group != 0 ? fg_group : self.pid);
-    if (task != NULL && task->fs != NULL &&
-            (!requireShell || (fg_group != 0 && TerminalIsSessionShell(task, session)))) {
-        char path[MAX_PATH + 1];
-        lock(&task->fs->lock);
-        int err = generic_getpath(task->fs->pwd, path);
-        unlock(&task->fs->lock);
-        if (err >= 0)
-            directory = [NSString stringWithUTF8String:path];
-    }
+    struct task *task = pid_get_task(fg_group ?: self.pid);
+    BOOL accept = !requireShell || (fg_group && TerminalIsSessionShell(task, session));
+    struct fd *pwd = accept ? RetainDirectory(task) : NULL;
     unlock(&pids_lock);
-    return directory;
+    return ReadDirectory(pwd);
 }
 
 - (BOOL)shellIsForeground {
@@ -382,22 +479,23 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
 - (NSArray<NSString *> *)foregroundJobPrograms {
     if (self.state != TerminalSessionStateRunning)
         return @[];
-    int fg_group = self.terminal.foregroundProcessGroup;
-    int session = self.terminal.sessionId;
-    if (fg_group == 0 || fg_group == session)
-        return @[];
-    NSMutableOrderedSet<NSString *> *programs = [NSMutableOrderedSet orderedSet];
-    lock(&pids_lock);
-    struct pid *pid = pid_get(fg_group);
-    if (pid != NULL && !TerminalIsSessionShell(pid->task, session)) {
-        struct tgroup *group;
-        list_for_each_entry(&pid->pgroup, group, pgroup) {
-            if (!group->leader->zombie)
-                [programs addObject:[NSString stringWithUTF8String:group->leader->comm]];
-        }
-    }
-    unlock(&pids_lock);
-    return programs.array;
+    return [self readForeground:self.terminal.foregroundProcessGroup directory:NO].programs;
+}
+
+- (void)observeTerminal {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(reportChanged:) name:TerminalTitleDidChangeNotification object:self.terminal];
+    [center addObserver:self selector:@selector(reportChanged:) name:TerminalProgramStatusDidChangeNotification object:self.terminal];
+    [center addObserver:self selector:@selector(attentionAsked:) name:TerminalAttentionNotification object:self.terminal];
+}
+
+- (void)reportChanged:(NSNotification *)notification {
+    if (self.state != TerminalSessionStateRunning)
+        return;
+    // Terminal already sampled the foreground group with the report.
+    int group = [notification.name isEqualToString:TerminalTitleDidChangeNotification]
+            ? self.terminal.windowTitleGroup : self.terminal.programStatusGroup;
+    [self refreshGroup:group seen:NO];
 }
 
 @end
@@ -426,26 +524,13 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
         self.mutableSessions = [NSMutableArray new];
         self.livePids = [NSMutableSet new];
         self.nextNumber = 1;
-        // Tab titles follow what runs: a title a program sets at once, the job
-        // that owns the terminal (top started, claude ended) within a second.
-        [NSNotificationCenter.defaultCenter addObserver:self
-                                               selector:@selector(terminalTitleChanged:)
-                                                   name:TerminalTitleDidChangeNotification
-                                                 object:nil];
-        [NSNotificationCenter.defaultCenter addObserver:self
-                                               selector:@selector(terminalAskedAttention:)
-                                                   name:TerminalAttentionNotification
-                                                 object:nil];
-        // and an agent's state, as it reports it
-        [NSNotificationCenter.defaultCenter addObserver:self
-                                               selector:@selector(terminalTitleChanged:)
-                                                   name:TerminalProgramStatusDidChangeNotification
-                                                 object:nil];
+        dispatch_queue_t queue = dispatch_queue_create("app.ish.tabs.poll", DISPATCH_QUEUE_SERIAL);
         __weak typeof(self) weakSelf = self;
         NSTimer *titles = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *_) {
             for (TerminalSession *session in [weakSelf.mutableSessions copy])
-                [session refreshState];
+                [session pollOnQueue:queue];
         }];
+        titles.tolerance = 0.1;
         [NSRunLoop.mainRunLoop addTimer:titles forMode:NSRunLoopCommonModes];
         [NSNotificationCenter.defaultCenter addObserver:self
                                                selector:@selector(processExited:)
@@ -605,27 +690,16 @@ static int start_process(NSArray<NSString *> *command, NSString *directory, Term
     // from main (e.g. SIGHUP on close) would take the "signalling myself" path and
     // not wake the task's thread.
     current = NULL;
+    [session observeTerminal];
+    [session refreshState];
     return session;
-}
-
-- (void)terminalTitleChanged:(NSNotification *)notification {
-    for (TerminalSession *session in [self.mutableSessions copy]) {
-        if (session.terminal == notification.object)
-            [session refreshState];
-    }
-}
-
-- (void)terminalAskedAttention:(NSNotification *)notification {
-    for (TerminalSession *session in [self.mutableSessions copy]) {
-        if (session.terminal == notification.object)
-            [session attentionAsked];
-    }
 }
 
 - (void)closeSession:(TerminalSession *)session {
     NSAssert(NSThread.isMainThread, @"sessions are closed from the main thread");
     if (session.state == TerminalSessionStateClosed)
         return;
+    [NSNotificationCenter.defaultCenter removeObserver:session];
     [session.terminal destroy];
     session.state = TerminalSessionStateClosed;
     [self.mutableSessions removeObject:session];
@@ -677,6 +751,7 @@ static int start_process(NSArray<NSString *> *command, NSString *directory, Term
     reap_init_child(pid);
     for (TerminalSession *session in self.mutableSessions) {
         if (session.pid == pid && session.state == TerminalSessionStateRunning) {
+            [NSNotificationCenter.defaultCenter removeObserver:session];
             session.exitCode = code;
             session.state = TerminalSessionStateExited;
             // Not destroy: the tab stays visible, so output still in flight must be rendered.
