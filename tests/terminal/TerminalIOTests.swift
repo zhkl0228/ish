@@ -1,4 +1,5 @@
 @testable import GhosttyHost
+import IOSurface
 import UIKit
 import XCTest
 
@@ -41,6 +42,7 @@ final class TerminalIOTests: XCTestCase {
 
     @objc private func tick(_ link: CADisplayLink) {
         ticks.append(CACurrentMediaTime())
+        sampleFrame?()
     }
 
     private func p95(_ sample: [Double]) -> Double {
@@ -269,6 +271,135 @@ final class TerminalIOTests: XCTestCase {
         XCTAssertTrue(bridge.farFromBottom)
         bridge.performAction("scroll_to_bottom")
         try await until { !bridge.farFromBottom && bridge.scrollbackText().hasSuffix("row 23 中文") }
+    }
+
+    // A five-bit sequence number in the first row survives parsing, rendering
+    // and frame coalescing. Read only the synthetic test surface, never the
+    // contents of a user's terminal. A display-link sample is not scanout.
+    private func stripe(_ id: Int) -> String {
+        (0..<5).map { bit in
+            let value = id & (1 << bit) == 0 ? 0 : 255
+            return "\u{1b}[48;2;\(value);\(value);\(value)m   "
+        }.joined() + "\u{1b}[0m"
+    }
+
+    private var sampleFrame: (() -> Void)?
+
+    func testFrameBenchmark() async throws {
+        let fixture = TTYFixture()
+        defer { window?.isHidden = true }
+        let bridge = try await attach(fixture)
+        let esc = "\u{1b}"
+        let start = Data("\(esc)[?2026h".utf8)
+        let finish = Data("\(esc)[?2026l".utf8)
+        let history = (0..<4000).map { row in
+            (row < 24 ? stripe(24 - row) : "") + "row \(row) 中文\r\n"
+        }.joined()
+        fixture.writeOutput(Data("\(esc)[?25l\(esc)[H\(history)\(esc)[H\(stripe(0))".utf8) + title("ready"))
+        try await until { fixture.title == "ready" }
+        try await until { bridge.view.layer.sublayers?.contains { $0.contents is IOSurface } == true }
+        let layer = try XCTUnwrap(bridge.view.layer.sublayers?.first { $0.contents is IOSurface })
+        let image = try XCTUnwrap(layer.contents as? IOSurface)
+        // BGRA, one green sample from the middle of each three-cell stripe.
+        guard image.pixelFormat == kCVPixelFormatType_32BGRA, bridge.columns > 15 else {
+            throw XCTSkip("Frame sampling needs a BGRA surface at least 16 cells wide")
+        }
+        let width = image.width, height = image.height
+        let y = height / (2 * bridge.rows)
+        let xs = (0..<5).map { (6 * $0 + 3) * width / (2 * bridge.columns) }
+        func readStripe(_ content: Any?) -> Int? {
+            guard let surface = content as? IOSurface,
+                  surface.width == width && surface.height == height,
+                  surface.pixelFormat == kCVPixelFormatType_32BGRA,
+                  surface.lock(options: .readOnly, seed: nil) == 0 else { return nil }
+            defer { surface.unlock(options: .readOnly, seed: nil) }
+            let row = surface.baseAddress.advanced(by: y * surface.bytesPerRow)
+            var number = 0
+            for (bit, x) in xs.enumerated() where row.load(fromByteOffset: x * 4 + 1, as: UInt8.self) > 127 {
+                number |= 1 << bit
+            }
+            return number
+        }
+
+        var titles = [Int: Double]()
+        var handoffs = [Int: Double]()
+        var samples = [Int: Double]()
+        var last = -1
+        let reportTitle = bridge.titleChanged
+        bridge.titleChanged = { value in
+            if let number = Int(value) { titles[number] = CACurrentMediaTime() }
+            reportTitle?(value)
+        }
+        let observer = layer.observe(\.contents) { layer, _ in
+            let now = CACurrentMediaTime()
+            MainActor.assumeIsolated {
+                if let id = readStripe(layer.contents), handoffs[id] == nil { handoffs[id] = now }
+            }
+        }
+        defer { observer.invalidate() }
+        sampleFrame = {
+            if let number = readStripe(layer.presentation()?.contents), number != last {
+                last = number
+                if samples[number] == nil { samples[number] = CACurrentMediaTime() }
+            }
+        }
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+        defer { link.invalidate(); sampleFrame = nil }
+        try await until { last == 0 }
+        let block = Data(String(repeating: "中文 0123456789abcdefghijklmnop\r\n", count: 30).utf8)
+        for mode in ["follow", "wheel", "history"] {
+            for round in 1...3 {
+                bridge.performAction("scroll_to_bottom")
+                fixture.writeOutput(Data("\(esc)[H\(stripe(0))".utf8) + title("reset-\(round)"))
+                try await until { last == 0 && fixture.title == "reset-\(round)" }
+                titles.removeAll(keepingCapacity: true)
+                handoffs.removeAll(keepingCapacity: true)
+                samples.removeAll(keepingCapacity: true)
+                ticks.removeAll(keepingCapacity: true)
+                var sent = [Int: Double]()
+                for id in 1...24 {
+                    let deadline = ContinuousClock.now + .milliseconds(mode == "follow" ? 20 : 50)
+                    if mode == "history" {
+                        sent[id] = CACurrentMediaTime()
+                        bridge.performAction("scroll_to_row:\(24 - id)")
+                    } else {
+                        var tail = Data()
+                        if mode == "wheel" {
+                            let before = fixture.batches
+                            fixture.sendInput(start)
+                            try await until { fixture.batches > before }
+                            fixture.writeOutput(block)
+                            try await Task.sleep(for: .milliseconds(4))
+                            tail = block + block
+                        } else {
+                            tail = start + Data("\(esc)[\(bridge.rows);1H\r\nrow \(id) 中文".utf8)
+                        }
+                        tail += Data("\(esc)[H\(stripe(id))".utf8) + title(String(id)) + finish
+                        sent[id] = CACurrentMediaTime()
+                        fixture.writeOutput(tail)
+                    }
+                    try await Task.sleep(until: deadline, clock: .continuous)
+                }
+                try await until { last == 24 }
+                func delays(_ times: [Int: Double]) -> [Double] {
+                    sent.compactMap { id, time in times[id].map { ($0 - time) * 1000 } }.sorted()
+                }
+                let parsed = delays(titles)
+                let drawn = delays(handoffs)
+                let seen = delays(samples)
+                let gaps = zip(ticks.dropFirst(), ticks).map { ($0 - $1) * 1000 }
+                XCTAssertEqual(parsed.count, mode == "history" ? 0 : 24)
+                XCTAssertGreaterThanOrEqual(try XCTUnwrap(drawn.first), 0)
+                XCTAssertGreaterThanOrEqual(try XCTUnwrap(seen.first), 0)
+                XCTAssertEqual(bridge.farFromBottom, mode == "history")
+                _ = try XCTUnwrap(gaps.last)
+                NSLog("FRAMEBENCH mode=%@ round=%d title_p95_ms=%.2f layers=%d layer_p95_ms=%.2f " +
+                      "seen=%d p50_ms=%.2f p95_ms=%.2f tick_p95_ms=%.2f",
+                      mode, round, parsed.isEmpty ? 0 : p95(parsed), drawn.count, p95(drawn),
+                      seen.count, seen[(seen.count - 1) / 2], p95(seen), p95(gaps))
+            }
+        }
     }
 
     func testSplitRedrawSurvivesTabSwitch() async throws {

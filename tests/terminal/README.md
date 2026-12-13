@@ -242,9 +242,11 @@ done
 
 真机用 Instruments 同时采集输入事件、`app.ish` 的 `DynamicTracing` 标记和显示时间线。按终端标识分组，比较同一段 Codex 回复的自动跟随、手动上滑和普通 Shell 回看。分别记录正常与低电量模式下的帧间隔、长帧、CPU 时间和能耗。
 
+- 在目标标签可见前开始录制。中途开始录制时，切回目标标签或开始一次滑动即可启用图层观察。停止后切换标签或开始下一次滑动会移除观察。应用没有为追踪另开刷新定时器。
+- `Terminal pan` 记录 Ghostty 现有拖动手势的阶段和鼠标捕获状态。它可能包括选择等拖动，不能把每条都当成一行滚动。用手势起始时间对照输入事件和该终端的图层更新。
 - `Terminal input` 记录应用向客体转发输入时的鼠标捕获状态。结合手势时间线区分滚轮、按键和终端自身应答。普通 Shell 本地滚动可没有客体输入。
 - `TTY input` 是输入队列即将进入行规程的时间。`TTY output` 记录准备调度的批次字节数、是否等待回显和同步结束提示，`Ghostty submit` 表示即将提交给 Ghostty。标记中不包含输入输出内容。
-- 提交后仍有解析和绘制开销。结合实际呈现时间核对卡顿发生在哪一段。连续输入与输出可能合并，不能按相邻两条标记假设一一对应。
+- `Ghostty layer` 记录渲染图层接收新 `IOSurface` 的时间。对照前面的提交标记和后面的系统呈现时间线，分别排查提交后等待和合成显示阶段。连续输入与输出可能合并，不能按相邻两条标记假设一一对应。
 
 ## 2026-12-13 多标签标题与进程锁
 
@@ -284,3 +286,52 @@ tests/terminal/run.sh "$UDID" -configuration Release -derivedDataPath "$work/der
 ```
 
 模拟器完整回归通过 39 项单元测试和 2 项界面测试，ARM64 无签名归档通过。会话测试覆盖工作与等待切换、未读标记、响铃、重命名、标签重排、目录变化、管道加入分页器、进程名截断，以及后台采样返回前已切换任务或退出的情况。目录测试还验证后台线程在读取路径前已释放进程表锁和文件系统锁。真机还要核对切换标签时的虚拟键盘、关闭确认、系统通知和实时活动，并分别记录 1、4、8 个标签时的主线程等待和空闲耗电。
+
+## 2026-12-13 从写入到图层更新
+
+用 [testFrameBenchmark](TerminalIOTests.swift) 追踪同一画面。Apple M4，iPhone Duo 模拟器，iOS 27.2，Release。旧版取 `df7c76c3` 的终端，新版取 `86fe0c00` 加本次追踪改动。按新版、旧版、旧版、新版分别启动。每次每种场景 3 轮，每轮 24 次更新。两版共 864 次。计时运行未主动开启 Instruments 追踪。
+
+模拟滚轮重绘时，新版更早把更新交给 Core Animation，显示回调也更早采到相应的画面。Shell 本地回看的延迟基本持平。结果支持保留 `e880b57f` 的提交调度。这一轮补充了测量，没有再改调度或滚动速度。
+
+| 场景 | 版本 | 标题 P95 | 图层 P95 | 采样 P95 | 图层交付数 | 采到的编号数 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 自动跟随 | 旧版 | 18.715 ms | 20.840 ms | 34.900 ms | 144 | 143 |
+| 自动跟随 | 新版 | 0.055 ms | 2.110 ms | 17.275 ms | 144 | 143 |
+| 模拟滚轮重绘 | 旧版 | 13.755 ms | 16.065 ms | 42.080 ms | 144 | 144 |
+| 模拟滚轮重绘 | 新版 | 0.190 ms | 2.650 ms | 28.190 ms | 144 | 144 |
+| Shell 本地回看 | 旧版 | — | 2.460 ms | 33.350 ms | 144 | 144 |
+| Shell 本地回看 | 新版 | — | 2.375 ms | 33.340 ms | 144 | 144 |
+
+### 测量边界
+
+测试先写入 4,000 行历史。每次更新在第一行画出 5 个黑白色块，表示本轮唯一的序号。测试宿主读取合成画面的 5 个像素。iSH 应用只记录事件，不读取像素。三种场景依次测量。
+
+- `follow` 每 20 ms 向屏幕底部追加一行，跟随输出。计时从写入这次同步更新开始。
+- `wheel` 每 50 ms 模拟一次 Codex 分段重绘。模拟 TTY 回显同步更新起始标记，首批提交后写入约 1 KiB，间隔约 4 ms 再写约 2 KiB 和结束标记。计时从写入末段开始。未包含手势识别、客体执行及生成前两段的时间。
+- `history` 每 50 ms 用 Ghostty 的 `scroll_to_row` 向上移动一行。读的是预先放在历史中的序号，计时从发送本地滚动命令开始。没有客体输出和标题回调。
+
+[原始记录](frames-2026-12-13.csv)中的时间单位均为毫秒，每列相对各自场景的起点。每轮对实际观察到的编号计算分位数，表中取 6 轮 P95 的中位数，计数列则取 6 轮总和。
+
+- `title_p95_ms` 记录带序号的标题到达主线程的时间。历史回看没有该指标。
+- `layers` 和 `layer_p95_ms` 记录通过 `CALayer.contents` 变化首次认出每个序号的数量和延迟，表示 Ghostty 已将渲染结果交给 Core Animation。
+- `seen`、`p50_ms` 和 `p95_ms` 来自 `CADisplayLink` 回调中对 `presentation().contents` 的抽样。`tick_p95_ms` 单独记录回调间隔。采样相位、主线程调度、合成和测试对表面的只读锁都可能影响结果。两个回调之间的画面可能没有被采到，不能由缺少的编号推算物理掉帧数，也不能把两个 P95 相减当成其中一段的 P95。
+
+在仓库根目录指定专用模拟器的 `UDID` 后复跑。
+
+```sh
+set -eu
+work=$(mktemp -d)
+git archive df7c76c3 app/Terminal.h app/Terminal.m app/GhosttyBridge.swift | tar -x -C "$work"
+for variant in new1 old1 old2 new2; do
+    case "$variant" in
+        old*) export ISH_TERMINAL_SOURCE="$work/app" ;;
+        new*) unset ISH_TERMINAL_SOURCE ;;
+    esac
+    log="$work/$variant.log"
+    tests/terminal/run.sh "$UDID" -configuration Release -derivedDataPath "$work/derived" \
+        -only-testing:GhosttyTests/TerminalIOTests/testFrameBenchmark > "$log" 2>&1
+    grep -F 'FRAMEBENCH mode=' "$log"
+done
+```
+
+完整回归通过 40 项单元测试和 2 项界面测试。另在临时测试宿主中强制启用图层观察，记录手势和图层回调，验证了回显、中途切换标签和滑动回看。ARM64 无签名归档通过，归档中的高刷新率许可为开启。尚未在真机上用 Instruments 核对实际呈现和掉帧。

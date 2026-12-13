@@ -1,4 +1,5 @@
 import GhosttyTerminal
+import IOSurface
 import UIKit
 
 // iSH owns the text input client, including its accessory bar and hardware
@@ -289,7 +290,23 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     }
 
     public func terminalDidDetachSurface() {
+        frameObservers.removeAll()
         surfaceChanged?()
+    }
+
+    // Observe only while Instruments is recording a visible terminal. The
+    // renderer hands IOSurfaces to Core Animation on a sublayer. Observe the
+    // handoff without keeping the surface, reading pixels or adding a timer.
+    private var frameObservers = [NSKeyValueObservation]()
+
+    public func traceFrames(_ report: (() -> Void)?) {
+        frameObservers.removeAll()
+        guard let report else { return }
+        for layer in terminal.layer.sublayers ?? [] where !(layer.delegate is UIView) {
+            frameObservers.append(layer.observe(\.contents) { layer, _ in
+                if layer.contents is IOSurface { report() }
+            })
+        }
     }
 
     public func setVisible(_ visible: Bool) {

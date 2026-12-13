@@ -152,6 +152,9 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     UserPreferences *prefs = UserPreferences.shared;
     _ghostty = [[GhosttyBridge alloc] initWithStyle:[prefs terminalStyleWithPalette:prefs.palette]];
     __weak Terminal *weakSelf = self;
+    for (UIGestureRecognizer *gesture in _ghostty.view.gestureRecognizers)
+        if ([gesture isKindOfClass:UIPanGestureRecognizer.class])
+            [gesture addTarget:self action:@selector(traceTerminalPan:)];
     _ghostty.willSendUserInput = ^{
         weakSelf.hasUserInput = YES;
     };
@@ -346,10 +349,35 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     }
 }
 
+// Only observe layer handoffs when tracing is enabled. Refresh on a new
+// gesture as well as visibility changes: recording can start mid-session.
+- (void)updateLayerTrace:(BOOL)visible {
+    if (visible && os_signpost_enabled(terminalLog)) {
+        os_signpost_id_t identifier = os_signpost_id_make_with_id(terminalLog, self);
+        [_ghostty traceFrames:^{
+            os_signpost_event_emit(terminalLog, identifier, "Ghostty layer");
+        }];
+    } else {
+        [_ghostty traceFrames:nil];
+    }
+}
+
+// Observe Ghostty's existing recognizers without changing gesture arbitration.
+// Local history scrolling may never produce an input event at the tty.
+- (void)traceTerminalPan:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateBegan)
+        [self updateLayerTrace:YES];
+    if (os_signpost_enabled(terminalLog))
+        os_signpost_event_emit(terminalLog, os_signpost_id_make_with_id(terminalLog, self), "Terminal pan",
+                "state=%ld mouseCaptured=%d", (long)pan.state, _ghostty.mouseCaptured);
+}
+
 - (void)setOutputFrameRate:(NSInteger)rate {
     lock(&_dataLock);
     _frameInterval = rate > 0 ? 1.0 / rate : 0;
     unlock(&_dataLock);
+
+    [self updateLayerTrace:rate > 0];
 }
 
 // A scheduling hint only. Codex 0.177.3 ends synchronized redraws with
