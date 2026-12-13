@@ -20,4 +20,12 @@ __attribute__((visibility("default")))
 - (void)destroy NS_SWIFT_MAIN_ACTOR;
 @end
 
+// A single guest process for the history sampler. Its clock is controlled
+// by tests, or uses real Mach queries during the overhead measurement.
+@interface UsageFixture : NSObject
++ (void)process:(NSString *)name started:(uint64_t)ticks cpu:(uint64_t)cpu exiting:(BOOL)exiting;
++ (NSDictionary<NSString *, NSNumber *> *)sample:(BOOL)enabled;
++ (void)benchmark;
+@end
+
 NS_ASSUME_NONNULL_END

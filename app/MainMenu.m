@@ -54,6 +54,7 @@
 - (void)sendSuspend:(id)sender;
 - (void)showAbout:(id)sender;
 - (void)showClipboardSettings:(id)sender;
+- (void)showProcessUsage:(id)sender;
 - (void)showFind:(id)sender;
 - (void)toggleClipboard:(id)sender;
 - (void)toggleClipboardCapture:(id)sender;
@@ -261,6 +262,7 @@ static UIMenu *ToolsMenu(void) {
         ]),
         Group(@"tools.background", @[
             Cmd(@"Keep Running in Background", @"location", @selector(toggleKeepAlive:), nil),
+            Cmd(@"CPU & Energy…", @"chart.bar", @selector(showProcessUsage:), nil),
         ]),
         Group(@"tools.saved", @[
             DynamicSubmenu(@"Saved Commands", @"bolt", @"savedcommands", ^{ return SavedCommandItems(); }),

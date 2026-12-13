@@ -12,9 +12,36 @@ public enum TestAppearance {
 
 @main
 struct Host: App {
+    // A deterministic history in the test host's own container.
+    @MainActor private static let usage: UsageMonitor = {
+        let history = UsageHistory(directory: URL.cachesDirectory.appendingPathComponent("ProcessUsage"))
+        let now = Date()
+        do {
+            try history.clear()
+            for i in 0..<48 {
+                let date = now.addingTimeInterval(Double(-i * 3600))
+                let value = UInt64(1 + (i * 7) % 13)
+                try history.record([
+                    "codex": UsageAmount(cpu: value * 4_000_000, energy: value * 1_200_000_000),
+                    "git": UsageAmount(cpu: 200_000, energy: 90_000_000)
+                ], background: false, at: date)
+                try history.record(["zsh": UsageAmount(cpu: 400_000, uncovered: 400_000),
+                                    "node": UsageAmount(cpu: value * 1_000_000, energy: value * 300_000_000)],
+                                   background: true, at: date)
+            }
+        } catch {
+            fatalError("Cannot seed usage history: \(error)")
+        }
+        let monitor = UsageMonitor.shared
+        monitor.start { _ in UsageSample(cpu: 0, energy: 0, processes: [:]) }
+        return monitor
+    }()
+
     var body: some Scene {
         WindowGroup {
-            if ProcessInfo.processInfo.arguments.contains("--gesture-test") {
+            if ProcessInfo.processInfo.arguments.contains("--usage-test") {
+                UsageView(monitor: Self.usage)
+            } else if ProcessInfo.processInfo.arguments.contains("--gesture-test") {
                 GestureFixture()
             } else {
                 Color.clear

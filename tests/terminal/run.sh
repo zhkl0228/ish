@@ -13,6 +13,7 @@ app=${ISH_TERMINAL_SOURCE:-../../app}
 cp TTYFixture.[hm] TerminalIOTests.swift "$app"/Terminal.[hm] ../../app/DelayedUITask.[hm] "$work/"
 cp project.yml Host.swift GhosttyTests.swift GestureTests.swift Preferences.m "$work/"
 cp ../../app/QuickSession.swift QuickSessionTests.swift TerminalShellTests.m "$work/"
+cp ../../app/Usage*.swift ../../app/ProcessUsage.[hm] UsageFixture.m UsageTests.swift "$work/"
 cp "$app"/GhosttyBridge.swift ../../app/TerminalPaste.swift ../../app/Theme.[hm] ../../app/UserPreferences.[hm] "$work/"
 mkdir -p "$work/fs/proc"
 cp ../../fs/proc/ish.h "$work/fs/proc/"

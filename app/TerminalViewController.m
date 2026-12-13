@@ -2555,6 +2555,10 @@ static NSString *ShellQuoted(NSString *string) {
     [self presentViewController:details animated:YES completion:nil];
 }
 
+- (void)showProcessUsage:(id)sender {
+    [self presentViewController:[UsageMonitor.shared viewController] animated:YES completion:nil];
+}
+
 - (void)toggleKeepAlive:(id)sender {
     BackgroundKeepAlive *keepAlive = BackgroundKeepAlive.shared;
     if (keepAlive.denied) {

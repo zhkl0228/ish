@@ -20,6 +20,11 @@ targets:
       - GhosttyBridge.swift
       - TerminalPaste.swift
       - QuickSession.swift
+      - UsageHistory.swift
+      - UsageMonitor.swift
+      - UsageView.swift
+      - ProcessUsage.m
+      - UsageFixture.m
       - Terminal.m
       - DelayedUITask.m
       - TTYFixture.m
@@ -55,6 +60,7 @@ targets:
       - GhosttyTests.swift
       - TerminalIOTests.swift
       - QuickSessionTests.swift
+      - UsageTests.swift
       - TerminalShellTests.m
     settings:
       base:

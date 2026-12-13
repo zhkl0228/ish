@@ -9,7 +9,7 @@
 | 3 | Mac 回归通过，待真机验证 | 分开设置首次编译和淘汰后的再次编译阈值。缩短 PIC 翻译表查询的持锁时间。统计无 JIT 慢路径，减少调度循环的检查和写入。 | 比较 Codex 的六档再编译阈值、Node 和 Git 的共享与独立读写 TLB。复跑[五项编译及文件基准](../benchmark/swipterm/README.md)，检查内置 rg 的 AOT 命中率。 |
 | 4 | 模拟器和 Codex CLI 通过，待真机验证 | 让 Codex 支持粘贴图片和拖入文件。 | 验证中文、空格、多文件、取消、临时文件清理和纯文本粘贴。 |
 | 5 | 模拟器和 Mac CLI 通过，待真机验证 | 以工作目录和启动命令保存快捷会话。 | 验证一键进入项目、目录失效、手动开标签和会话恢复。 |
-| 6 | 待做 | 记录前后台进程的 CPU 时间和能耗趋势。 | 核对采样开销和留存空间，区分实际测量值和估计值。 |
+| 6 | 模拟器和 Mac CLI 通过，待真机验证 | 记录前后台进程的 CPU 时间和能耗趋势。 | 核对采样开销和留存空间，区分实际测量值和估计值。 |
 
 ## 第一步进展
 
@@ -45,12 +45,19 @@
 
 [快捷会话验证](../tests/terminal/README.md#快捷会话)覆盖了保存和编辑、旧菜单失效、三种 Shell 的登录脚本和 Codex 项目目录。若用户已开始输入或粘贴，取消待执行的命令。修正了 BusyBox login 启动的 zsh 被误判为普通任务的问题，这也影响虚拟键盘上的 `a→`。真机还需核对长按菜单、外接键盘和恢复标签。
 
+## 第六步进展
+
+2026-12-13 在「⋯ → Tools → CPU & Energy」查看最近 24 小时和最近 10 天的进程统计。按 iSH 在前台或后台分开累计，点柱子查看该时段的排行。CPU 时间来自客体线程计数。进程能耗按 CPU 时间分摊应用能耗，缺失时保留 CPU 时间并提示。支持暂停和清空历史。
+
+每两分钟采样，切换前后台时补采。退出时结算剩余 CPU 时间，包含两次采样之间就退出的短命令。把退出线程的 CPU 时间和 I/O 一起转到进程，避免和正在运行的线程重复计算。详见[统计口径、测试和开销](../tests/terminal/README.md#进程的-cpu-时间和能耗)。
+
 候选交互改进还包括短查询延迟搜索、搜索历史、中文组合输入和外接键盘协作。根据第一步的测量决定搜索优化的优先级。
 
 ## 对照资料
 
 - [Swipterm 终端会话](https://github.com/swipt-automation/Swipterm/blob/bf2cbe1f34ac318cd84d72fb3ef45552f42b7a13/Swipterm/Terminal/TerminalSession.swift)
 - [Swipterm 快捷会话](https://github.com/swipt-automation/Swipterm/blob/bf2cbe1f34ac318cd84d72fb3ef45552f42b7a13/Swipterm/Terminal/TerminalShortcut.swift)
+- [Swipterm 前后台用量记录](https://github.com/swipt-automation/Swipterm/blob/bf2cbe1f34ac318cd84d72fb3ef45552f42b7a13/Swipterm/Model/PowerUsageStore.swift)
 - [SwiptermKit 分段回收和热点计数](https://github.com/swipt-automation/SwiptermKit/blob/12384d711b95fce50da5ec43acba78e3be45c0b6/VMM/cpu/cpu_jit.inc)
 - [iSH 同机基准](../benchmark/swipterm/results-2026-12-12.md)
 

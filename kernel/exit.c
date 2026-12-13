@@ -216,23 +216,19 @@ static void exit_current(int status, bool ran) {
     // save things that our parent might be interested in
     current->exit_code = status; // FIXME locking
     struct rusage_ rusage = ran ? rusage_get_current() : (struct rusage_) {};
+    // Transfer CPU time and I/O to the group in the same critical section
+    // that removes this thread from live accounting. Otherwise a concurrent
+    // rusage_of_group can count both the thread and its final CPU time.
+    lock(&pids_lock);
     lock(&current->group->lock);
     rusage_add(&current->group->rusage, &rusage);
     struct rusage_ group_rusage = current->group->rusage;
-    unlock(&current->group->lock);
-
-    // the actual freeing needs pids_lock
-    lock(&pids_lock);
-    // What it read and wrote, to its group's as it leaves the group's list
-    // (exit_tgroup, below): each counted once in /proc/<pid>/io
-    // (task_io_of_group). One the safety valve gave up on is gone from the
-    // list, its counts in the group's (do_exit_group).
+    // do_exit_group already transferred I/O for a thread it gave up on.
     if (!current->exiting) {
         struct task_io io = task_io_of_thread(current);
-        lock(&current->group->lock);
         task_io_add(&current->group->io, &io);
-        unlock(&current->group->lock);
     }
+    unlock(&current->group->lock);
     current->exiting = true;
     // release the sighand (may already be NULL if another thread in the group
     // exited concurrently and released it, e.g. after safety-valve SIGUSR1)

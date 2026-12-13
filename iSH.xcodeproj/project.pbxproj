@@ -25,10 +25,16 @@
 		AA6A05770000000000000006 /* GhosttyBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A05770000000000000004 /* GhosttyBridge.swift */; };
 		AA6A05780000000000000006 /* TerminalPaste.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A05780000000000000004 /* TerminalPaste.swift */; };
 		AA6A05790000000000000006 /* QuickSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A05790000000000000004 /* QuickSession.swift */; };
+		AA6A057A0000000000000006 /* UsageHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A057A0000000000000004 /* UsageHistory.swift */; };
+		AA6A057B0000000000000006 /* UsageMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A057B0000000000000004 /* UsageMonitor.swift */; };
+		AA6A057C0000000000000006 /* UsageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A057C0000000000000004 /* UsageView.swift */; };
 		AA6A05770000000000000001 /* GhosttyTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = AA6A05770000000000000002 /* GhosttyTerminal */; };
 		AA6A05770000000000000003 /* GhosttyBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A05770000000000000004 /* GhosttyBridge.swift */; };
 		AA6A05780000000000000003 /* TerminalPaste.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A05780000000000000004 /* TerminalPaste.swift */; };
 		AA6A05790000000000000003 /* QuickSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A05790000000000000004 /* QuickSession.swift */; };
+		AA6A057A0000000000000003 /* UsageHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A057A0000000000000004 /* UsageHistory.swift */; };
+		AA6A057B0000000000000003 /* UsageMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A057B0000000000000004 /* UsageMonitor.swift */; };
+		AA6A057C0000000000000003 /* UsageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A057C0000000000000004 /* UsageView.swift */; };
 		8142C8EA91D93080F9B439FC /* BackgroundKeepAlive.m in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000003 /* BackgroundKeepAlive.m */; };
 		627655DAA05F11193CEAAF30 /* ClipboardItemViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = C9F5184E00E5A825E6039CDE /* ClipboardItemViewController.m */; };
 		0944FE0C9DFB369BAB13DFAE /* ClipboardSettingsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = CE331FAA24D08D73A2254BAF /* ClipboardSettingsViewController.m */; };
@@ -171,6 +177,7 @@
 		83339ED5AC086DD47F1DFD92 /* MonitorStripView.m in Sources */ = {isa = PBXBuildFile; fileRef = 33A5ED90BCF94E8F02CF71F1 /* MonitorStripView.m */; };
 		AD73F38C646D985744D94F5B /* MonitorDetailViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 9B33E330436B7DAFF9CB4C2A /* MonitorDetailViewController.m */; };
 		91B2EE7834408CB02B4097F1 /* MonitorSampler.m in Sources */ = {isa = PBXBuildFile; fileRef = FC16CCE0F1BA542252CD40CC /* MonitorSampler.m */; };
+		AA6A057D0000000000000003 /* ProcessUsage.m in Sources */ = {isa = PBXBuildFile; fileRef = AA6A057D0000000000000004 /* ProcessUsage.m */; };
 		DED412D316F6978118C14682 /* MonitorColumnView.m in Sources */ = {isa = PBXBuildFile; fileRef = EE2BB9D646014739B7043C22 /* MonitorColumnView.m */; };
 		2AD0EA27CEF84347B6DA2CF0 /* FloatingToolsView.m in Sources */ = {isa = PBXBuildFile; fileRef = 8EFE2AC813804ABEA23D0517 /* FloatingToolsView.m */; };
 		81C52A3089E4BCC299788CC0 /* FlickPadView.m in Sources */ = {isa = PBXBuildFile; fileRef = 4296B47DDBDDD137B26B1F6C /* FlickPadView.m */; };
@@ -216,6 +223,7 @@
 		F08205DAB85935B5E4DA8556 /* MonitorStripView.m in Sources */ = {isa = PBXBuildFile; fileRef = 33A5ED90BCF94E8F02CF71F1 /* MonitorStripView.m */; };
 		C60A8E83C3D4A43E185DDBD6 /* MonitorDetailViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 9B33E330436B7DAFF9CB4C2A /* MonitorDetailViewController.m */; };
 		DEFCE7A73F25F7ED9B991522 /* MonitorSampler.m in Sources */ = {isa = PBXBuildFile; fileRef = FC16CCE0F1BA542252CD40CC /* MonitorSampler.m */; };
+		AA6A057D0000000000000006 /* ProcessUsage.m in Sources */ = {isa = PBXBuildFile; fileRef = AA6A057D0000000000000004 /* ProcessUsage.m */; };
 		F40628B47D5394EEAD548D4F /* MonitorColumnView.m in Sources */ = {isa = PBXBuildFile; fileRef = EE2BB9D646014739B7043C22 /* MonitorColumnView.m */; };
 		4FB8911FDF574F03A2335021 /* FloatingToolsView.m in Sources */ = {isa = PBXBuildFile; fileRef = 8EFE2AC813804ABEA23D0517 /* FloatingToolsView.m */; };
 		3258EFC979CBE11FD1A06A83 /* FlickPadView.m in Sources */ = {isa = PBXBuildFile; fileRef = 4296B47DDBDDD137B26B1F6C /* FlickPadView.m */; };
@@ -395,6 +403,9 @@
 		AA6A05770000000000000004 /* GhosttyBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyBridge.swift; sourceTree = "<group>"; };
 		AA6A05780000000000000004 /* TerminalPaste.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPaste.swift; sourceTree = "<group>"; };
 		AA6A05790000000000000004 /* QuickSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickSession.swift; sourceTree = "<group>"; };
+		AA6A057A0000000000000004 /* UsageHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageHistory.swift; sourceTree = "<group>"; };
+		AA6A057B0000000000000004 /* UsageMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageMonitor.swift; sourceTree = "<group>"; };
+		AA6A057C0000000000000004 /* UsageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageView.swift; sourceTree = "<group>"; };
 		408A2639236440F8008A4E81 /* iOSFS.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iOSFS.m; sourceTree = "<group>"; };
 		408A263B23644102008A4E81 /* iOSFS.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iOSFS.h; sourceTree = "<group>"; };
 		40AEF95FC5D957E4D8F5E6A1 /* AppARM64-ffmpeg.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "AppARM64-ffmpeg.xcconfig"; sourceTree = "<group>"; };
@@ -587,7 +598,9 @@
 		5AA2200FC3D9942B80D9DE0D /* MonitorDetailViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MonitorDetailViewController.h; sourceTree = "<group>"; };
 		9B33E330436B7DAFF9CB4C2A /* MonitorDetailViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MonitorDetailViewController.m; sourceTree = "<group>"; };
 		39D7AD2FC5FFC645E2347106 /* MonitorSampler.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MonitorSampler.h; sourceTree = "<group>"; };
+		AA6A057D0000000000000005 /* ProcessUsage.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ProcessUsage.h; sourceTree = "<group>"; };
 		FC16CCE0F1BA542252CD40CC /* MonitorSampler.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MonitorSampler.m; sourceTree = "<group>"; };
+		AA6A057D0000000000000004 /* ProcessUsage.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ProcessUsage.m; sourceTree = "<group>"; };
 		B8EF8ACD8DF1B96D45A7A7A6 /* MonitorColumnView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MonitorColumnView.h; sourceTree = "<group>"; };
 		38EDBB6C0FCD4784BA48A644 /* FloatingToolsView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = FloatingToolsView.h; sourceTree = "<group>"; };
 		EE2BB9D646014739B7043C22 /* MonitorColumnView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MonitorColumnView.m; sourceTree = "<group>"; };
@@ -1016,12 +1029,17 @@
 				AA6A05770000000000000004 /* GhosttyBridge.swift */,
 				AA6A05780000000000000004 /* TerminalPaste.swift */,
 				AA6A05790000000000000004 /* QuickSession.swift */,
+				AA6A057A0000000000000004 /* UsageHistory.swift */,
+				AA6A057B0000000000000004 /* UsageMonitor.swift */,
+				AA6A057C0000000000000004 /* UsageView.swift */,
 				343AD69E5B94D3810979AE03 /* MonitorStripView.h */,
 				33A5ED90BCF94E8F02CF71F1 /* MonitorStripView.m */,
 				5AA2200FC3D9942B80D9DE0D /* MonitorDetailViewController.h */,
 				9B33E330436B7DAFF9CB4C2A /* MonitorDetailViewController.m */,
 				39D7AD2FC5FFC645E2347106 /* MonitorSampler.h */,
+				AA6A057D0000000000000005 /* ProcessUsage.h */,
 				FC16CCE0F1BA542252CD40CC /* MonitorSampler.m */,
+				AA6A057D0000000000000004 /* ProcessUsage.m */,
 				7F1101FEA94662783BD33327 /* Localizable.xcstrings */,
 				B8EF8ACD8DF1B96D45A7A7A6 /* MonitorColumnView.h */,
 				38EDBB6C0FCD4784BA48A644 /* FloatingToolsView.h */,
@@ -2042,6 +2060,7 @@
 				83339ED5AC086DD47F1DFD92 /* MonitorStripView.m in Sources */,
 				AD73F38C646D985744D94F5B /* MonitorDetailViewController.m in Sources */,
 				91B2EE7834408CB02B4097F1 /* MonitorSampler.m in Sources */,
+				AA6A057D0000000000000003 /* ProcessUsage.m in Sources */,
 				DED412D316F6978118C14682 /* MonitorColumnView.m in Sources */,
 				2AD0EA27CEF84347B6DA2CF0 /* FloatingToolsView.m in Sources */,
 				81C52A3089E4BCC299788CC0 /* FlickPadView.m in Sources */,
@@ -2052,6 +2071,9 @@
 				AA6A05770000000000000003 /* GhosttyBridge.swift in Sources */,
 				AA6A05780000000000000003 /* TerminalPaste.swift in Sources */,
 				AA6A05790000000000000003 /* QuickSession.swift in Sources */,
+				AA6A057A0000000000000003 /* UsageHistory.swift in Sources */,
+				AA6A057B0000000000000003 /* UsageMonitor.swift in Sources */,
+				AA6A057C0000000000000003 /* UsageView.swift in Sources */,
 				AA000111AF96D90D00FFB7A4 /* UpgradeRootViewController.m in Sources */,
 				AA000112AF96D90D00FFB7A4 /* SceneDelegate.m in Sources */,
 				AA000113AF96D90D00FFB7A4 /* AboutExternalKeyboardViewController.m in Sources */,
@@ -2116,6 +2138,7 @@
 				F08205DAB85935B5E4DA8556 /* MonitorStripView.m in Sources */,
 				C60A8E83C3D4A43E185DDBD6 /* MonitorDetailViewController.m in Sources */,
 				DEFCE7A73F25F7ED9B991522 /* MonitorSampler.m in Sources */,
+				AA6A057D0000000000000006 /* ProcessUsage.m in Sources */,
 				F40628B47D5394EEAD548D4F /* MonitorColumnView.m in Sources */,
 				4FB8911FDF574F03A2335021 /* FloatingToolsView.m in Sources */,
 				3258EFC979CBE11FD1A06A83 /* FlickPadView.m in Sources */,
@@ -2126,6 +2149,9 @@
 				AA6A05770000000000000006 /* GhosttyBridge.swift in Sources */,
 				AA6A05780000000000000006 /* TerminalPaste.swift in Sources */,
 				AA6A05790000000000000006 /* QuickSession.swift in Sources */,
+				AA6A057A0000000000000006 /* UsageHistory.swift in Sources */,
+				AA6A057B0000000000000006 /* UsageMonitor.swift in Sources */,
+				AA6A057C0000000000000006 /* UsageView.swift in Sources */,
 				BBC3863E276817A900CC8C2E /* UpgradeRootViewController.m in Sources */,
 				BB28C79D26896B1F00BDC834 /* SceneDelegate.m in Sources */,
 				BB28C79E26896B1F00BDC834 /* AboutExternalKeyboardViewController.m in Sources */,

@@ -33,6 +33,7 @@
 #import "Screenshot.h"
 #import "UIActions.h"
 #import "DeviceStatus.h"
+#import "ProcessUsage.h"
 #import "ShareInbox.h"
 #import "AgentActivityTracker.h"
 #import "UserPreferences.h"
@@ -74,6 +75,7 @@ static int thermal_state(void) {
 }
 
 static void ios_handle_exit(struct task *task, int code) {
+    UsageRecordExit(task);
     // we are interested in init and in children of init
     // this is called with pids_lock as an implementation side effect, please do not cite as an example of good API design
     if (task->parent != NULL && task->parent->parent != NULL)
@@ -511,6 +513,11 @@ static void mount_terminal_paste(void) {
         });
     }];
     
+    if (bootError == 0 && ![NSUserDefaults.standardUserDefaults boolForKey:@"recovery"]) {
+        [UsageMonitor.shared startWithSampler:^UsageSample *(BOOL enabled) {
+            return UsageSampleProcesses(enabled);
+        }];
+    }
     // The DNS servers again as the network changes (Wi-Fi, cellular, a VPN):
     // the monitor says so of every path, the first at its start. Into init's
     // /etc/resolv.conf: none without a boot.
