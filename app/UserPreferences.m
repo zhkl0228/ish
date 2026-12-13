@@ -185,11 +185,8 @@ bool remove_user_default_impl(const char *name) {
             kPreferenceShowMetersKey: @(YES),
             kPreferenceColumnKeysFollowProgramKey: @(YES),
             kPreferenceColorSchemeKey: @(ColorSchemeMatchSystem),
-            kPreferenceThemeKey: @"Default",
+            kPreferenceThemeKey: @"1337",
             kHostnameOverrideKey: UIDevice.currentDevice.name,
-        }];
-        // https://webkit.org/blog/10247/new-webkit-features-in-safari-13-1/
-        [_defaults registerDefaults:@{
             kPreferenceFontFamilyKey: kSystemMonospacedFontName,
         }];
         get_all_defaults_keys = get_all_defaults_keys_impl;
@@ -447,17 +444,32 @@ bool remove_user_default_impl(const char *name) {
     [self _setUserTheme:[_defaults valueForKey:kPreferenceThemeKey]];
 }
 
+// The terminal, keyboard and controls must agree about manual overrides
+// even when the system has the opposite appearance.
+- (BOOL)usesDarkPalette {
+    return self.colorScheme == ColorSchemeMatchSystem ? self.class.systemThemeIsDark : self.colorScheme == ColorSchemeAlwaysDark;
+}
+
 - (Palette *)palette {
-    switch (self.colorScheme) {
-        case ColorSchemeMatchSystem:
-            return self.class.systemThemeIsDark ? self.theme.darkPalette : self.theme.lightPalette;
-        case ColorSchemeAlwaysDark:
-            return self.theme.darkPalette;
-        default:
-            NSAssert(NO, @"invalid color scheme");
-        case ColorSchemeAlwaysLight:
-            return self.theme.lightPalette;
+    return self.usesDarkPalette ? self.theme.darkPalette : self.theme.lightPalette;
+}
+
+- (NSDictionary<NSString *, id> *)terminalStyleWithPalette:(Palette *)palette {
+    NSMutableDictionary<NSString *, id> *style = [@{
+        @"fontFamily": self.fontFamily,
+        @"fontSize": self.fontSize,
+        @"foregroundColor": palette.foregroundColor,
+        @"backgroundColor": palette.backgroundColor,
+        @"blinkCursor": @(self.blinkCursor),
+        @"minimumContrastRatio": @(UIAccessibilityDarkerSystemColorsEnabled() ? 4.5 : 1),
+        @"cursorShape": self.cursorShapeName,
+    } mutableCopy];
+    if (palette.cursorColor)
+        style[@"cursorColor"] = palette.cursorColor;
+    if (palette.colorPaletteOverrides) {
+        style[@"colorPaletteOverrides"] = palette.colorPaletteOverrides;
     }
+    return style;
 }
 
 // MARK: shouldDisableDimming
@@ -916,7 +928,7 @@ bool remove_user_default_impl(const char *name) {
 }
 
 - (BOOL)requestingDarkAppearance {
-    return (self.class.systemThemeIsDark && !self.theme.appearance.darkOverride) || (!self.class.systemThemeIsDark && self.theme.appearance.lightOverride);
+    return self.usesDarkPalette ? !self.theme.appearance.darkOverride : self.theme.appearance.lightOverride;
 }
 
 - (UIUserInterfaceStyle)userInterfaceStyle {
@@ -928,7 +940,7 @@ bool remove_user_default_impl(const char *name) {
 }
 
 - (UIStatusBarStyle)statusBarStyle {
-    return self.requestingDarkAppearance ? UIStatusBarStyleLightContent : UIStatusBarStyleDefault;
+    return self.requestingDarkAppearance ? UIStatusBarStyleLightContent : UIStatusBarStyleDarkContent;
 }
 
 @end

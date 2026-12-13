@@ -244,7 +244,7 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // loop is to act on it (keyboardDidSomething:)
 @property (nullable) NSNotification *pendingKeyboardNotice;
 @property BOOL keyboardNoticeScheduled;
-// The tab shown whose page waits for its keyboard to move (setSelectedSession:)
+// The tab waiting for its keyboard to move (setSelectedSession:)
 @property (nullable) TerminalSession *sessionAwaitingKeyboard;
 // The pending notice came while the scene was in the background (the app
 // switcher's snapshots, the screen locked), kept for sceneDidActivate: said
@@ -414,13 +414,13 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
 }
 
 // "3/12"; "0/0" for no match; nothing before there is text to find. The
-// matches are counted up to the first 1000.
+// match count comes from the active surface.
 - (void)showIndex:(NSInteger)index count:(NSInteger)count {
     if (self.field.text.length == 0) {
         self.countLabel.text = nil;
         return;
     }
-    self.countLabel.text = [NSString stringWithFormat:@"%ld/%ld%@", (long) index + 1, (long) count, count >= 1000 ? @"+" : @""];
+    self.countLabel.text = [NSString stringWithFormat:@"%ld/%ld", (long) index + 1, (long) count];
 }
 
 @end
@@ -711,8 +711,7 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
 // in its directory.
 static NSString *const kSavedTabsKey = @"Saved Tabs";
 
-// Where an earlier version kept what each tab showed (term.js's serialize), a
-// file named by its uuid: removed as the tabs are restored
+// Remove obsolete tab snapshots as their sessions are restored.
 static NSURL *SavedTabsDirectory(void) {
     NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
                                                           inDomains:NSUserDomainMask].firstObject;
@@ -800,15 +799,8 @@ static NSURL *SavedTabsDirectory(void) {
     [left markSeen];
     [session markSeen];
     self.sessionAwaitingKeyboard = nil;
-    // Its page put in the view once its keyboard has moved, the view then as
-    // high as the page is to be. Put in at the height the tab left had, the
-    // page was laid out at it and again at its own, its program drawing for
-    // both (2026-11-29, 864 and 865: Claude Code shook), and WebKit once kept
-    // the first (865: "its page 101x16, ... the web view {867, 591}", a tab
-    // half high). The keyboard's notice is acted on a turn of the run loop
-    // after it moves (scheduleKeyboardNotice), which puts the page in; with
-    // none in 0.3 s, it is put in then.
-    // The left tab's page taken out first, not to be laid out at this one's.
+    // Attach the new surface at its final size after the keyboard moves.
+    // A transient resize would make a full-screen program redraw twice.
     if (ownKeyboard && !hardwareKeyboard && session.keyboardUp != self.termView.isFirstResponder) {
         self.termView.terminal = nil;
         self.sessionAwaitingKeyboard = session;
@@ -827,8 +819,7 @@ static NSURL *SavedTabsDirectory(void) {
         [self giveKeyboardOf:session];
 }
 
-// The tab whose page waited for its keyboard put in the view: the keyboard's
-// notice acted on (scheduleKeyboardNotice), or 0.3 s gone (setSelectedSession:)
+// The keyboard settled, or its 300 ms timeout expired.
 - (void)showSessionAwaitingKeyboard {
     TerminalSession *session = self.sessionAwaitingKeyboard;
     if (session == nil)
@@ -1066,7 +1057,10 @@ static NSURL *SavedTabsDirectory(void) {
         self.monitorColumn.foregroundColor = foreground;
         // The column's keys on their glass: the theme's foreground, a circle
         // of it under the finger as the system's bar marks its chosen tab
-        self.columnKeysGlass.overrideUserInterfaceStyle = UserPreferences.shared.requestingDarkAppearance ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+        self.columnKeysGlass.overrideUserInterfaceStyle = UserPreferences.shared.userInterfaceStyle;
+        self.shelf.overrideUserInterfaceStyle = UserPreferences.shared.userInterfaceStyle;
+        self.findBar.overrideUserInterfaceStyle = UserPreferences.shared.userInterfaceStyle;
+        [self setNeedsStatusBarAppearanceUpdate];
         for (BarButton *key in self.columnKeys.arrangedSubviews) {
             [key setKeyColor:UIColor.clearColor
                 pressedColor:[foreground colorWithAlphaComponent:0.18]
@@ -1122,7 +1116,7 @@ static NSURL *SavedTabsDirectory(void) {
 // app, suspended, went on with it when it came back, deaf to touches, until
 // the watchdog killed it (0x8BADF00D, scene-update; build/ish-crash-reports
 // of 2026-11-22 174953 and 180445, of 2026-11-23 162024, 193015, 204457 and
-// 204518, hterm's and xterm.js's alike). So the last of the notices of a
+// 204518). So the last of the notices of a
 // turn of the run loop is acted on after it, once, and in the background not
 // at all: the last of them when the scene is active again.
 - (void)keyboardDidSomething:(NSNotification *)notification {
@@ -1298,10 +1292,14 @@ static const char *SceneActivationStateName(UISceneActivationState state) {
     [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class] withAction:@selector(userInterfaceStyleChanged)];
 }
 
-// Hack to resolve a layering mismatch between the UI and preferences.
+// A change of system appearance affects the resolved colors, but leaves
+// the saved choice of "Match System" untouched.
 - (void)userInterfaceStyleChanged {
-    // Ensure that the relevant things listening for this will update.
-    UserPreferences.shared.colorScheme = UserPreferences.shared.colorScheme;
+    UserPreferences *prefs = UserPreferences.shared;
+    if (prefs.colorScheme == ColorSchemeMatchSystem) {
+        [prefs willChangeValueForKey:@"colorScheme"];
+        [prefs didChangeValueForKey:@"colorScheme"];
+    }
 }
 
 #pragma mark Bar
@@ -1508,15 +1506,15 @@ static const char *SceneActivationStateName(UISceneActivationState state) {
 // after half a second, ten times a second, like a hardware key. Ctrl from the
 // bar is taken once and applies to the whole press.
 - (IBAction)arrowKeyDown:(UIButton *)sender {
-    NSString *sequence = [self.terminal arrow:arrowKeyFinals[sender.tag]
-                                    modifiers:[self.termView takeBarModifiers]];
-    [self.termView insertSequence:sequence];
+    char direction = arrowKeyFinals[sender.tag];
+    UIKeyModifierFlags modifiers = [self.termView takeBarModifiers];
+    [self.termView sendCursorKey:direction modifiers:modifiers];
     [self.arrowRepeat invalidate];
     __weak typeof(self) weakSelf = self;
     self.arrowRepeat = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:NO block:^(NSTimer *_) {
-        [weakSelf.termView insertSequence:sequence];
+        [weakSelf.termView sendCursorKey:direction modifiers:modifiers];
         weakSelf.arrowRepeat = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *_) {
-            [weakSelf.termView insertSequence:sequence];
+            [weakSelf.termView sendCursorKey:direction modifiers:modifiers];
         }];
     }];
 }
@@ -1640,7 +1638,7 @@ static const CGFloat kColumnKeysBottom = 24;
         [weakSelf.termView insertControlChar:key];
     };
     letterPad.moveCursor = ^(char direction) {
-        [weakSelf.termView insertSequence:[weakSelf.terminal arrow:direction modifiers:0]];
+        [weakSelf.termView sendCursorKey:direction modifiers:0];
     };
     letterPad.insertSequence = ^(NSString *sequence) {
         [weakSelf.termView insertSequence:sequence];
@@ -1759,13 +1757,13 @@ static const CGFloat kColumnKeysBottom = 24;
 
 // The column's up and down arrows, with the bar's modifiers as its arrows'
 - (void)pressColumnUp:(UIView *)key {
-    [self.termView insertSequence:[self.terminal arrow:'A' modifiers:[self.termView takeBarModifiers]]];
+    [self.termView sendCursorKey:'A' modifiers:[self.termView takeBarModifiers]];
 }
 - (void)pressColumnDown:(UIView *)key {
-    [self.termView insertSequence:[self.terminal arrow:'B' modifiers:[self.termView takeBarModifiers]]];
+    [self.termView sendCursorKey:'B' modifiers:[self.termView takeBarModifiers]];
 }
 - (void)pressColumnRight:(UIView *)key {
-    [self.termView insertSequence:[self.terminal arrow:'C' modifiers:[self.termView takeBarModifiers]]];
+    [self.termView sendCursorKey:'C' modifiers:[self.termView takeBarModifiers]];
 }
 - (void)pressColumnAcceptChar:(UIView *)key {
     [self.termView insertSequence:@"\x06"];
@@ -1819,14 +1817,6 @@ static const CGFloat kColumnKeysBottom = 24;
 - (void)updateColumnProfile {
     // The keyboard bar also follows tab and job changes with the column hidden.
     [self updateSymbolKey];
-    // Claude Code's wheel reports scroll 2 lines (claude-wrapper), and the
-    // first after a turn none
-    BOOL claude = [self.selectedSession.foregroundJobPrograms containsObject:@"claude"];
-    NSUInteger wheelLines = claude ? 2 : 1, wheelTurnEaten = claude ? 1 : 0;
-    if (self.termView.wheelLines != wheelLines)
-        self.termView.wheelLines = wheelLines;
-    if (self.termView.wheelTurnEaten != wheelTurnEaten)
-        self.termView.wheelTurnEaten = wheelTurnEaten;
     if (self.columnKeys.hidden)
         return;
     ColumnKeyProfile profile = [self columnProfileForSession:self.selectedSession];

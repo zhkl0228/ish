@@ -3,12 +3,12 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>91</integer>
+    <integer>92</integer>
     <key>files</key>
     <array>
         <dict>
             <key>dst</key>
-            <string>/etc/terminfo/x/xterm-ish-kitty-sixel</string>
+            <string>/etc/terminfo/x/xterm-ish-kitty</string>
             <key>link</key>
             <string>xterm-256color</string>
         </dict>

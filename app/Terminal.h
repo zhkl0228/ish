@@ -6,16 +6,9 @@
 //
 
 #import <UIKit/UIKit.h>
-#import <WebKit/WebKit.h>
 
 struct tty;
-@class Palette;
-
-// WKUserContentController retains its message handlers, so anything that owns
-// the web view must register through this to avoid a retain cycle.
-@interface WeakScriptMessageHandler : NSObject <WKScriptMessageHandler>
-- (instancetype)initWithHandler:(id <WKScriptMessageHandler>)handler;
-@end
+@class GhosttyBridge;
 
 @interface Terminal : NSObject
 
@@ -30,13 +23,10 @@ struct tty;
 
 - (int)sendOutput:(const void *)buf length:(int)len;
 - (void)sendInput:(NSData *)input;
-// A paste: to the input, between the markers of a bracketed paste if the
-// program asked for them, its newlines returns (xterm.js's term.paste)
+// The surface applies the program's bracketed paste mode.
 - (void)pasteText:(NSString *)text;
-
-- (NSString *)arrow:(char)direction;
-// With modifiers, xterm's CSI 1;m form (2=Shift, 3=Alt, 5=Ctrl, ...).
-- (NSString *)arrow:(char)direction modifiers:(UIKeyModifierFlags)modifiers;
+- (void)scrollToBottom;
+- (void)redrawProgram;
 
 // Make this terminal no longer be the singleton terminal with its type and number. Will happen eventually if all references go away, but sometimes you want it to happen now.
 // Hangs up the tty: reads fail, the foreground job gets SIGHUP, and the
@@ -62,7 +52,7 @@ struct tty;
 @property (readonly) NSString *windowTitle; // nil until a program sets one
 @property (readonly) int windowTitleGroup;
 // What the program owning the terminal says it does (Kimi Code, Claude Code,
-// Codex and Antigravity CLI program status, OSC 7501: term.js): working, idle,
+// Codex and Antigravity CLI program status, OSC 7501): working, idle,
 // done (its turn over; Kimi's: and not yet seen, idle again once it thinks it was),
 // nil before any report and after clear; and the process group that owned
 // the terminal then, as with the title. Each change posts
@@ -73,23 +63,16 @@ struct tty;
 // tells from it that something was written while it was not looked at.
 // Main thread.
 @property (readonly) NSUInteger outputCount;
-// What a program asked to be told of (the bell, a notification: term.js),
+// What a program asked to be told of (a bell or notification),
 // counted, and the text of the last ("" for the bell). Each posts
 // TerminalAttentionNotification. Main thread.
 @property (readonly) NSUInteger attentionCount;
 @property (readonly) NSString *attentionText;
 
-@property (readonly) WKWebView *webView;
-// The page's style (term.js's updateStyle): the preferences' font and cursor,
-// in this palette. Each load of the page is given the preferences' own
-// (TerminalView gives it its view's, as it shows it).
-+ (NSDictionary<NSString *, id> *)styleWithPalette:(Palette *)palette;
+// The surface lives with its tty, including while a different tab is visible.
+@property (nonatomic, readonly) GhosttyBridge *ghostty;
 // The tty's name for the kernel log (pts/3, tty1), "no tty" without one
 @property (readonly) NSString *ttyName;
-@property (nonatomic) BOOL enableVoiceOverAnnounce;
-// Use KVO on this
-@property (readonly) BOOL loaded;
-
 @end
 
 extern NSNotificationName const TerminalTitleDidChangeNotification;

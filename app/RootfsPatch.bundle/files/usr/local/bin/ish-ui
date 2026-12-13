@@ -11,12 +11,10 @@
 #   tab new              a new tab, after the others, shown
 #   keyboard show|hide   the keyboard, given to the terminal or taken
 #   clipboard show|hide  the clipboard's shelf
-#   page reload          the shown tab's page loaded again, as when iOS ends
-#                        its web content process, the program in it made to
-#                        draw its screen again
+#   page reload          ask the foreground program to redraw its screen
 # Refused while iSH is not in front, and while an alert waits for an answer.
 if [ $# -eq 0 ]; then
-    sed -n '3,17s/^# \{0,1\}//p' "$0" >&2
+    sed -n '3,15s/^# \{0,1\}//p' "$0" >&2
     exit 1
 fi
 # busybox's echo writes it in one write, which the file takes as the whole

@@ -5,7 +5,7 @@
 //  Created by Theodore Dubois on 11/3/17.
 //
 
-#import "ScrollbarView.h"
+#import "iSH-Swift.h"
 #import "TerminalView.h"
 #import "UserPreferences.h"
 #import "UIApplication+OpenURL.h"
@@ -17,62 +17,21 @@ struct rowcol {
     int col;
 };
 
-@interface TerminalView () <UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate>
+@interface TerminalView () <UIGestureRecognizerDelegate>
 
 @property (nonatomic) NSMutableArray<UIKeyCommand *> *keyCommands;
-@property ScrollbarView *scrollbarView;
-@property (nonatomic) BOOL terminalFocused;
-// While the native scrollbar is being updated from the terminal's own scroll
-// state, its scroll events must not be sent back to the terminal.
-@property BOOL syncingScroll;
-// How far the terminal scrolls, in points: the lines above its last screen
-// (term.js's newScrollRange). The scroll view's content is that and its own
-// height, so that its bottom is the terminal's.
-@property CGFloat scrollRange;
-// In a full-screen program's screen (the alternate one), which has no lines
-// above it to scroll, the drags are the program's mouse wheel (term.js's
-// newWheelScrolling and wheel). wheelSent: the drag's way already sent.
-@property BOOL wheelScrolling;
-@property CGFloat wheelSent;
-// A drag let go while moving: the wheel goes on, slowing as a scroll view does
-@property (nullable) CADisplayLink *wheelMomentum;
-@property CGFloat wheelVelocity;
-@property CGPoint wheelPoint;
-
 // Down to the terminal's bottom, shown while it is scrolled up more than a
-// screen (updateBottomButton)
+// screen (showBottomButton:)
 @property UIButton *bottomButton;
 // The size changed here: the next style shows it (sizeLabel)
 @property BOOL showsSizeAtNextStyle;
 @property (nullable) UIVisualEffectView *sizeView;
 @property (nullable) UILabel *sizeLabel;
-// Where the page's cells end (term.js's screenEdge), 0 before it says: the
-// margin view's left
-@property CGFloat screenEdge;
-@property (nullable) NSLayoutConstraint *marginLeading;
 @property UITapGestureRecognizer *marginTap;
-// The long press that selects (selectByPress:)
-@property UILongPressGestureRecognizer *selectPress;
-
-// What an input method is putting together, drawn at the cursor (term.js's
-// setComposition)
 @property (nonatomic, nullable) NSString *markedText;
-// Where the cursor is in the web view (term.js's cursorRect): an input
-// method's candidates go by it
-@property CGRect cursorRect;
-@property (nullable) NSString *selectedText;
 @property UITextRange *markedRange;
 @property UITextRange *selectedRange;
-
-// The selection's menu (Copy, and Open Link for a link), and where it points:
-// the selection's rows
-@property UIEditMenuInteraction *editMenu;
-@property CGRect selectionRect;
-@property (nullable) NSString *selectionLink;
-@property UIImpactFeedbackGenerator *pressFeedback;
-
 @property struct rowcol floatingCursor;
-@property CGSize floatingCursorSensitivity;
 @property CGSize actualFloatingCursorSensitivity;
 
 @end
@@ -87,52 +46,6 @@ struct rowcol {
     self.inputAssistantItem.leadingBarButtonGroups = @[];
     self.inputAssistantItem.trailingBarButtonGroups = @[];
 
-    ScrollbarView *scrollbarView = self.scrollbarView = [[ScrollbarView alloc] initWithFrame:self.bounds];
-    scrollbarView.delegate = self;
-    scrollbarView.showsVerticalScrollIndicator = NO;
-    // Dragging the terminal down into the keyboard pulls the keyboard down with
-    // the finger, as in Messages. That needs the drag to start even with nothing
-    // to scroll (no scrollback, or a full-screen program like tmux), which takes
-    // bouncing. The bounce doesn't show: the web view stays pinned in place and
-    // the page clamps the out-of-range scroll positions it is sent.
-    scrollbarView.alwaysBounceVertical = YES;
-    scrollbarView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
-    [scrollbarView.panGestureRecognizer addTarget:self action:@selector(scrollPanned:)];
-    [self addSubview:scrollbarView];
-
-    // Cmd-click opens links. The web view doesn't reliably pass Cmd through to
-    // the page, so the modifier is read here.
-    UITapGestureRecognizer *linkClick = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(linkClicked:)];
-    linkClick.cancelsTouchesInView = NO;
-    linkClick.delegate = self;
-    [self addGestureRecognizer:linkClick];
-
-    // A long press selects the word under it, and a drag on from there as far
-    // as the finger goes (the page's selection: term.js); letting go shows its
-    // menu (Copy). The page draws the text, so there is no text of the web
-    // view's to select. In a program that asked for the mouse's reports it is
-    // the program's mouse instead, the left button held down from the press
-    // until it is let go (term.js's pressBegan), and the program's to select
-    // and copy.
-    UILongPressGestureRecognizer *select = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(selectByPress:)];
-    select.minimumPressDuration = 0.4;
-    select.delegate = self;
-    [self addGestureRecognizer:select];
-    self.selectPress = select;
-    self.pressFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-
-    // A finger tapped three times, quickly: Ctrl-L (clearTapped:). The taps
-    // are the page's clicks as well, as one finger's always are: one in the
-    // input asks for the keyboard, a program that asked for the mouse's
-    // reports gets the three (the user's wish over two fingers tapped twice,
-    // which were no one's, 2026-12-01).
-    UITapGestureRecognizer *clear = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(clearTapped:)];
-    clear.numberOfTapsRequired = 3;
-    clear.delegate = self;
-    [self addGestureRecognizer:clear];
-
-    // A tap on the margin view is its (marginTapped), not the page's click
-    // there; a drag from it still scrolls, a long press still selects
     UITapGestureRecognizer *marginTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tappedMargin:)];
     marginTap.delegate = self;
     [self addGestureRecognizer:marginTap];
@@ -162,7 +75,7 @@ struct rowcol {
     config.image = [UIImage systemImageNamed:@"arrow.down"];
     config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     UIButton *bottom = [UIButton buttonWithConfiguration:config primaryAction:[UIAction actionWithHandler:^(UIAction *_) {
-        [weakSelf.terminal.webView evaluateJavaScript:@"exports.scrollToBottom()" completionHandler:nil];
+        [weakSelf.terminal scrollToBottom];
     }]];
     bottom.accessibilityLabel = @"Scroll to Bottom";
     bottom.translatesAutoresizingMaskIntoConstraints = NO;
@@ -185,108 +98,79 @@ struct rowcol {
     self.terminal = nil;
 }
 
-- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey,id> *)change context:(void *)context {
-    if (object == _terminal) {
-        if (_terminal.loaded) {
-            [self installTerminalView];
-            [self _updateStyle];
-        }
-    }
-}
-
-static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollRange", @"newScrollTop", @"newWheelScrolling", @"openLink",
-                                     @"findResults", @"cursorRect", @"screenEdge"};
-
 - (void)setTerminal:(Terminal *)terminal {
-    if (_terminal) {
-        [_terminal removeObserver:self forKeyPath:@"loaded"];
-        [self uninstallTerminalView];
-    }
+    if (terminal == _terminal)
+        return;
+
+    GhosttyBridge *previous = _terminal.ghostty;
+    self.markedText = nil;
+    previous.cursorMoved = nil;
+    previous.requestKeyboard = nil;
+    previous.openURL = nil;
+    previous.findResults = nil;
+    previous.scrollChanged = nil;
+    [previous setVisible:NO];
+    [previous.view removeFromSuperview];
 
     _terminal = terminal;
-    [_terminal addObserver:self forKeyPath:@"loaded" options:NSKeyValueObservingOptionInitial context:nil];
-    if (_terminal.loaded)
-        [self installTerminalView];
-    else
-        // A terminal shown before it has a page: the page made now, put in
-        // this view once it has loaded (observeValueForKeyPath:). It was made
-        // by what first touched it, the terminal's focus (setTerminalFocused:)
-        // as a new tab took the keyboard; a new tab's keyboard down (1a440320),
-        // nothing did, and the tab stayed empty till shown again (2026-11-29)
-        (void) _terminal.webView;
+    GhosttyBridge *bridge = terminal.ghostty;
+    [self showBottomButton:bridge.farFromBottom];
+    if (!bridge)
+        return;
+    __weak typeof(self) weakSelf = self;
+    bridge.requestKeyboard = ^(CGFloat y) {
+        TerminalView *view = weakSelf;
+        if (!view || view.keyboardWithheld || view.isFirstResponder)
+            return;
+        GhosttyBridge *current = view.terminal.ghostty;
+        CGRect cursor = current.cursorRect;
+        if (view.limitKeyboardTapToInput && view.limitKeyboardTapToInput(current.mouseCaptured) &&
+                cursor.origin.y > cursor.size.height && fabs(y - CGRectGetMidY(cursor)) > 1.5 * cursor.size.height)
+            return;
+        [view becomeFirstResponder];
+    };
+    bridge.openURL = ^(NSString *url) {
+        [UIApplication askToOpenURL:url];
+    };
+    bridge.findResults = ^(NSInteger index, NSInteger count) {
+        TerminalView *view = weakSelf;
+        if (view.findResults)
+            view.findResults(index, count);
+    };
+    bridge.scrollChanged = ^(BOOL far) {
+        [weakSelf showBottomButton:far];
+    };
+    [self updateCursorTracking];
+    [self _updateStyle];
+    [self layoutTerminal];
+    [self insertSubview:bridge.view atIndex:0];
+    [bridge setVisible:YES];
 }
 
-- (void)installTerminalView {
-    NSAssert(_terminal.loaded, @"should probably not be installing a non-loaded terminal");
-    UIView *superview = self.terminal.webView.superview;
-    if (superview != nil) {
-        NSAssert(superview == self.scrollbarView, @"installing terminal that is already installed elsewhere");
-        return;
-    }
-
-    WKWebView *webView = _terminal.webView;
-    // with its size, a new tab's page made at the screen's (2026-11-29: its
-    // prompt out of sight till the tab was shown again)
-    printk("terminal shown: %s, its page %s, the view %s\n", _terminal.ttyName.UTF8String,
-           NSStringFromCGSize(webView.frame.size).UTF8String, NSStringFromCGSize(self.bounds.size).UTF8String);
-    _terminal.enableVoiceOverAnnounce = YES;
-    webView.scrollView.scrollEnabled = NO;
-    // A tap on the status bar is the terminal's scroll view's (to the top of
-    // the scrollback), which takes this one's and the tab strip's not having it
-    webView.scrollView.scrollsToTop = NO;
-    webView.scrollView.delaysContentTouches = NO;
-    webView.scrollView.canCancelContentTouches = NO;
-    webView.scrollView.panGestureRecognizer.enabled = NO;
-    id <WKScriptMessageHandler> handler = [[WeakScriptMessageHandler alloc] initWithHandler:self];
-    for (int i = 0; i < sizeof(HANDLERS)/sizeof(HANDLERS[0]); i++) {
-        [webView.configuration.userContentController addScriptMessageHandler:handler name:HANDLERS[i]];
-    }
-    webView.frame = (CGRect) {.size = self.scrollbarView.bounds.size};
-    self.opaque = webView.opaque = NO;
-    webView.backgroundColor = UIColor.clearColor;
-
-    self.scrollbarView.contentView = webView;
-    [self.scrollbarView addSubview:webView];
-
-    // The scrollbar still holds the previous terminal's metrics. Reset them without
-    // telling the new terminal, then ask it for its own state: anything that happened
-    // while it was detached (output, scrolling, focus changes) was not delivered to us.
-    self.syncingScroll = YES;
-    self.scrollbarView.contentSize = CGSizeZero;
-    self.scrollbarView.contentOffset = CGPointZero;
-    self.syncingScroll = NO;
-    self.wheelScrolling = NO;
-    [webView evaluateJavaScript:@"exports.resyncScroll()" completionHandler:nil];
-    self.terminalFocused = self.isFirstResponder;
+- (void)setKeyboardWithheld:(BOOL)keyboardWithheld {
+    _keyboardWithheld = keyboardWithheld;
+    [self updateCursorTracking];
 }
 
-- (void)uninstallTerminalView {
-    // remove old terminal
-    UIView *superview = _terminal.webView.superview;
-    if (superview != self.scrollbarView) {
-        NSAssert(superview == nil, @"uninstalling terminal that is installed elsewhere");
+- (void)updateCursorTracking {
+    GhosttyBridge *bridge = self.terminal.ghostty;
+    if (!self.keyboardWithheld) {
+        bridge.cursorMoved = nil;
         return;
     }
-
-    [self stopWheelMomentum];
-    // what an input method had put together stays with this view, not the page
-    if (_markedText != nil) {
-        _markedText = nil;
-        [_terminal.webView evaluateJavaScript:@"exports.setComposition('')" completionHandler:nil];
-    }
-    [_terminal.webView removeFromSuperview];
-    self.scrollbarView.contentView = nil;
-    for (int i = 0; i < sizeof(HANDLERS)/sizeof(HANDLERS[0]); i++) {
-        [_terminal.webView.configuration.userContentController removeScriptMessageHandlerForName:HANDLERS[i]];
-    }
-    _terminal.enableVoiceOverAnnounce = NO;
+    __weak typeof(self) weakSelf = self;
+    bridge.cursorMoved = ^{
+        TerminalView *view = weakSelf;
+        if (view.cursorMoved)
+            view.cursorMoved();
+    };
 }
 
 #pragma mark Styling
 
 - (void)_updateStyle {
     NSAssert(NSThread.isMainThread, @"This method needs to be called on the main thread");
-    if (!self.terminal.loaded)
+    if (!self.terminal)
         return;
     BOOL showSize = self.showsSizeAtNextStyle;
     self.showsSizeAtNextStyle = NO;
@@ -295,19 +179,10 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollRange", 
     if (self.overrideAppearance != OverrideAppearanceNone) {
         palette = self.overrideAppearance == OverrideAppearanceLight ? prefs.theme.lightPalette : prefs.theme.darkPalette;
     }
-    NSDictionary<NSString *, id> *themeInfo = [Terminal styleWithPalette:palette];
-    NSString *json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:themeInfo options:0 error:nil] encoding:NSUTF8StringEncoding];
-    int fontSize = prefs.fontSize.intValue;
-    // updateStyle returns the columns and rows the style makes
-    [self.terminal.webView evaluateJavaScript:[NSString stringWithFormat:@"exports.updateStyle(%@)", json] completionHandler:^(NSArray<NSNumber *> *size, NSError *error){
-        if (error != nil) {
-            NSLog(@"updateStyle: %@", error);
-            return;
-        }
-        [self updateFloatingCursorSensitivity];
-        if (showSize)
-            [self showFontSize:fontSize columns:size[0].intValue rows:size[1].intValue];
-    }];
+    GhosttyBridge *bridge = self.terminal.ghostty;
+    [bridge updateStyle:[prefs terminalStyleWithPalette:palette]];
+    if (showSize)
+        [self showFontSize:prefs.fontSize.intValue columns:(int)bridge.columns rows:(int)bridge.rows];
 }
 
 // Increase Contrast, turned on or off in Settings: the terminal's colors
@@ -335,16 +210,6 @@ static const int kMaxFontSize = 72;
     // observer calls on the main queue after this
     self.showsSizeAtNextStyle = YES;
     prefs.fontSize = @(size);
-}
-
-// Ctrl-L, as typed: a shell's clear, the prompt drawn again at the top; a
-// full-screen program's redraw. Felt as it is sent. What the taps, as clicks,
-// selected (xterm.js's double and triple clicks select a word, a line) goes
-// with the screen.
-- (void)clearTapped:(UITapGestureRecognizer *)tap {
-    [self.pressFeedback impactOccurred];
-    [self.terminal.webView evaluateJavaScript:@"exports.clearSelection()" completionHandler:nil];
-    [self insertControlChar:'l'];
 }
 
 // The font's size and the terminal's columns and rows, over the terminal for
@@ -385,119 +250,8 @@ static const int kMaxFontSize = 72;
 
 #pragma mark Focus and scrolling
 
-- (void)setTerminalFocused:(BOOL)terminalFocused {
-    _terminalFocused = terminalFocused;
-    NSString *script = terminalFocused ? @"exports.setFocused(true)" : @"exports.setFocused(false)";
-    [self.terminal.webView evaluateJavaScript:script completionHandler:nil];
-}
-
-- (BOOL)becomeFirstResponder {
-    self.terminalFocused = YES;
-    // No reloadInputViews here. It does nothing before the view is first
-    // responder, and once it is, becomeFirstResponder comes again when a tab
-    // is tapped or UIKit brings the keyboard back with the scene: reloading
-    // then took the extra keys off the keyboard and put them back, and the
-    // terminal kept the bottom it had been given without them, the keys
-    // covering its last line. A change of the extra keys reloads them itself
-    // (TerminalViewController's _updateStyleFromPreferences:).
-    return [super becomeFirstResponder];
-}
-- (BOOL)resignFirstResponder {
-    self.terminalFocused = NO;
-    return [super resignFirstResponder];
-}
-- (void)windowDidBecomeKey:(NSNotification *)notif {
-    self.terminalFocused = YES;
-}
-- (void)windowDidResignKey:(NSNotification *)notif {
-    self.terminalFocused = NO;
-}
-
 - (IBAction)loseFocus:(id)sender {
     [self resignFirstResponder];
-}
-
-- (void)willMoveToWindow:(UIWindow *)newWindow {
-    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    if (self.window != nil) {
-        [center removeObserver:self
-                          name:UIWindowDidBecomeKeyNotification
-                        object:self.window];
-        [center removeObserver:self
-                          name:UIWindowDidResignKeyNotification
-                        object:self.window];
-    }
-    if (newWindow != nil) {
-        [center addObserver:self
-                   selector:@selector(windowDidBecomeKey:)
-                       name:UIWindowDidBecomeKeyNotification
-                     object:newWindow];
-        [center addObserver:self
-                   selector:@selector(windowDidResignKey:)
-                       name:UIWindowDidResignKeyNotification
-                     object:newWindow];
-    } else {
-        [self stopWheelMomentum];
-    }
-}
-
-- (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
-    if ([message.name isEqualToString:@"syncFocus"]) {
-        self.terminalFocused = self.terminalFocused;
-    } else if ([message.name isEqualToString:@"focus"]) {
-        // {line, input, inputEnd, alternate, fresh} (term.js): the line tapped,
-        // the input's first and last, in the buffer's lines. Where the input is
-        // known, only a tap on it, or a line next to it, brings the keyboard
-        // up. A new or cleared screen's input alone at its top is the exception:
-        // a tap anywhere gives input focus, which a hardware keyboard takes
-        // without the software keyboard.
-        NSDictionary *tap = message.body;
-        BOOL fresh = [tap[@"fresh"] boolValue];
-        BOOL alternate = [tap[@"alternate"] boolValue];
-        BOOL inputOnly = self.limitKeyboardTapToInput ? self.limitKeyboardTapToInput(alternate) : !alternate;
-        NSInteger line = [tap[@"line"] integerValue];
-        if (inputOnly && !fresh && (line < [tap[@"input"] integerValue] - 1 || line > [tap[@"inputEnd"] integerValue] + 1))
-            return;
-        if (self.keyboardWithheld)
-            return;
-        if (!self.isFirstResponder) {
-            [self becomeFirstResponder];
-        }
-    } else if ([message.name isEqualToString:@"newScrollRange"]) {
-        self.scrollRange = [message.body doubleValue];
-        [self applyScrollRange];
-        // output below what shows takes it further from the bottom
-        [self updateBottomButton];
-    } else if ([message.name isEqualToString:@"newScrollTop"]) {
-        CGFloat newOffset = [message.body doubleValue];
-        if (self.scrollbarView.contentOffset.y == newOffset)
-            return;
-        self.syncingScroll = YES;
-        [self.scrollbarView setContentOffset:CGPointMake(0, newOffset) animated:NO];
-        self.syncingScroll = NO;
-    } else if ([message.name isEqualToString:@"newWheelScrolling"]) {
-        self.wheelScrolling = [message.body boolValue];
-        if (!self.wheelScrolling)
-            [self stopWheelMomentum];
-        [self updateBottomButton];
-    } else if ([message.name isEqualToString:@"openLink"]) {
-        [UIApplication askToOpenURL:message.body];
-    } else if ([message.name isEqualToString:@"findResults"]) {
-        NSArray<NSNumber *> *results = message.body;
-        if (self.findResults != nil)
-            self.findResults(results[0].integerValue, results[1].integerValue);
-    } else if ([message.name isEqualToString:@"cursorRect"]) {
-        NSArray<NSNumber *> *rect = message.body;
-        self.cursorRect = CGRectMake(rect[0].doubleValue, rect[1].doubleValue, rect[2].doubleValue, rect[3].doubleValue);
-        if (self.cursorMoved != nil)
-            self.cursorMoved();
-    } else if ([message.name isEqualToString:@"screenEdge"]) {
-        // The page's points are this view's: the web view is at its left
-        // edge, as wide as it is (installTerminalView)
-        self.screenEdge = [message.body doubleValue];
-        self.marginLeading.constant = self.screenEdge;
-        self.marginView.hidden = NO;
-    }
 }
 
 - (void)setMarginView:(UIView *)marginView {
@@ -505,126 +259,9 @@ static const int kMaxFontSize = 72;
         return;
     [_marginView removeFromSuperview];
     _marginView = marginView;
-    self.marginLeading = nil;
-    if (marginView == nil)
-        return;
-    marginView.translatesAutoresizingMaskIntoConstraints = NO;
-    marginView.hidden = self.screenEdge == 0;
-    // over the terminal, under the button down and the font's size
-    [self insertSubview:marginView aboveSubview:self.scrollbarView];
-    self.marginLeading = [marginView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:self.screenEdge];
-    [NSLayoutConstraint activateConstraints:@[
-        self.marginLeading,
-        [marginView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
-        [marginView.topAnchor constraintEqualToAnchor:self.topAnchor],
-        [marginView.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
-    ]];
-}
-
-#pragma mark Selection
-
-- (void)selectByPress:(UILongPressGestureRecognizer *)press {
-    WKWebView *webView = self.terminal.webView;
-    if (webView.superview == nil)
-        return;
-    NSString *script;
-    void (^done)(id, NSError *) = nil;
-    switch (press.state) {
-        case UIGestureRecognizerStateBegan:
-            // the drag is the selection's, not a scroll
-            self.scrollbarView.panGestureRecognizer.enabled = NO;
-            // a tap felt as the word is taken, as in a text field
-            [self.pressFeedback impactOccurred];
-            script = @"exports.pressBegan(x, y)";
-            break;
-        case UIGestureRecognizerStateChanged:
-            script = @"exports.pressMoved(x, y)";
-            break;
-        case UIGestureRecognizerStateEnded: {
-            self.scrollbarView.panGestureRecognizer.enabled = YES;
-            // the selection's menu, unless the program had the press
-            script = @"return exports.pressEnded(x, y)";
-            __weak typeof(self) weakSelf = self;
-            done = ^(id showsMenu, NSError *error) {
-                if ([showsMenu isKindOfClass:NSNumber.class] && [showsMenu boolValue])
-                    [weakSelf showSelectionMenu];
-            };
-            break;
-        }
-        default:
-            // cancelled: no menu, but a program's button let go all the same
-            self.scrollbarView.panGestureRecognizer.enabled = YES;
-            script = @"exports.pressEnded(x, y)";
-            break;
-    }
-    CGPoint point = [press locationInView:webView];
-    [webView callAsyncJavaScript:script
-                       arguments:@{@"x": @(point.x), @"y": @(point.y)}
-                         inFrame:nil
-                  inContentWorld:WKContentWorld.pageWorld
-               completionHandler:done];
-}
-
-// The selection's menu, pointing at its rows
-- (void)showSelectionMenu {
-    WKWebView *webView = self.terminal.webView;
-    [webView callAsyncJavaScript:@"return exports.getSelection()"
-                       arguments:@{}
-                         inFrame:nil
-                  inContentWorld:WKContentWorld.pageWorld
-               completionHandler:^(id selection, NSError *error) {
-        if (![selection isKindOfClass:NSDictionary.class])
-            return;
-        // the URL a link long pressed opens, else null
-        id link = selection[@"link"];
-        self.selectionLink = link == NSNull.null ? nil : link;
-        NSArray<NSNumber *> *rect = selection[@"rect"];
-        self.selectionRect = [self convertRect:CGRectMake(rect[0].doubleValue, rect[1].doubleValue,
-                                                          rect[2].doubleValue, rect[3].doubleValue)
-                                      fromView:webView];
-        CGPoint top = CGPointMake(CGRectGetMidX(self.selectionRect), CGRectGetMinY(self.selectionRect));
-        if (self.editMenu == nil) {
-            self.editMenu = [[UIEditMenuInteraction alloc] initWithDelegate:self];
-            [self addInteraction:self.editMenu];
-        }
-        [self.editMenu presentEditMenuWithConfiguration:[UIEditMenuConfiguration configurationWithIdentifier:nil sourcePoint:top]];
-    }];
-}
-
-- (UIMenu *)editMenuInteraction:(UIEditMenuInteraction *)interaction menuForConfiguration:(UIEditMenuConfiguration *)configuration suggestedActions:(NSArray<UIMenuElement *> *)suggestedActions {
-    // Its own actions, not the first responder's: the keyboard need not be up
-    __weak typeof(self) weakSelf = self;
-    NSMutableArray<UIMenuElement *> *actions = [NSMutableArray new];
-    if (self.selectionLink != nil) {
-        [actions addObject:[UIAction actionWithTitle:@"Open Link" image:[UIImage systemImageNamed:@"safari"] identifier:nil handler:^(UIAction *_) {
-            [weakSelf openSelectedLink:nil];
-        }]];
-    }
-    [actions addObject:[UIAction actionWithTitle:@"Copy" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction *_) {
-        [weakSelf copy:nil];
-    }]];
-    return [UIMenu menuWithChildren:actions];
-}
-
-// Open Link, in the menu of a link long pressed
-- (void)openSelectedLink:(id)sender {
-    [UIApplication openURL:self.selectionLink];
-    [self.terminal.webView evaluateJavaScript:@"exports.clearSelection()" completionHandler:nil];
-}
-
-
-- (CGRect)editMenuInteraction:(UIEditMenuInteraction *)interaction targetRectForConfiguration:(UIEditMenuConfiguration *)configuration {
-    return self.selectionRect;
-}
-
-- (void)linkClicked:(UITapGestureRecognizer *)recognizer {
-    if (!(recognizer.modifierFlags & UIKeyModifierCommand))
-        return;
-    WKWebView *webView = self.terminal.webView;
-    if (webView.superview == nil)
-        return;
-    CGPoint point = [recognizer locationInView:webView];
-    [webView evaluateJavaScript:[NSString stringWithFormat:@"exports.openLinkAt(%f, %f)", point.x, point.y] completionHandler:nil];
+    if (marginView)
+        [self insertSubview:marginView belowSubview:self.bottomButton];
+    [self setNeedsLayout];
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
@@ -639,31 +276,12 @@ static const int kMaxFontSize = 72;
     return margin != nil && !margin.hidden && CGRectContainsPoint(margin.frame, [touch locationInView:self]);
 }
 
-// The page's click there (the keyboard brought up, a program's mouse) waits
-// for the margin view's tap to fail: a drag, a long press.
-// And the web view's taps, which click, wait for the long press that selects
-// to fail: one let go after the press had taken its word was a click as well,
-// which xterm.js took for a new selection, none, and term.js for a tap to
-// bring the keyboard up. The menu came up with the keyboard, its selection
-// gone before Copy was tapped. A tap let go of before the press is due ends
-// the press there and clicks at once.
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    if (![otherGestureRecognizer.view isDescendantOfView:self.terminal.webView])
-        return NO;
-    if (gestureRecognizer == self.marginTap)
-        return YES;
-    return gestureRecognizer == self.selectPress && [otherGestureRecognizer isKindOfClass:UITapGestureRecognizer.class];
-}
-
 - (void)tappedMargin:(UITapGestureRecognizer *)tap {
-    self.marginTapped();
+    if (self.marginTapped)
+        self.marginTapped();
 }
 
-// The button down to the bottom: there while what shows is more than a screen
-// above it, which a full-screen program's screen never is
-- (void)updateBottomButton {
-    UIScrollView *scroll = self.scrollbarView;
-    BOOL shown = !self.wheelScrolling && self.scrollRange - scroll.contentOffset.y > scroll.bounds.size.height;
+- (void)showBottomButton:(BOOL)shown {
     if (shown == self.bottomButton.userInteractionEnabled)
         return;
     self.bottomButton.userInteractionEnabled = shown;
@@ -672,116 +290,18 @@ static const int kMaxFontSize = 72;
     }];
 }
 
-- (void)applyScrollRange {
-    CGFloat height = self.scrollRange + self.scrollbarView.bounds.size.height;
-    if (self.scrollbarView.contentSize.height == height)
-        return;
-    // Changing the size can clamp the offset, which must not be echoed back as a scroll.
-    BOOL wasSyncing = self.syncingScroll;
-    self.syncingScroll = YES;
-    self.scrollbarView.contentSize = CGSizeMake(0, height);
-    self.syncingScroll = wasSyncing;
+- (void)layoutTerminal {
+    // Reserve space for the meters outside the last column of the tty.
+    CGFloat margin = self.marginView ? 18 : 4;
+    CGFloat width = CGRectGetWidth(self.bounds);
+    CGFloat height = CGRectGetHeight(self.bounds);
+    self.terminal.ghostty.view.frame = CGRectMake(4, 4, MAX(0, width - margin - 4), MAX(0, height - 8));
+    self.marginView.frame = CGRectMake(width - margin, 0, margin, height);
 }
 
-// The scroll view as high as the terminal shows (the keyboard up or down, a
-// rotation, a foldable unfolded): its content with it, and the page as large
-// as it, set here rather than left to autoresizing alone. A tab shown with
-// the keyboard up, its keyboard then put away (2026-11-29, 863): the view
-// 342 points high and 591 again, the page laid out at 17 rows and never at
-// 30 again, the tab half empty with its keyboard down.
 - (void)layoutSubviews {
     [super layoutSubviews];
-    // Changing the viewport can clamp UIKit's offset before xterm has
-    // resized. Let xterm report its new position instead of feeding that
-    // temporary offset back as a user scroll.
-    CGPoint offset = self.scrollbarView.contentOffset;
-    self.syncingScroll = YES;
-    self.scrollbarView.frame = self.bounds;
-    UIView *page = self.scrollbarView.contentView;
-    CGSize size = self.scrollbarView.bounds.size;
-    if (page != nil && !CGSizeEqualToSize(page.frame.size, size)) {
-        printk("terminal %s: its web view %s in the view %s: made as large\n", self.terminal.ttyName.UTF8String,
-               NSStringFromCGSize(page.frame.size).UTF8String, NSStringFromCGSize(size).UTF8String);
-        CGRect frame = page.frame;
-        frame.size = size;
-        page.frame = frame;
-    }
-    [self applyScrollRange];
-    if (!CGPointEqualToPoint(self.scrollbarView.contentOffset, offset))
-        [self.scrollbarView setContentOffset:offset animated:NO];
-    self.syncingScroll = NO;
-}
-
-- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
-    [self updateBottomButton];
-    if (self.syncingScroll)
-        return;
-    [self.terminal.webView evaluateJavaScript:[NSString stringWithFormat:@"exports.newScrollTop(%f)", scrollView.contentOffset.y] completionHandler:nil];
-}
-
-// A drag in a full-screen program's screen turns the program's wheel, by the
-// finger's way down (term.js's wheel); let go while moving, the wheel goes on.
-// The scroll view's own scroll there is its bounce, which does not show.
-- (void)scrollPanned:(UIPanGestureRecognizer *)pan {
-    if (pan.state == UIGestureRecognizerStateBegan) {
-        [self stopWheelMomentum];
-        self.wheelSent = 0;
-    }
-    WKWebView *webView = self.terminal.webView;
-    if (!self.wheelScrolling || webView.superview == nil)
-        return;
-    CGPoint point = [pan locationInView:webView];
-    switch (pan.state) {
-        case UIGestureRecognizerStateBegan:
-        case UIGestureRecognizerStateChanged: {
-            CGFloat way = [pan translationInView:self].y;
-            [self turnWheelBy:way - self.wheelSent at:point];
-            self.wheelSent = way;
-            break;
-        }
-        case UIGestureRecognizerStateEnded:
-            [self startWheelMomentum:[pan velocityInView:self].y at:point];
-            break;
-        default:
-            break;
-    }
-}
-
-- (void)turnWheelBy:(CGFloat)way at:(CGPoint)point {
-    if (way == 0)
-        return;
-    [self.terminal.webView callAsyncJavaScript:@"exports.wheel(dy, x, y, lines, turnEaten)"
-                                     arguments:@{@"dy": @(way), @"x": @(point.x), @"y": @(point.y),
-                                                 @"lines": @(MAX(self.wheelLines, 1)),
-                                                 @"turnEaten": @(self.wheelTurnEaten)}
-                                       inFrame:nil
-                                inContentWorld:WKContentWorld.pageWorld
-                             completionHandler:nil];
-}
-
-- (void)startWheelMomentum:(CGFloat)velocity at:(CGPoint)point {
-    [self stopWheelMomentum];
-    self.wheelVelocity = velocity;
-    self.wheelPoint = point;
-    self.wheelMomentum = [CADisplayLink displayLinkWithTarget:self selector:@selector(wheelMomentumStep:)];
-    [self.wheelMomentum addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-}
-
-- (void)wheelMomentumStep:(CADisplayLink *)link {
-    CFTimeInterval frame = link.targetTimestamp - link.timestamp;
-    // A scroll view's deceleration rate is per millisecond
-    self.wheelVelocity *= pow(UIScrollViewDecelerationRateNormal, frame * 1000);
-    if (!self.wheelScrolling || fabs(self.wheelVelocity) < 20) {
-        [self stopWheelMomentum];
-        return;
-    }
-    [self turnWheelBy:self.wheelVelocity * frame at:self.wheelPoint];
-}
-
-// The display link holds this view: stopped when the view goes or its terminal does
-- (void)stopWheelMomentum {
-    [self.wheelMomentum invalidate];
-    self.wheelMomentum = nil;
+    [self layoutTerminal];
 }
 
 - (void)setKeyboardAppearance:(UIKeyboardAppearance)keyboardAppearance {
@@ -830,6 +350,11 @@ static BOOL takeBarKey(UIButton *key) {
     text = [text stringByReplacingOccurrencesOfString:@"\n" withString:@"\r"];
     NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
     [self.terminal sendInput:data];
+}
+
+- (void)sendCursorKey:(char)direction modifiers:(UIKeyModifierFlags)modifiers {
+    self.markedText = nil;
+    [self.terminal.ghostty sendCursorKey:direction modifiers:modifiers];
 }
 
 - (void)insertSequence:(NSString *)sequence {
@@ -885,20 +410,12 @@ static int controlCharacter(unichar key) {
     if (markedText == _markedText || [markedText isEqualToString:_markedText])
         return;
     _markedText = markedText;
-    [self.terminal.webView callAsyncJavaScript:@"exports.setComposition(text)"
-                                     arguments:@{@"text": markedText ?: @""}
-                                       inFrame:nil
-                                inContentWorld:WKContentWorld.pageWorld
-                             completionHandler:nil];
+    [self.terminal.ghostty setComposition:markedText ?: @""];
 }
 
-// The cursor's cell, where an input method shows its candidates by what it
-// puts together (an iPad's, with a keyboard)
 - (CGRect)cursorRectInView {
-    WKWebView *webView = self.terminal.webView;
-    if (webView.superview == nil)
-        return CGRectZero;
-    return [self convertRect:self.cursorRect fromView:webView];
+    GhosttyBridge *bridge = self.terminal.ghostty;
+    return bridge ? [self convertRect:bridge.cursorRect fromView:bridge.view] : CGRectZero;
 }
 
 - (void)unmarkText {
@@ -944,67 +461,35 @@ static int controlCharacter(unichar key) {
     }
 }
 
-// The page's selection (a long press's, a pointer's drag), to the clipboard
 - (void)copy:(id)sender {
-    WKWebView *webView = self.terminal.webView;
-    [webView callAsyncJavaScript:@"return exports.getSelection()"
-                       arguments:@{}
-                         inFrame:nil
-                  inContentWorld:WKContentWorld.pageWorld
-               completionHandler:^(id selection, NSError *error) {
-        if (![selection isKindOfClass:NSDictionary.class])
-            return;
-        UIPasteboard.generalPasteboard.string = selection[@"text"];
-        [webView evaluateJavaScript:@"exports.clearSelection()" completionHandler:nil];
-    }];
+    [self.terminal.ghostty copySelection];
 }
 
 - (void)clearScrollback {
-    [self.terminal.webView evaluateJavaScript:@"exports.clearScrollback()" completionHandler:nil];
+    [self.terminal.ghostty receive:[@"\x1b[3J" dataUsingEncoding:NSUTF8StringEncoding]];
 }
 
 - (void)clearScreen {
-    [self.terminal.webView evaluateJavaScript:@"exports.clearScreen()" completionHandler:nil];
+    [self.terminal.ghostty clearScreen];
 }
 
 - (void)resetTerminal {
-    // A reset also drops the palette overrides the theme installed.
-    [self.terminal.webView evaluateJavaScript:@"exports.reset()" completionHandler:^(id result, NSError *error) {
-        [self _updateStyle];
-    }];
+    [self.terminal.ghostty performAction:@"reset"];
 }
 
 - (void)find:(NSString *)text backwards:(BOOL)backwards incremental:(BOOL)incremental {
-    [self.terminal.webView callAsyncJavaScript:@"exports.find(text, backwards, incremental)"
-                                     arguments:@{@"text": text, @"backwards": @(backwards), @"incremental": @(incremental)}
-                                       inFrame:nil
-                                inContentWorld:WKContentWorld.pageWorld
-                             completionHandler:nil];
+    [self.terminal.ghostty find:text backwards:backwards incremental:incremental];
 }
 
 - (void)clearFind {
-    [self.terminal.webView evaluateJavaScript:@"exports.clearFind()" completionHandler:nil];
+    [self.terminal.ghostty performAction:@"end_search"];
 }
 
 - (void)fetchTextWithCompletion:(void (^)(NSString *))completion {
-    [self.terminal.webView evaluateJavaScript:@"exports.getText()" completionHandler:^(id result, NSError *error) {
-        completion([result isKindOfClass:NSString.class] ? result : @"");
-    }];
+    completion(self.terminal.ghostty.scrollbackText ?: @"");
 }
 
 #pragma mark Floating cursor
-
-- (void)updateFloatingCursorSensitivity {
-    [self.terminal.webView evaluateJavaScript:@"exports.getCharacterSize()" completionHandler:^(NSArray *charSizeRaw, NSError *error) {
-        if (error != nil) {
-            NSLog(@"error getting character size: %@", error);
-            return;
-        }
-        CGSize charSize = CGSizeMake([charSizeRaw[0] doubleValue], [charSizeRaw[1] doubleValue]);
-        double sensitivity = 0.5;
-        self.floatingCursorSensitivity = CGSizeMake(charSize.width / sensitivity, charSize.height / sensitivity);
-    }];
-}
 
 - (struct rowcol)rowcolFromPoint:(CGPoint)point {
     CGSize sensitivity = self.actualFloatingCursorSensitivity;
@@ -1015,7 +500,8 @@ static int controlCharacter(unichar key) {
 }
 
 - (void)beginFloatingCursorAtPoint:(CGPoint)point {
-    self.actualFloatingCursorSensitivity = self.floatingCursorSensitivity;
+    CGSize cell = self.terminal.ghostty.cellSize;
+    self.actualFloatingCursorSensitivity = CGSizeMake(MAX(1, cell.width * 2), MAX(1, cell.height * 2));
     self.floatingCursor = [self rowcolFromPoint:point];
 }
 
@@ -1023,14 +509,10 @@ static int controlCharacter(unichar key) {
     struct rowcol newPos = [self rowcolFromPoint:point];
     int rowDiff = newPos.row - self.floatingCursor.row;
     int colDiff = newPos.col - self.floatingCursor.col;
-    NSMutableString *arrows = [NSMutableString string];
-    for (int i = 0; i < abs(rowDiff); i++) {
-        [arrows appendString:[self.terminal arrow:rowDiff > 0 ? 'A': 'B']];
-    }
-    for (int i = 0; i < abs(colDiff); i++) {
-        [arrows appendString:[self.terminal arrow:colDiff > 0 ? 'C': 'D']];
-    }
-    [self insertText:arrows];
+    for (int i = 0; i < abs(rowDiff); i++)
+        [self sendCursorKey:rowDiff > 0 ? 'A' : 'B' modifiers:0];
+    for (int i = 0; i < abs(colDiff); i++)
+        [self sendCursorKey:colDiff > 0 ? 'C' : 'D' modifiers:0];
     self.floatingCursor = newPos;
 }
 
@@ -1062,53 +544,6 @@ static int controlCharacter(unichar key) {
 
 #pragma mark Hardware Keyboard
 
-// Escape sequence for a navigation or function key, following xterm conventions:
-// unmodified keys use the terminal's cursor-key mode (CSI vs SS3); with modifiers
-// the xterm modifier parameter is appended (2=Shift, 3=Alt, 5=Ctrl, 6=Ctrl+Shift, ...).
-// Returns nil if the key is not a navigation/function key.
-- (NSString *)specialKeySequence:(NSString *)key modifiers:(UIKeyModifierFlags)mods {
-    char csiFinal = 0; // keys of the form CSI [1;m] X
-    int tildeCode = 0; // keys of the form CSI n [;m] ~
-    if ([key isEqualToString:UIKeyInputUpArrow])         csiFinal = 'A';
-    else if ([key isEqualToString:UIKeyInputDownArrow])  csiFinal = 'B';
-    else if ([key isEqualToString:UIKeyInputRightArrow]) csiFinal = 'C';
-    else if ([key isEqualToString:UIKeyInputLeftArrow])  csiFinal = 'D';
-    else if ([key isEqualToString:UIKeyInputHome])       csiFinal = 'H';
-    else if ([key isEqualToString:UIKeyInputEnd])        csiFinal = 'F';
-    else if ([key isEqualToString:UIKeyInputF1])         csiFinal = 'P';
-    else if ([key isEqualToString:UIKeyInputF2])         csiFinal = 'Q';
-    else if ([key isEqualToString:UIKeyInputF3])         csiFinal = 'R';
-    else if ([key isEqualToString:UIKeyInputF4])         csiFinal = 'S';
-    else if ([key isEqualToString:UIKeyInputPageUp])     tildeCode = 5;
-    else if ([key isEqualToString:UIKeyInputPageDown])   tildeCode = 6;
-    else if ([key isEqualToString:UIKeyInputF5])         tildeCode = 15;
-    else if ([key isEqualToString:UIKeyInputF6])         tildeCode = 17;
-    else if ([key isEqualToString:UIKeyInputF7])         tildeCode = 18;
-    else if ([key isEqualToString:UIKeyInputF8])         tildeCode = 19;
-    else if ([key isEqualToString:UIKeyInputF9])         tildeCode = 20;
-    else if ([key isEqualToString:UIKeyInputF10])        tildeCode = 21;
-    else if ([key isEqualToString:UIKeyInputF11])        tildeCode = 23;
-    else if ([key isEqualToString:UIKeyInputF12])        tildeCode = 24;
-    else return nil;
-
-    int m = 1;
-    if (mods & UIKeyModifierShift)     m += 1;
-    if (mods & UIKeyModifierAlternate) m += 2;
-    if (mods & UIKeyModifierControl)   m += 4;
-
-    if (tildeCode != 0) {
-        if (m == 1)
-            return [NSString stringWithFormat:@"\x1b[%d~", tildeCode];
-        return [NSString stringWithFormat:@"\x1b[%d;%d~", tildeCode, m];
-    }
-    if (m == 1) {
-        if (csiFinal >= 'P' && csiFinal <= 'S') // F1-F4 are always SS3 when unmodified
-            return [NSString stringWithFormat:@"\x1bO%c", csiFinal];
-        return [self.terminal arrow:csiFinal]; // honours DECCKM (application cursor mode)
-    }
-    return [NSString stringWithFormat:@"\x1b[1;%d%c", m, csiFinal];
-}
-
 - (void)handleKeyCommand:(UIKeyCommand *)command {
     NSString *key = command.input;
     // Shift-Tab: back tab, as xterm sends it (claude's next mode, a
@@ -1117,26 +552,8 @@ static int controlCharacter(unichar key) {
         [self insertSequence:@"\x1b[Z"];
         return;
     }
-    // Shift with Page Up, Page Down, Home or End scrolls what the terminal
-    // holds, as in xterm, where there is anything above to scroll: a
-    // full-screen program's screen takes them as keys
-    if (command.modifierFlags == UIKeyModifierShift && !self.wheelScrolling) {
-        NSDictionary<NSString *, NSString *> *scrolls = @{
-            UIKeyInputPageUp: @"exports.scrollPages(-1)",
-            UIKeyInputPageDown: @"exports.scrollPages(1)",
-            UIKeyInputHome: @"exports.scrollToTop()",
-            UIKeyInputEnd: @"exports.scrollToBottom()",
-        };
-        if (scrolls[key] != nil) {
-            [self.terminal.webView evaluateJavaScript:scrolls[key] completionHandler:nil];
-            return;
-        }
-    }
-    NSString *special = [self specialKeySequence:key modifiers:command.modifierFlags];
-    if (special != nil) {
-        [self insertText:special];
+    if ([self.terminal.ghostty sendSpecialKey:key modifiers:command.modifierFlags])
         return;
-    }
     if (command.modifierFlags == 0) {
         if ([key isEqualToString:@"`"] && UserPreferences.shared.backtickMapEscape)
             key = UIKeyInputEscape;

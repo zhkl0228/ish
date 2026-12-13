@@ -13,9 +13,7 @@
 //    tab new              a new tab, after the others, shown
 //    keyboard show|hide   the keyboard, given to the terminal or taken
 //    clipboard show|hide  the clipboard's shelf
-//    page reload          the shown tab's page loaded again, as when iOS
-//                         ends its web content process (Terminal.m), the
-//                         program in it made to draw its screen again
+//    page reload          ask the foreground program to redraw its screen
 //
 //  Done without animation; the write returns once the window shows it: a
 //  page presented or dismissed once that has ended, the keyboard's moves
@@ -205,8 +203,7 @@ static void Perform(NSArray<NSString *> *words, TerminalViewController *terminal
         return;
     }
     if ([words isEqualToArray:@[@"page", @"reload"]]) {
-        Terminal *shown = terminal.terminal;
-        [(id<WKNavigationDelegate>) shown webViewWebContentProcessDidTerminate:shown.webView];
+        [terminal.terminal redrawProgram];
         done(0);
         return;
     }

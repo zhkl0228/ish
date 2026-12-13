@@ -1,0 +1,423 @@
+import GhosttyTerminal
+import UIKit
+
+// iSH owns the text input client, including its accessory bar and hardware
+// shortcuts. Ghostty owns touch selection, links and pixel scrolling.
+private final class GhosttyView: UITerminalView {
+    var requestKeyboard: ((CGFloat) -> Void)?
+    private var tapY: CGFloat = 0
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let touch = touches.first {
+            tapY = touch.location(in: self).y
+        }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override var canBecomeFirstResponder: Bool { false }
+
+    #if !targetEnvironment(macCatalyst)
+    override func toggleSoftwareKeyboard() {
+        requestKeyboard?(tapY)
+    }
+    #endif
+}
+
+@MainActor
+@objcMembers
+public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, TerminalSurfaceBellDelegate,
+    TerminalSurfaceDesktopNotificationDelegate, TerminalSurfaceOpenURLDelegate,
+    TerminalSurfaceSearchDelegate, TerminalSurfaceScrollbarDelegate, TerminalSurfaceLifecycleDelegate {
+    private let terminal = GhosttyView(frame: .zero)
+    private let controller: TerminalController
+    private lazy var session = InMemoryTerminalSession(
+        write: { [weak self] bytes in
+            DispatchQueue.main.async { [weak self] in self?.deliverInput(bytes) }
+        },
+        resize: { [weak self] size in
+            DispatchQueue.main.async { [weak self] in self?.resized(size) }
+        },
+        suppressesPixelOnlyResizes: true
+    )
+
+    public var view: UIView { terminal }
+    public var input: ((Data) -> Void)?
+    public var resize: (([NSNumber]) -> Void)?
+    public var programStatus: ((String, Data) -> Void)?
+    public var titleChanged: ((String) -> Void)?
+    public var notice: ((String) -> Void)?
+    public var outputReady: (() -> Void)?
+    public var openURL: ((String) -> Void)?
+    public var requestKeyboard: ((CGFloat) -> Void)? {
+        didSet { terminal.requestKeyboard = requestKeyboard }
+    }
+    public var cursorMoved: (() -> Void)?
+    private var cursorCheckPending = false
+    public var findResults: ((Int, Int) -> Void)?
+    public var scrollChanged: ((Bool) -> Void)?
+    public private(set) var farFromBottom = false
+    public var cellSize: CGSize { cursorRect.size }
+    public var mouseCaptured: Bool { terminal.isMouseCaptured }
+    public private(set) var columns = 0
+    public private(set) var rows = 0
+    private var totalRows = 0
+    private var selectFirstMatch = false
+    private var searchCount = 0
+    private var searchIndex = -1
+    private static let outputLimit = 256 * 1024
+
+    public init(style: [String: Any]) {
+        // The package's default theme overrides explicit palette entries.
+        controller = TerminalController(theme: TerminalTheme(), terminalConfiguration: Self.configuration(style))
+        super.init()
+        terminal.overrideUserInterfaceStyle = Self.appearance(style)
+        terminal.delegate = self
+        terminal.configuration = TerminalSurfaceOptions(backend: .inMemory(session), scrollBehavior: .restsAnywhere)
+        terminal.controller = controller
+        for gesture in terminal.gestureRecognizers ?? [] where gesture is UIPinchGestureRecognizer {
+            gesture.isEnabled = false
+        }
+        session.setOutputBacklogHandler(highWater: Self.outputLimit, lowWater: Self.outputLimit / 4) {
+            [weak self] backlogged in
+            if !backlogged {
+                DispatchQueue.main.async { [weak self] in self?.outputReady?() }
+            }
+        }
+    }
+
+    // Wait for the first surface before draining the tty. The session caps
+    // pre-attachment output and would discard the oldest bytes on overflow.
+    public var acceptsOutput: Bool {
+        terminal.surface != nil && session.pendingOutputByteCount < Self.outputLimit
+    }
+
+    // Give a login console or restored tab a surface before its first
+    // presentation if it has filled the tty buffer. The surface survives
+    // detachment and will be reused when the tab is shown.
+    public func prepareForBackgroundOutput() {
+        guard terminal.surface == nil, terminal.window == nil, terminal.superview == nil,
+              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let host = UIWindow(windowScene: scene)
+        terminal.setSurfaceVisible(false)
+        terminal.frame = host.bounds
+        host.addSubview(terminal)
+        terminal.removeFromSuperview()
+    }
+
+    // The embedded runtime consumes OSC 7501 without forwarding it to
+    // the host. Observe just this extension, leaving the byte stream intact
+    // for Ghostty. Kimi sends ST, Claude Code sends BEL. A query must be
+    // answered before Ghostty replies to the DA request that follows it.
+    private static let statusPrefix = Array("\u{1b}]7501;".utf8)
+    private var statusFrame = [UInt8]()
+
+    private func observeProgramStatus(_ bytes: UnsafeRawBufferPointer) {
+        let prefix = Self.statusPrefix
+        var i = 0
+        while i < bytes.count {
+            if statusFrame.isEmpty {
+                guard let escape = memchr(bytes.baseAddress! + i, 0x1b, bytes.count - i) else { break }
+                i = bytes.baseAddress!.distance(to: escape)
+            }
+            let byte = bytes[i]
+            i += 1
+            if statusFrame.count < prefix.count {
+                if byte != prefix[statusFrame.count] {
+                    statusFrame.removeAll(keepingCapacity: true)
+                    if byte != 0x1b { continue }
+                }
+                statusFrame.append(byte)
+                continue
+            }
+            let escaped = statusFrame.last == 0x1b
+            statusFrame.append(byte)
+            if escaped ? byte == 0x5c : byte == 0x07 {
+                let body = statusFrame.dropFirst(prefix.count).dropLast(escaped ? 2 : 1)
+                if body.elementsEqual("?".utf8) {
+                    input?(Data("\u{1b}]7501;?\u{1b}\\".utf8))
+                } else if let report = String(bytes: body, encoding: .utf8) {
+                    programStatus?(report, Data(statusFrame))
+                } else {
+                    warnInvalidStatus("expected UTF-8")
+                }
+                statusFrame.removeAll(keepingCapacity: true)
+            } else if escaped || statusFrame.count >= 65536 {
+                warnInvalidStatus("expected BEL or ST")
+                statusFrame.removeAll(keepingCapacity: true)
+                if escaped {
+                    statusFrame.append(0x1b)
+                    i -= 1
+                }
+            }
+        }
+    }
+
+    private func warnInvalidStatus(_ reason: String) {
+        let hex = statusFrame.map { String(format: "%02x", $0) }.joined()
+        NSLog("Ignoring tty OSC 7501 metadata (%@), passing output to Ghostty: %@", reason, hex)
+    }
+
+    public func receive(_ data: Data) {
+        data.withUnsafeBytes(observeProgramStatus)
+        session.receive(data)
+        checkCursorAfterOutput()
+    }
+
+    // Only the floating letter pad needs to follow a moving cursor. Coalesce
+    // writes and sample after the asynchronous parser has caught up.
+    private func checkCursorAfterOutput() {
+        guard cursorMoved != nil, !cursorCheckPending else { return }
+        cursorCheckPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(20)) { [weak self] in
+            guard let self else { return }
+            cursorCheckPending = false
+            cursorMoved?()
+            if session.pendingOutputByteCount > 0 { checkCursorAfterOutput() }
+        }
+    }
+
+    // The embedded runtime reports its conditional theme (light with no
+    // theme files) even when the active iSH palette is dark. Only replace
+    // the standalone response to CSI ? 996 n observed on this runtime.
+    private static let lightReply = Data("\u{1b}[?997;2n".utf8)
+    private func deliverInput(_ bytes: Data) {
+        if bytes == Self.lightReply && terminal.overrideUserInterfaceStyle == .dark {
+            input?(Data("\u{1b}[?997;1n".utf8))
+        } else {
+            input?(bytes)
+        }
+    }
+
+    public func terminalDidAttachSurface(_ surface: TerminalSurface) {
+        DispatchQueue.main.async { [weak self] in self?.outputReady?() }
+    }
+
+    public func terminalDidDetachSurface() {}
+
+    public func setVisible(_ visible: Bool) {
+        terminal.setSurfaceVisible(visible)
+    }
+
+    private func resized(_ size: InMemoryTerminalViewport) {
+        columns = Int(size.columns)
+        rows = Int(size.rows)
+        resize?([NSNumber(value: size.columns), NSNumber(value: size.rows),
+                 NSNumber(value: size.widthPixels), NSNumber(value: size.heightPixels)])
+    }
+
+    // iSH's built-in themes use #rgb, imported themes can use #rrggbb.
+    private static func rgb(_ value: String) -> String {
+        if value.count == 4 || value.count == 5 {
+            return "#" + value.suffix(3).map { "\($0)\($0)" }.joined()
+        }
+        return "#" + value.suffix(6)
+    }
+
+    // Report the terminal background to programs using DEC mode 2031,
+    // including a permanently dark theme on a light system.
+    private static func appearance(_ style: [String: Any]) -> UIUserInterfaceStyle {
+        let color = UInt32(rgb(style["backgroundColor"] as! String).dropFirst(), radix: 16)!
+        let luminance = 0.2126 * Double(color >> 16) + 0.7152 * Double((color >> 8) & 255)
+            + 0.0722 * Double(color & 255)
+        return luminance < 128 ? .dark : .light
+    }
+
+    // Preserve the ANSI colors used by 1337 and the other iSH themes
+    // that supply only a foreground and a background.
+    private static let ansi = [
+        "#2e3436", "#cc0000", "#4e9a06", "#c4a000", "#3465a4", "#75507b", "#06989a", "#d3d7cf",
+        "#555753", "#ef2929", "#8ae234", "#fce94f", "#729fcf", "#ad7fa8", "#34e2e2", "#eeeeec",
+    ]
+
+    // Ghostty converts typographic points to pixels at 96 dpi. Match
+    // the size in UIKit points selected in Appearance.
+    private static func fontSize(_ style: [String: Any]) -> Float {
+        (style["fontSize"] as! NSNumber).floatValue * 72 / 96
+    }
+
+    private static func configuration(_ style: [String: Any]) -> TerminalConfiguration {
+        let family = style["fontFamily"] as! String
+        let shape = style["cursorShape"] as! String
+        let foreground = rgb(style["foregroundColor"] as! String)
+        let background = rgb(style["backgroundColor"] as! String)
+        let colors = style["colorPaletteOverrides"] as? [String] ?? ansi
+        return TerminalConfiguration { config in
+            config.withFontFamily(family == "ui-monospace" ? "Menlo" : family)
+            config.withFontSize(fontSize(style))
+            config.withWindowPaddingX(0)
+            config.withWindowPaddingY(0)
+            config.withCustom("window-padding-balance", "false")
+            config.withForeground(foreground)
+            config.withBackground(background)
+            config.withCursorColor((style["cursorColor"] as? String).map(rgb) ?? foreground)
+            config.withCursorText(background)
+            config.withCursorStyle(["BLOCK": .block, "BEAM": .bar, "UNDERLINE": .underline][shape]!)
+            config.withCursorStyleBlink(style["blinkCursor"] as! Bool)
+            config.withMinimumContrast((style["minimumContrastRatio"] as! NSNumber).doubleValue)
+            for (index, color) in colors.enumerated() {
+                config.withPalette(index, color: rgb(color))
+            }
+            config.withCustom("scrollback-limit", "16777216")
+            config.withCustom("copy-on-select", "false")
+            config.withCustom("clipboard-read", "deny")
+            config.withCustom("clipboard-write", "allow")
+        }
+    }
+
+    public func updateStyle(_ style: [String: Any]) {
+        terminal.overrideUserInterfaceStyle = Self.appearance(style)
+        controller.setTerminalConfiguration(Self.configuration(style))
+        let size = Self.fontSize(style)
+        if terminal.fontSize != size {
+            terminal.performBindingAction("set_font_size:\(size)")
+        }
+    }
+
+    // Ghostty encodes cursor keys in the mode the application requested.
+    public func sendCursorKey(_ direction: UInt8, modifiers: UIKeyModifierFlags) {
+        let key: TerminalKey
+        switch direction {
+        case UInt8(ascii: "A"): key = .arrowUp
+        case UInt8(ascii: "B"): key = .arrowDown
+        case UInt8(ascii: "C"): key = .arrowRight
+        case UInt8(ascii: "D"): key = .arrowLeft
+        default: preconditionFailure("Unknown cursor key \(direction)")
+        }
+        terminal.sendKey(key, modifiers: TerminalInputModifiers(from: modifiers))
+    }
+
+    private static let specialKeys: [String: TerminalKey] = [
+        UIKeyCommand.inputUpArrow: .arrowUp, UIKeyCommand.inputDownArrow: .arrowDown,
+        UIKeyCommand.inputLeftArrow: .arrowLeft, UIKeyCommand.inputRightArrow: .arrowRight,
+        UIKeyCommand.inputHome: .home, UIKeyCommand.inputEnd: .end,
+        UIKeyCommand.inputPageUp: .pageUp, UIKeyCommand.inputPageDown: .pageDown,
+        UIKeyCommand.f1: .f1, UIKeyCommand.f2: .f2, UIKeyCommand.f3: .f3,
+        UIKeyCommand.f4: .f4, UIKeyCommand.f5: .f5, UIKeyCommand.f6: .f6,
+        UIKeyCommand.f7: .f7, UIKeyCommand.f8: .f8, UIKeyCommand.f9: .f9,
+        UIKeyCommand.f10: .f10, UIKeyCommand.f11: .f11, UIKeyCommand.f12: .f12,
+    ]
+
+    public func sendSpecialKey(_ input: String, modifiers: UIKeyModifierFlags) -> Bool {
+        guard let key = Self.specialKeys[input] else { return false }
+        if modifiers == .shift && !terminal.isMouseCaptured {
+            switch key {
+            case .pageUp: return terminal.performBindingAction("scroll_page_up")
+            case .pageDown: return terminal.performBindingAction("scroll_page_down")
+            case .home: return terminal.performBindingAction("scroll_to_top")
+            case .end: return terminal.performBindingAction("scroll_to_bottom")
+            default: break
+            }
+        }
+        return terminal.sendKey(key, modifiers: TerminalInputModifiers(from: modifiers))
+    }
+
+    public func setComposition(_ text: String) {
+        terminal.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+    }
+
+    public var cursorRect: CGRect {
+        // Ghostty anchors the IME at the horizontal center of its cell.
+        let rect = terminal.caretRect(for: terminal.endOfDocument)
+        return rect.offsetBy(dx: -rect.width / 2, dy: 0)
+    }
+
+    public func paste(_ text: String) {
+        terminal.paste(text: text)
+    }
+
+    public func copySelection() {
+        terminal.copy(nil)
+    }
+
+    // Move the entire logical input line to the top without sending ^L
+    // to the foreground program or dropping its scrollback. Ghostty joins
+    // soft wraps when reading across the boundary between two rows.
+    public func clearScreen() {
+        guard let surface = terminal.surface, columns > 0, rows > 0 else { return }
+        let rect = cursorRect
+        guard rect.height > 0, rect.width > 0 else { return }
+        let y = Int((rect.minY / rect.height).rounded())
+        let x = Int((rect.minX / rect.width).rounded())
+        func wrapped(_ row: Int) -> Bool {
+            let start = (max(totalRows - rows, 0) + row) * columns
+            let text = surface.readCells(start - 1 ... start, columns: columns)?.text
+            return text?.contains("\n") == false
+        }
+        var first = y, last = y
+        while first > 0 && wrapped(first) { first -= 1 }
+        while last + 1 < rows && wrapped(last + 1) { last += 1 }
+        var sequence = first > 0 ? "\u{1b}[\(first)S" : ""
+        if last - first + 1 < rows { sequence += "\u{1b}[\(last - first + 2);1H\u{1b}[J" }
+        sequence += "\u{1b}[\(y - first + 1);\(x + 1)H"
+        session.receive(sequence)
+    }
+
+    public func scrollbackText() -> String {
+        let count = max(totalRows, rows) * columns
+        guard count > 0 else { return "" }
+        return terminal.surface?.readCells(0 ... count - 1, columns: columns)?.text ?? ""
+    }
+
+    public func performAction(_ action: String) {
+        terminal.performBindingAction(action)
+    }
+
+    public func find(_ text: String, backwards: Bool, incremental: Bool) {
+        if text.isEmpty {
+            terminal.performBindingAction("end_search")
+        } else if incremental {
+            selectFirstMatch = true
+            terminal.performBindingAction("search:\(text)")
+        } else {
+            terminal.performBindingAction(backwards ? "navigate_search:previous" : "navigate_search:next")
+        }
+    }
+
+    public func terminalDidStartSearch(needle: String?) {}
+
+    public func terminalDidEndSearch() {
+        selectFirstMatch = false
+        searchIndex = -1
+        searchCount = 0
+        findResults?(searchIndex, searchCount)
+    }
+
+    public func terminalDidUpdateSearchTotal(_ total: Int?) {
+        searchCount = total ?? 0
+        if selectFirstMatch && searchCount > 0 {
+            selectFirstMatch = false
+            terminal.performBindingAction("navigate_search:next")
+        }
+        findResults?(searchIndex, searchCount)
+    }
+
+    public func terminalDidUpdateSearchSelected(_ selected: Int?) {
+        searchIndex = selected ?? -1
+        findResults?(searchIndex, searchCount)
+    }
+
+    public func terminalDidUpdateScrollbar(_ scrollbar: TerminalScrollbar) {
+        totalRows = Int(scrollbar.total)
+        let far = scrollbar.total > scrollbar.offset + 2 * scrollbar.len
+        if far != farFromBottom {
+            farFromBottom = far
+            scrollChanged?(far)
+        }
+    }
+
+    public func terminalDidChangeTitle(_ title: String) {
+        titleChanged?(title)
+    }
+
+    public func terminalDidRingBell() {
+        notice?("")
+    }
+
+    public func terminalDidRequestDesktopNotification(title: String, body: String) {
+        notice?(body)
+    }
+
+    public func terminalDidRequestOpenURL(_ url: String, kind: TerminalOpenURLKind) {
+        openURL?(url)
+    }
+}

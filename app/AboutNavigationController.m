@@ -17,7 +17,7 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    [UserPreferences.shared observe:@[@"colorScheme"] options:NSKeyValueObservingOptionInitial
+    [UserPreferences.shared observe:@[@"colorScheme", @"theme"] options:NSKeyValueObservingOptionInitial
                               owner:self usingBlock:^(typeof(self) self) {
         dispatch_async(dispatch_get_main_queue(), ^{
             self.overrideUserInterfaceStyle = UserPreferences.shared.userInterfaceStyle;

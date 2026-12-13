@@ -2,7 +2,7 @@
 
 # Preserve the local terminal's graphics capability for Codex. SSH clients
 # should still send the widely installed xterm-256color terminfo name.
-if [ "$TERM" = xterm-ish-kitty-sixel ]; then
+if [ "$TERM" = xterm-ish-kitty ]; then
     export ISH_TERM="$TERM"
     export TERM=xterm-256color
 fi

@@ -1,0 +1,49 @@
+name: GhosttyTests
+options:
+  deploymentTarget:
+    iOS: "18.0"
+  bundleIdPrefix: net.ish.tests
+packages:
+  Ghostty:
+    url: https://github.com/Lakr233/libghostty-spm
+    exactVersion: 2.2.2026112303
+settings:
+  base:
+    GENERATE_INFOPLIST_FILE: YES
+    SWIFT_VERSION: "5.0"
+targets:
+  GhosttyHost:
+    type: application
+    platform: iOS
+    sources:
+      - Host.swift
+      - GhosttyBridge.swift
+      - Preferences.m
+      - Theme.m
+      - UserPreferences.m
+    settings:
+      base:
+        SWIFT_OBJC_BRIDGING_HEADER: UserPreferences.h
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    dependencies:
+      - package: Ghostty
+        product: GhosttyTerminal
+    scheme:
+      testTargets:
+        - GhosttyTests
+        - GestureTests
+  GestureTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - GestureTests.swift
+    dependencies:
+      - target: GhosttyHost
+  GhosttyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - GhosttyTests.swift
+    dependencies:
+      - target: GhosttyHost

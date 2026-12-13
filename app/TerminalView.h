@@ -14,7 +14,7 @@ enum OverrideAppearance {
     OverrideAppearanceDark,
 };
 
-@interface TerminalView : UIView <UITextInput, WKScriptMessageHandler, UIScrollViewDelegate>
+@interface TerminalView : UIView <UITextInput>
 
 @property IBInspectable (nonatomic) BOOL canBecomeFirstResponder;
 
@@ -29,15 +29,9 @@ enum OverrideAppearance {
 
 @property (nonatomic) UIKeyboardAppearance keyboardAppearance;
 
-// A view in what the terminal leaves right of its last column (its meters:
-// TerminalViewController's MonitorStripView), from there to this view's right
-// edge and all its height: over the terminal, which its touches are to go
-// through to. The page leaves the room the fit keeps for xterm.js's scroll bar
-// and what is less than a column, 18 to 18 + a column's width (term.js's
-// screenEdge). Hidden until the page says where its cells end.
+// The meters and their tap target to the right of the terminal grid.
 @property (nonatomic, nullable) UIView *marginView;
-// A tap on the margin view, which the page does not have (a drag from there
-// still scrolls, a long press still selects). Set with marginView.
+// A tap on the margin view, set with marginView.
 @property (copy, nullable) void (^marginTapped)(void);
 
 // Whether a tap must be near the input line to show the keyboard. The
@@ -46,22 +40,11 @@ enum OverrideAppearance {
 @property (copy, nullable) BOOL (^limitKeyboardTapToInput)(BOOL alternate);
 // A tap brings the keyboard up nowhere: the column's letter pad is shown
 // (TerminalViewController's padShown), what is typed is typed on it
-@property BOOL keyboardWithheld;
+@property (nonatomic) BOOL keyboardWithheld;
 // The cursor's cell in this view (an input method's candidates go by it), and
-// told each time the page says it moved: the letter pad keeps off it
+// the callback used while the letter pad needs to stay clear of it.
 - (CGRect)cursorRectInView;
 @property (copy, nullable) void (^cursorMoved)(void);
-// The lines a full-screen program's wheel report scrolls: the finger's way
-// for each the drag sends (scrollPanned:, term.js's wheel). 2 for Claude Code,
-// which claude-wrapper's CLAUDE_CODE_SCROLL_SPEED makes scroll 2; 1 for the
-// others (vim, tmux; less and man take arrow keys).
-@property NSUInteger wheelLines;
-// The reports a program takes for nothing as the wheel turns the other way,
-// sent with the first of the new way so that it moves at once: Claude Code's
-// first (2.1.332: a turn within 1.5 s of the last report is pendingFlip, 0
-// lines). 0 for the others.
-@property NSUInteger wheelTurnEaten;
-
 @property (weak) IBOutlet UIInputView *inputAccessoryView;
 @property (weak) IBOutlet UIButton *controlKey;
 
@@ -71,6 +54,7 @@ enum OverrideAppearance {
 // Sends an already encoded key sequence (an arrow with its modifiers) without
 // applying the bar's ctrl key again.
 - (void)insertSequence:(nonnull NSString *)sequence;
+- (void)sendCursorKey:(char)direction modifiers:(UIKeyModifierFlags)modifiers;
 // What Ctrl and a key send, as xterm sends it (a letter's control character),
 // or the key as it is where it has none: the letter pad's ctrl
 - (void)insertControlChar:(unichar)key;
@@ -92,7 +76,7 @@ enum OverrideAppearance {
 @property (copy, nullable) void (^findResults)(NSInteger index, NSInteger count);
 
 // Screen housekeeping, for the menu commands.
-- (void)clearScreen; // the screen but for the line being typed (term.js)
+- (void)clearScreen;
 - (void)clearScrollback;
 - (void)resetTerminal; // full VT reset, then the theme is reapplied
 // Everything in the scrollback and on screen, as text.

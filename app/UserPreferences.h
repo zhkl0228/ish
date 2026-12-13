@@ -62,6 +62,7 @@ extern const int kDefaultFontSize;
 @property BOOL columnKeysFollowProgram;
 @property (nonatomic) Theme *theme;
 @property (nonatomic, readonly) Palette *palette;
+- (NSDictionary<NSString *, id> *)terminalStyleWithPalette:(Palette *)palette NS_SWIFT_NAME(terminalStyle(for:));
 @property BOOL shouldDisableDimming;
 @property BOOL checkForUpdatesOnLogin;
 @property (null_resettable) NSString *fontFamily;

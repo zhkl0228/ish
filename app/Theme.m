@@ -273,11 +273,20 @@ NSString *const ThemeUpdatedNotification = @"ThemeUpdatedNotification";
                                                           colorPaletteOverrides:nil]
                             appearance:nil],
             [[self alloc] initWithName:@"1337"
-                               palette:[[Palette alloc] initWithForegroundColor:@"#0f0"
+                          lightPalette:[[Palette alloc] initWithForegroundColor:@"#060"
+                                                                backgroundColor:@"#fff"
+                                                                    cursorColor:nil
+                                                          colorPaletteOverrides:@[
+                            @"#202923", @"#a40000", @"#166218", @"#795700",
+                            @"#204a87", @"#6b3f84", @"#006570", @"#505b54",
+                            @"#66726a", @"#cc1111", @"#008000", @"#946900",
+                            @"#245fc0", @"#925190", @"#007b85", @"#636c65",
+                          ]]
+                           darkPalette:[[Palette alloc] initWithForegroundColor:@"#0f0"
                                                                 backgroundColor:@"#000"
                                                                     cursorColor:nil
                                                           colorPaletteOverrides:nil]
-                            appearance:ThemeAppearance.alwaysDark],
+                            appearance:nil],
             [[self alloc] initWithName:@"Solarized"
                           lightPalette:[[Palette alloc] initWithForegroundColor:@"#657b83"
                                                                 backgroundColor:@"#fdf6e3"

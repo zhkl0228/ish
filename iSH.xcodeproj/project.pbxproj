@@ -21,6 +21,10 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		AA6A05770000000000000007 /* GhosttyTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = AA6A05770000000000000002 /* GhosttyTerminal */; };
+		AA6A05770000000000000006 /* GhosttyBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A05770000000000000004 /* GhosttyBridge.swift */; };
+		AA6A05770000000000000001 /* GhosttyTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = AA6A05770000000000000002 /* GhosttyTerminal */; };
+		AA6A05770000000000000003 /* GhosttyBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6A05770000000000000004 /* GhosttyBridge.swift */; };
 		8142C8EA91D93080F9B439FC /* BackgroundKeepAlive.m in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000003 /* BackgroundKeepAlive.m */; };
 		627655DAA05F11193CEAAF30 /* ClipboardItemViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = C9F5184E00E5A825E6039CDE /* ClipboardItemViewController.m */; };
 		0944FE0C9DFB369BAB13DFAE /* ClipboardSettingsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = CE331FAA24D08D73A2254BAF /* ClipboardSettingsViewController.m */; };
@@ -36,9 +40,6 @@
 		496C7AB227CC697E005D7613 /* Theme.m in Sources */ = {isa = PBXBuildFile; fileRef = 491C4C1E27C8FB65008B1DFA /* Theme.m */; };
 		496C7AB327CC734D005D7613 /* ThemesViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 491C4C1627C8F84A008B1DFA /* ThemesViewController.m */; };
 		AFE143E2E0EF476EB57EBAAF /* TimeZoneViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 6CF95A1BA86748109885A49C /* TimeZoneViewController.m */; };
-		497A08BF29633FF400B323CF /* mach_exc.defs in Sources */ = {isa = PBXBuildFile; fileRef = 49087C26295DF1350058075B /* mach_exc.defs */; settings = {ATTRIBUTES = (Server, ); }; };
-		497A08C029633FFA00B323CF /* hook.c in Sources */ = {isa = PBXBuildFile; fileRef = 49087C14295DF0490058075B /* hook.c */; };
-		497A08C12963401100B323CF /* AccessibilityFixes.m in Sources */ = {isa = PBXBuildFile; fileRef = 497A08BC2961168400B323CF /* AccessibilityFixes.m */; };
 		497F6CFA254E5EA500C82F46 /* tlb.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6C59254E5C7E00C82F46 /* tlb.c */; };
 		497F6CFC254E5EA500C82F46 /* adhoc.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6BFE254E5C0E00C82F46 /* adhoc.c */; };
 		497F6CFD254E5EA500C82F46 /* dev.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6BDC254E5C0D00C82F46 /* dev.c */; };
@@ -126,10 +127,6 @@
 		89970616AD0E6EE36F154B7A /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 7F1101FEA94662783BD33327 /* Localizable.xcstrings */; };
 		AA000045AF96D90D00FFB7A4 /* About.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = BBBCE7E521D2F02200CA00B3 /* About.storyboard */; };
 		AA000046AF96D90D00FFB7A4 /* Roots.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = BB10E5CF248DC21D009C7A74 /* Roots.storyboard */; };
-		AA000047AF96D90D00FFB7A4 /* xterm_all.js in Resources */ = {isa = PBXBuildFile; fileRef = BB2B4DAB231D94C300CB578B /* xterm_all.js */; };
-		AA000048AF96D90D00FFB7A4 /* term.js in Resources */ = {isa = PBXBuildFile; fileRef = BB4A539C1FAA490C00A72ACE /* term.js */; };
-		AA000049AF96D90D00FFB7A4 /* term.css in Resources */ = {isa = PBXBuildFile; fileRef = BB4A53AF1FAA787900A72ACE /* term.css */; };
-		AA00004AAF96D90D00FFB7A4 /* term.html in Resources */ = {isa = PBXBuildFile; fileRef = BB4A53A91FAA496700A72ACE /* term.html */; };
 		AAE10001AF96D90D00FFB7A4 /* idollarhash.png in Resources */ = {isa = PBXBuildFile; fileRef = BBC8297D24EDAC11009D042C /* idollarhash.png */; };
 		AAE10002AF96D90D00FFB7A4 /* dollarblock2.png in Resources */ = {isa = PBXBuildFile; fileRef = BB38597A27BCEC78000A1082 /* dollarblock2.png */; };
 		AAE10003AF96D90D00FFB7A4 /* uninspired.png in Resources */ = {isa = PBXBuildFile; fileRef = BB0F552F239F8B360032A2A1 /* uninspired.png */; };
@@ -167,8 +164,6 @@
 		AA000107AF96D90D00FFB7A4 /* CurrentRoot.m in Sources */ = {isa = PBXBuildFile; fileRef = BB565EA32734F1FB00C93EAE /* CurrentRoot.m */; };
 		AA000108AF96D90D00FFB7A4 /* ProgressReportViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BBAEE33B249BDADC0069EBB5 /* ProgressReportViewController.m */; };
 		AA000109AF96D90D00FFB7A4 /* TerminalView.m in Sources */ = {isa = PBXBuildFile; fileRef = BB78AB2A1FAD22440013E782 /* TerminalView.m */; };
-		AA00010AAF96D90D00FFB7A4 /* mach_exc.defs in Sources */ = {isa = PBXBuildFile; fileRef = 49087C26295DF1350058075B /* mach_exc.defs */; settings = {ATTRIBUTES = (Server, ); }; };
-		AA00010BAF96D90D00FFB7A4 /* ScrollbarView.m in Sources */ = {isa = PBXBuildFile; fileRef = BB23F58C231E1D1400585522 /* ScrollbarView.m */; };
 		83339ED5AC086DD47F1DFD92 /* MonitorStripView.m in Sources */ = {isa = PBXBuildFile; fileRef = 33A5ED90BCF94E8F02CF71F1 /* MonitorStripView.m */; };
 		AD73F38C646D985744D94F5B /* MonitorDetailViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 9B33E330436B7DAFF9CB4C2A /* MonitorDetailViewController.m */; };
 		91B2EE7834408CB02B4097F1 /* MonitorSampler.m in Sources */ = {isa = PBXBuildFile; fileRef = FC16CCE0F1BA542252CD40CC /* MonitorSampler.m */; };
@@ -177,7 +172,6 @@
 		81C52A3089E4BCC299788CC0 /* FlickPadView.m in Sources */ = {isa = PBXBuildFile; fileRef = 4296B47DDBDDD137B26B1F6C /* FlickPadView.m */; };
 		6E1A3C5D9B2F47E08C1D2A3B /* KeyboardMenuFix.m in Sources */ = {isa = PBXBuildFile; fileRef = 9B4D6F802E5C7AB31F405D6E /* KeyboardMenuFix.m */; };
 		AA00010CAF96D90D00FFB7A4 /* DelayedUITask.m in Sources */ = {isa = PBXBuildFile; fileRef = BB455E101FB37F6600AFB48B /* DelayedUITask.m */; };
-		AA00010DAF96D90D00FFB7A4 /* hook.c in Sources */ = {isa = PBXBuildFile; fileRef = 49087C14295DF0490058075B /* hook.c */; };
 		AA00010EAF96D90D00FFB7A4 /* Roots.m in Sources */ = {isa = PBXBuildFile; fileRef = BB10E5CD248DBE66009C7A74 /* Roots.m */; };
 		AA00010FAF96D90D00FFB7A4 /* Terminal.m in Sources */ = {isa = PBXBuildFile; fileRef = BB0FC5911F980A6B00803272 /* Terminal.m */; };
 		AA000111AF96D90D00FFB7A4 /* UpgradeRootViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BBA5D87D27536E7600B39D77 /* UpgradeRootViewController.m */; };
@@ -191,7 +185,6 @@
 		AA000119AF96D90D00FFB7A4 /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = BB792B541F96D90D00FFB7A4 /* AppDelegate.m */; };
 		AA00011AAF96D90D00FFB7A4 /* UIApplication+OpenURL.m in Sources */ = {isa = PBXBuildFile; fileRef = BBFB557B215878C600DFE6DE /* UIApplication+OpenURL.m */; };
 		AA00011BAF96D90D00FFB7A4 /* ExceptionExfiltrator.m in Sources */ = {isa = PBXBuildFile; fileRef = 49FF844A2A06249F00850B7A /* ExceptionExfiltrator.m */; };
-		AA00011CAF96D90D00FFB7A4 /* AccessibilityFixes.m in Sources */ = {isa = PBXBuildFile; fileRef = 497A08BC2961168400B323CF /* AccessibilityFixes.m */; };
 		AA00011DAF96D90D00FFB7A4 /* AboutViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BBFB5578215876CD00DFE6DE /* AboutViewController.m */; };
 		AA00011EAF96D90D00FFB7A4 /* UIViewController+Extras.m in Sources */ = {isa = PBXBuildFile; fileRef = BBFB557021586C4800DFE6DE /* UIViewController+Extras.m */; };
 		AA00011FAF96D90D00FFB7A4 /* NSObject+SaneKVO.m in Sources */ = {isa = PBXBuildFile; fileRef = BBCED896255BB65A00CA0701 /* NSObject+SaneKVO.m */; };
@@ -216,7 +209,6 @@
 		785274A62C3663002E1A5877 /* ClipboardStackView.m in Sources */ = {isa = PBXBuildFile; fileRef = 41C8EF669BC2DFC88083DF7E /* ClipboardStackView.m */; };
 		CE0E058DCA6C5E29C6B30547 /* ClipboardSettingsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = CE331FAA24D08D73A2254BAF /* ClipboardSettingsViewController.m */; };
 		BB28C79726896B1F00BDC834 /* TerminalView.m in Sources */ = {isa = PBXBuildFile; fileRef = BB78AB2A1FAD22440013E782 /* TerminalView.m */; };
-		BB28C79826896B1F00BDC834 /* ScrollbarView.m in Sources */ = {isa = PBXBuildFile; fileRef = BB23F58C231E1D1400585522 /* ScrollbarView.m */; };
 		F08205DAB85935B5E4DA8556 /* MonitorStripView.m in Sources */ = {isa = PBXBuildFile; fileRef = 33A5ED90BCF94E8F02CF71F1 /* MonitorStripView.m */; };
 		C60A8E83C3D4A43E185DDBD6 /* MonitorDetailViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 9B33E330436B7DAFF9CB4C2A /* MonitorDetailViewController.m */; };
 		DEFCE7A73F25F7ED9B991522 /* MonitorSampler.m in Sources */ = {isa = PBXBuildFile; fileRef = FC16CCE0F1BA542252CD40CC /* MonitorSampler.m */; };
@@ -268,35 +260,6 @@
 		5C2EE4A0D1B7C35F0E8A940D /* AgentActivityTracker.m in Sources */ = {isa = PBXBuildFile; fileRef = 5C2EE4A0D1B7C35F0E8A9408 /* AgentActivityTracker.m */; };
 		5C2EE4A0D1B7C35F0E8A940E /* iSHLiveActivity ARM64.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5C2EE4A0D1B7C35F0E8A9406 /* iSHLiveActivity ARM64.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
-
-/* Begin PBXBuildRule section */
-		497A08BE29633FC100B323CF /* PBXBuildRule */ = {
-			isa = PBXBuildRule;
-			compilerSpec = com.apple.compilers.proxy.script;
-			fileType = sourcecode.mig;
-			inputFiles = (
-			);
-			isEditable = 1;
-			outputFiles = (
-				"$(DERIVED_FILE_DIR)/mach_excServer.h",
-				"$(DERIVED_FILE_DIR)/mach_excServer.c",
-			);
-			script = "set -x\n\nunset IPHONEOS_DEPLOYMENT_TARGET\n\nsdk=\"$(dirname \"$SCRIPT_INPUT_FILE\")/../../../\"\ncd \"$DERIVED_FILE_DIR\"\nmig -sheader \"$DERIVED_FILE_DIR/mach_excServer.h\" -server \"$DERIVED_FILE_DIR/mach_excServer.c\" -Wno-incompatible-sysroot -isysroot \"$sdk\" \"$SCRIPT_INPUT_FILE\"\n";
-		};
-		AA000200AF96D90D00FFB7A4 /* PBXBuildRule */ = {
-			isa = PBXBuildRule;
-			compilerSpec = com.apple.compilers.proxy.script;
-			fileType = sourcecode.mig;
-			inputFiles = (
-			);
-			isEditable = 1;
-			outputFiles = (
-				"$(DERIVED_FILE_DIR)/mach_excServer.h",
-				"$(DERIVED_FILE_DIR)/mach_excServer.c",
-			);
-			script = "set -x\n\nunset IPHONEOS_DEPLOYMENT_TARGET\n\nsdk=\"$(dirname \"$SCRIPT_INPUT_FILE\")/../../../\"\ncd \"$DERIVED_FILE_DIR\"\nmig -sheader \"$DERIVED_FILE_DIR/mach_excServer.h\" -server \"$DERIVED_FILE_DIR/mach_excServer.c\" -Wno-incompatible-sysroot -isysroot \"$sdk\" \"$SCRIPT_INPUT_FILE\"\n";
-		};
-/* End PBXBuildRule section */
 
 /* Begin PBXContainerItemProxy section */
 		AA000070AF96D90D00FFB7A4 /* PBXContainerItemProxy */ = {
@@ -425,12 +388,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		AA6A05770000000000000004 /* GhosttyBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyBridge.swift; sourceTree = "<group>"; };
 		408A2639236440F8008A4E81 /* iOSFS.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iOSFS.m; sourceTree = "<group>"; };
 		408A263B23644102008A4E81 /* iOSFS.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iOSFS.h; sourceTree = "<group>"; };
 		40AEF95FC5D957E4D8F5E6A1 /* AppARM64-ffmpeg.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "AppARM64-ffmpeg.xcconfig"; sourceTree = "<group>"; };
-		49087C13295DF0490058075B /* hook.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = hook.h; sourceTree = "<group>"; };
-		49087C14295DF0490058075B /* hook.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = hook.c; sourceTree = "<group>"; };
-		49087C26295DF1350058075B /* mach_exc.defs */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.mig; name = mach_exc.defs; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/mach/mach_exc.defs; sourceTree = DEVELOPER_DIR; };
 		491B31E42883BF22008EEFB0 /* ThemeViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ThemeViewController.h; sourceTree = "<group>"; };
 		491B31E52883BF22008EEFB0 /* ThemeViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ThemeViewController.m; sourceTree = "<group>"; };
 		491C4C1527C8F84A008B1DFA /* ThemesViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ThemesViewController.h; sourceTree = "<group>"; };
@@ -442,7 +403,6 @@
 		49302D8D277669D300C9885A /* ish.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ish.c; sourceTree = "<group>"; };
 		49302D972777FAB400C9885A /* ish.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ish.h; sourceTree = "<group>"; };
 		494D03F72727DAC6004F0CCE /* xcode-ninja.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; name = "xcode-ninja.sh"; path = "app/xcode-ninja.sh"; sourceTree = "<group>"; };
-		497A08BC2961168400B323CF /* AccessibilityFixes.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AccessibilityFixes.m; sourceTree = "<group>"; };
 		497F6BDA254E5C0D00C82F46 /* mem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = mem.h; sourceTree = "<group>"; };
 		497F6BDB254E5C0D00C82F46 /* path.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = path.c; sourceTree = "<group>"; };
 		497F6BDC254E5C0D00C82F46 /* dev.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = dev.c; sourceTree = "<group>"; };
@@ -615,8 +575,6 @@
 		BB235533235D488400139E00 /* LocationDevice.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LocationDevice.m; sourceTree = "<group>"; };
 		BB235535235D489400139E00 /* LocationDevice.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = LocationDevice.h; sourceTree = "<group>"; };
 		BB235536235D49B300139E00 /* CoreLocation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreLocation.framework; path = System/Library/Frameworks/CoreLocation.framework; sourceTree = SDKROOT; };
-		BB23F58B231E1D1400585522 /* ScrollbarView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ScrollbarView.h; sourceTree = "<group>"; };
-		BB23F58C231E1D1400585522 /* ScrollbarView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ScrollbarView.m; sourceTree = "<group>"; };
 		343AD69E5B94D3810979AE03 /* MonitorStripView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MonitorStripView.h; sourceTree = "<group>"; };
 		33A5ED90BCF94E8F02CF71F1 /* MonitorStripView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MonitorStripView.m; sourceTree = "<group>"; };
 		7F1101FEA94662783BD33327 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
@@ -635,7 +593,6 @@
 		BB267FA423A48F1500ED7CAF /* AltIconViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AltIconViewController.h; sourceTree = "<group>"; };
 		BB267FA523A48F1500ED7CAF /* AltIconViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AltIconViewController.m; sourceTree = "<group>"; };
 		BB28C755268956C900BDC834 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS15.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
-		BB2B4DAB231D94C300CB578B /* xterm_all.js */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.javascript; path = xterm_all.js; sourceTree = "<group>"; };
 		BB38597627BCEC70000A1082 /* circular.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = circular.png; sourceTree = "<group>"; };
 		BB38597927BCEC78000A1082 /* dollarblock1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = dollarblock1.png; sourceTree = "<group>"; };
 		BB38597A27BCEC78000A1082 /* dollarblock2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = dollarblock2.png; sourceTree = "<group>"; };
@@ -644,9 +601,6 @@
 		BB38598327BCEC83000A1082 /* is.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = is.png; sourceTree = "<group>"; };
 		BB455E0F1FB37F6600AFB48B /* DelayedUITask.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DelayedUITask.h; sourceTree = "<group>"; };
 		BB455E101FB37F6600AFB48B /* DelayedUITask.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DelayedUITask.m; sourceTree = "<group>"; };
-		BB4A539C1FAA490C00A72ACE /* term.js */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.javascript; path = term.js; sourceTree = "<group>"; };
-		BB4A53A91FAA496700A72ACE /* term.html */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.html; path = term.html; sourceTree = "<group>"; };
-		BB4A53AF1FAA787900A72ACE /* term.css */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.css; path = term.css; sourceTree = "<group>"; };
 		BB4A922D24EDA461002F5A96 /* icon1337.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon1337.png; sourceTree = "<group>"; };
 		BB4A922F24EDA55C002F5A96 /* colontildehash.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = colontildehash.png; sourceTree = "<group>"; };
 		BB4A923124EDA560002F5A96 /* 3d.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = 3d.png; sourceTree = "<group>"; };
@@ -776,10 +730,19 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		AA6A05770000000000000008 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA6A05770000000000000007 /* GhosttyTerminal in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		AA0000091F96D90D00FFB7A4 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AA6A05770000000000000001 /* GhosttyTerminal in Frameworks */,
 				AA000031AF96D90D00FFB7A4 /* libarchive.a in Frameworks */,
 				AA000032AF96D90D00FFB7A4 /* CoreLocation.framework in Frameworks */,
 				AA000034AF96D90D00FFB7A4 /* libbz2.tbd in Frameworks */,
@@ -972,17 +935,6 @@
 			name = "most of the code";
 			sourceTree = "<group>";
 		};
-		BB4A53991FAA40FD00A72ACE /* terminal */ = {
-			isa = PBXGroup;
-			children = (
-				BB4A53A91FAA496700A72ACE /* term.html */,
-				BB4A539C1FAA490C00A72ACE /* term.js */,
-				BB4A53AF1FAA787900A72ACE /* term.css */,
-				BB2B4DAB231D94C300CB578B /* xterm_all.js */,
-			);
-			path = terminal;
-			sourceTree = "<group>";
-		};
 		BB792B451F96D8E000FFB7A4 = {
 			isa = PBXGroup;
 			children = (
@@ -1055,8 +1007,7 @@
 				BB78AB2A1FAD22440013E782 /* TerminalView.m */,
 				BB0FC5901F980A6B00803272 /* Terminal.h */,
 				BB0FC5911F980A6B00803272 /* Terminal.m */,
-				BB23F58B231E1D1400585522 /* ScrollbarView.h */,
-				BB23F58C231E1D1400585522 /* ScrollbarView.m */,
+				AA6A05770000000000000004 /* GhosttyBridge.swift */,
 				343AD69E5B94D3810979AE03 /* MonitorStripView.h */,
 				33A5ED90BCF94E8F02CF71F1 /* MonitorStripView.m */,
 				5AA2200FC3D9942B80D9DE0D /* MonitorDetailViewController.h */,
@@ -1072,7 +1023,6 @@
 				4296B47DDBDDD137B26B1F6C /* FlickPadView.m */,
 				8A3C5E7F1D4B69A20E3F4C5D /* KeyboardMenuFix.h */,
 				9B4D6F802E5C7AB31F405D6E /* KeyboardMenuFix.m */,
-				BB4A53991FAA40FD00A72ACE /* terminal */,
 				BB235532235D472F00139E00 /* Devices */,
 				BBFB557321586C7600DFE6DE /* About */,
 				BB10E5C1248DB961009C7A74 /* Roots */,
@@ -1276,16 +1226,12 @@
 		BBFB557221586C6600DFE6DE /* Utilities */ = {
 			isa = PBXGroup;
 			children = (
-				497A08BC2961168400B323CF /* AccessibilityFixes.m */,
 				BB9C7B86240A29DE00F5D4F0 /* AppGroup.h */,
 				BB9C7B84240A240E00F5D4F0 /* AppGroup.m */,
 				BB455E0F1FB37F6600AFB48B /* DelayedUITask.h */,
 				BB455E101FB37F6600AFB48B /* DelayedUITask.m */,
 				49FF844C2A0624AF00850B7A /* ExceptionExfiltrator.h */,
 				49FF844A2A06249F00850B7A /* ExceptionExfiltrator.m */,
-				49087C14295DF0490058075B /* hook.c */,
-				49087C13295DF0490058075B /* hook.h */,
-				49087C26295DF1350058075B /* mach_exc.defs */,
 				BBCED895255BB65A00CA0701 /* NSObject+SaneKVO.h */,
 				BBCED896255BB65A00CA0701 /* NSObject+SaneKVO.m */,
 				BB149E7E256DC97C00F57815 /* PassthroughView.h */,
@@ -1457,13 +1403,15 @@
 				AA000014AF96D90D00FFB7A4 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
-				AA000200AF96D90D00FFB7A4 /* PBXBuildRule */,
 			);
 			dependencies = (
 				AA000060AF96D90D00FFB7A4 /* PBXTargetDependency */,
 				AA000062AF96D90D00FFB7A4 /* PBXTargetDependency */,
 			);
 			name = "iSH-ARM64-ffmpeg";
+			packageProductDependencies = (
+				AA6A05770000000000000002 /* GhosttyTerminal */,
+			);
 			productName = "iSH ARM64 ffmpeg";
 			productReference = AA9C2BB72F44A3DD00F41633 /* iSH ARM64 ffmpeg.app */;
 			productType = "com.apple.product-type.application";
@@ -1481,7 +1429,6 @@
 				AAF20070AF96D90D00FFB7A4 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
-				AA000200AF96D90D00FFB7A4 /* PBXBuildRule */,
 			);
 			dependencies = (
 				AA000060AF96D90D00FFB7A4 /* PBXTargetDependency */,
@@ -1493,6 +1440,9 @@
 				5C2EE4A0D1B7C35F0E8A9418 /* PBXTargetDependency */,
 			);
 			name = "iSH-ARM64";
+			packageProductDependencies = (
+				AA6A05770000000000000002 /* GhosttyTerminal */,
+			);
 			productName = "iSH ARM64";
 			productReference = AA0000021F96D90D00FFB7A4 /* iSH ARM64.app */;
 			productType = "com.apple.product-type.application";
@@ -1552,13 +1502,16 @@
 			buildConfigurationList = BBEF192626806364001225BD /* Build configuration list for PBXNativeTarget "libiSHApp" */;
 			buildPhases = (
 				BBEF191A26806364001225BD /* Sources */,
+				AA6A05770000000000000008 /* Frameworks */,
 			);
 			buildRules = (
-				497A08BE29633FC100B323CF /* PBXBuildRule */,
 			);
 			dependencies = (
 			);
 			name = libiSHApp;
+			packageProductDependencies = (
+				AA6A05770000000000000002 /* GhosttyTerminal */,
+			);
 			productName = libiSH;
 			productReference = BBEF191E26806364001225BD /* libiSHApp.a */;
 			productType = "com.apple.product-type.library.static";
@@ -1700,6 +1653,9 @@
 				"zh-Hans",
 			);
 			mainGroup = BB792B451F96D8E000FFB7A4;
+			packageReferences = (
+				AA6A05770000000000000005 /* XCRemoteSwiftPackageReference "libghostty-spm" */,
+			);
 			productRefGroup = BB792B511F96D90D00FFB7A4 /* Products */;
 			projectDirPath = "";
 			projectReferences = (
@@ -1753,10 +1709,6 @@
 				89970616AD0E6EE36F154B7A /* Localizable.xcstrings in Resources */,
 				AA000045AF96D90D00FFB7A4 /* About.storyboard in Resources */,
 				AA000046AF96D90D00FFB7A4 /* Roots.storyboard in Resources */,
-				AA000047AF96D90D00FFB7A4 /* xterm_all.js in Resources */,
-				AA000048AF96D90D00FFB7A4 /* term.js in Resources */,
-				AA000049AF96D90D00FFB7A4 /* term.css in Resources */,
-				AA00004AAF96D90D00FFB7A4 /* term.html in Resources */,
 				AAE10001AF96D90D00FFB7A4 /* idollarhash.png in Resources */,
 				AAE10002AF96D90D00FFB7A4 /* dollarblock2.png in Resources */,
 				AAE10003AF96D90D00FFB7A4 /* uninspired.png in Resources */,
@@ -2079,8 +2031,6 @@
 				AA000107AF96D90D00FFB7A4 /* CurrentRoot.m in Sources */,
 				AA000108AF96D90D00FFB7A4 /* ProgressReportViewController.m in Sources */,
 				AA000109AF96D90D00FFB7A4 /* TerminalView.m in Sources */,
-				AA00010AAF96D90D00FFB7A4 /* mach_exc.defs in Sources */,
-				AA00010BAF96D90D00FFB7A4 /* ScrollbarView.m in Sources */,
 				83339ED5AC086DD47F1DFD92 /* MonitorStripView.m in Sources */,
 				AD73F38C646D985744D94F5B /* MonitorDetailViewController.m in Sources */,
 				91B2EE7834408CB02B4097F1 /* MonitorSampler.m in Sources */,
@@ -2089,9 +2039,9 @@
 				81C52A3089E4BCC299788CC0 /* FlickPadView.m in Sources */,
 				6E1A3C5D9B2F47E08C1D2A3B /* KeyboardMenuFix.m in Sources */,
 				AA00010CAF96D90D00FFB7A4 /* DelayedUITask.m in Sources */,
-				AA00010DAF96D90D00FFB7A4 /* hook.c in Sources */,
 				AA00010EAF96D90D00FFB7A4 /* Roots.m in Sources */,
 				AA00010FAF96D90D00FFB7A4 /* Terminal.m in Sources */,
+				AA6A05770000000000000003 /* GhosttyBridge.swift in Sources */,
 				AA000111AF96D90D00FFB7A4 /* UpgradeRootViewController.m in Sources */,
 				AA000112AF96D90D00FFB7A4 /* SceneDelegate.m in Sources */,
 				AA000113AF96D90D00FFB7A4 /* AboutExternalKeyboardViewController.m in Sources */,
@@ -2103,7 +2053,6 @@
 				AA000119AF96D90D00FFB7A4 /* AppDelegate.m in Sources */,
 				AA00011AAF96D90D00FFB7A4 /* UIApplication+OpenURL.m in Sources */,
 				AA00011BAF96D90D00FFB7A4 /* ExceptionExfiltrator.m in Sources */,
-				AA00011CAF96D90D00FFB7A4 /* AccessibilityFixes.m in Sources */,
 				AA00011DAF96D90D00FFB7A4 /* AboutViewController.m in Sources */,
 				AA00011EAF96D90D00FFB7A4 /* UIViewController+Extras.m in Sources */,
 				AA00011FAF96D90D00FFB7A4 /* NSObject+SaneKVO.m in Sources */,
@@ -2154,8 +2103,6 @@
 				785274A62C3663002E1A5877 /* ClipboardStackView.m in Sources */,
 				CE0E058DCA6C5E29C6B30547 /* ClipboardSettingsViewController.m in Sources */,
 				BB28C79726896B1F00BDC834 /* TerminalView.m in Sources */,
-				497A08BF29633FF400B323CF /* mach_exc.defs in Sources */,
-				BB28C79826896B1F00BDC834 /* ScrollbarView.m in Sources */,
 				F08205DAB85935B5E4DA8556 /* MonitorStripView.m in Sources */,
 				C60A8E83C3D4A43E185DDBD6 /* MonitorDetailViewController.m in Sources */,
 				DEFCE7A73F25F7ED9B991522 /* MonitorSampler.m in Sources */,
@@ -2164,9 +2111,9 @@
 				3258EFC979CBE11FD1A06A83 /* FlickPadView.m in Sources */,
 				7F2B4D6E0C3A58F19D2E3B4C /* KeyboardMenuFix.m in Sources */,
 				BB28C79926896B1F00BDC834 /* DelayedUITask.m in Sources */,
-				497A08C029633FFA00B323CF /* hook.c in Sources */,
 				BB28C7BF2689799800BDC834 /* Roots.m in Sources */,
 				BB28C79A26896B1F00BDC834 /* Terminal.m in Sources */,
+				AA6A05770000000000000006 /* GhosttyBridge.swift in Sources */,
 				BBC3863E276817A900CC8C2E /* UpgradeRootViewController.m in Sources */,
 				BB28C79D26896B1F00BDC834 /* SceneDelegate.m in Sources */,
 				BB28C79E26896B1F00BDC834 /* AboutExternalKeyboardViewController.m in Sources */,
@@ -2178,7 +2125,6 @@
 				BBECF3BC26913F1600DEC937 /* AppDelegate.m in Sources */,
 				BB28C7A526896B1F00BDC834 /* UIApplication+OpenURL.m in Sources */,
 				49FF844B2A06249F00850B7A /* ExceptionExfiltrator.m in Sources */,
-				497A08C12963401100B323CF /* AccessibilityFixes.m in Sources */,
 				BB28C7A626896B1F00BDC834 /* AboutViewController.m in Sources */,
 				BB28C7A726896B1F00BDC834 /* UIViewController+Extras.m in Sources */,
 				BB28C7A826896B1F00BDC834 /* NSObject+SaneKVO.m in Sources */,
@@ -2701,6 +2647,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		AA6A05770000000000000005 /* XCRemoteSwiftPackageReference "libghostty-spm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/Lakr233/libghostty-spm";
+			requirement = {
+				kind = exactVersion;
+				version = 2.2.2026112303;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AA6A05770000000000000002 /* GhosttyTerminal */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA6A05770000000000000005 /* XCRemoteSwiftPackageReference "libghostty-spm" */;
+			productName = GhosttyTerminal;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = BB792B461F96D8E000FFB7A4 /* Project object */;
 }
