@@ -7,7 +7,7 @@ import XCTest
 final class TerminalIOTests: XCTestCase {
     private var window: UIWindow?
 
-    private func attach(_ fixture: TTYFixture) async throws -> GhosttyBridge {
+    private func attach(_ fixture: TTYFixture, frame: CGRect? = nil) async throws -> GhosttyBridge {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIViewController()
@@ -15,7 +15,7 @@ final class TerminalIOTests: XCTestCase {
         self.window = window
         let bridge = try XCTUnwrap(fixture.bridge as? GhosttyBridge)
         let host = try XCTUnwrap(window.rootViewController?.view)
-        bridge.view.frame = host.bounds.insetBy(dx: 10, dy: 90)
+        bridge.view.frame = frame ?? host.bounds.insetBy(dx: 10, dy: 90)
         host.addSubview(bridge.view)
         bridge.setVisible(true)
         try await until { bridge.acceptsOutput && bridge.rows > 15 }
@@ -470,6 +470,51 @@ final class TerminalIOTests: XCTestCase {
             XCTFail("Unexpected line \(line.debugDescription), expected \(expected.debugDescription)")
             break
         }
+    }
+
+    func testRestoredShellPrompt() async throws {
+        // Restore this tab after the first one has already been displayed.
+        let first = TTYFixture()
+        _ = try await attach(first)
+        window?.isHidden = true
+        let fixture = TTYFixture()
+        defer { window?.isHidden = true }
+        let bridge = try XCTUnwrap(fixture.bridge as? GhosttyBridge)
+        bridge.updateStyle(TestAppearance.style(dark: true))
+        // Zsh's first prompt on a 45-column tty, captured before the tab
+        // had a view. A temporary narrower grid wraps the reverse-video '#'
+        // before the carriage return can erase it.
+        let esc = "\u{1b}["
+        let prompt = "iPhone:~/git/ish# "
+        let redraw = "\r\r\(esc)0m\(esc)27m\(esc)24m\(esc)J" + prompt
+        let mark = "\(esc)1m\(esc)7m#\(esc)27m\(esc)1m\(esc)0m"
+        let bytes = mark + String(repeating: " ", count: 44) + "\r " + redraw + "\(esc)K\(esc)?2004h"
+        let resize = bridge.resize
+        let surfaceChanged = bridge.surfaceChanged
+        var readyWidths = [Int]()
+        bridge.surfaceChanged = { [weak bridge] in
+            if let bridge, bridge.acceptsOutput { readyWidths.append(bridge.columns) }
+            surfaceChanged?()
+        }
+        var widths = [Int]()
+        bridge.resize = { size in
+            resize?(size)
+            widths.append(size[0].intValue)
+            fixture.writeOutput(Data(redraw.utf8) + self.title("resized-\(size[0])"))
+        }
+        defer {
+            bridge.resize = resize
+            bridge.surfaceChanged = surfaceChanged
+        }
+        fixture.writeOutput(Data(bytes.utf8))
+        // At 3x scale this reproduces the phone's 48 x 39 grid.
+        _ = try await attach(fixture, frame: CGRect(x: 4, y: 48, width: 372, height: 592))
+        try await until { fixture.title == "resized-\(bridge.columns)" }
+        XCTAssertGreaterThanOrEqual(bridge.columns, 45)
+        XCTAssertEqual(readyWidths, [bridge.columns])
+        XCTAssertEqual(widths, [bridge.columns])
+        XCTAssertEqual(bridge.scrollbackText(), prompt)
+        XCTAssertEqual(bridge.cursorRect.minY, 0, accuracy: 0.5)
     }
 
     func testShowTabWhileBackgroundPreparationIsQueued() async throws {

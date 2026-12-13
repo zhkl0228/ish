@@ -335,7 +335,7 @@ final class GhosttyTests: XCTestCase {
 
         let second = GhosttyBridge(style: style)
         second.prepareForBackgroundOutput()
-        XCTAssertTrue(second.acceptsOutput)
+        try await waitFor("background grid") { second.acceptsOutput }
         second.receive(Data("other-tab".utf8))
         try await attach(second, to: window)
         try await waitFor("second tab") { second.scrollbackText().contains("other-tab") }

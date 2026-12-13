@@ -158,7 +158,8 @@ public final class GhosttyOutput: NSObject {
 @objcMembers
 public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, TerminalSurfaceBellDelegate,
     TerminalSurfaceDesktopNotificationDelegate, TerminalSurfaceOpenURLDelegate,
-    TerminalSurfaceSearchDelegate, TerminalSurfaceScrollbarDelegate, TerminalSurfaceLifecycleDelegate {
+    TerminalSurfaceSearchDelegate, TerminalSurfaceScrollbarDelegate, TerminalSurfaceLifecycleDelegate,
+    TerminalSurfaceResizeDelegate {
     private let terminal = GhosttyView(frame: .zero)
     private let controller: TerminalController
     private lazy var session = InMemoryTerminalSession(
@@ -229,9 +230,12 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
         }
     }
 
-    // Wait for the first surface before draining the tty. The session caps
-    // pre-attachment output and would discard the oldest bytes on overflow.
-    public var attachedOutput: GhosttyOutput? { terminal.surface == nil ? nil : output }
+    // Ghostty starts with a temporary grid. Parsing a buffered shell prompt
+    // there can wrap it before the carriage return erases the line.
+    private var initialGrid = (0, 0)
+    private var ioViewport: InMemoryTerminalViewport?
+    private var outputReady = false
+    public var attachedOutput: GhosttyOutput? { outputReady && terminal.surface != nil ? output : nil }
     public var acceptsOutput: Bool { attachedOutput?.acceptsOutput == true }
 
     // Ghostty suspends mailbox delivery when the view has no window.
@@ -285,11 +289,12 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     public func terminalDidAttachSurface(_ surface: TerminalSurface) {
         DispatchQueue.main.async { [weak self] in
             self?.updateOutputRate()
-            self?.surfaceChanged?()
         }
     }
 
     public func terminalDidDetachSurface() {
+        outputReady = false
+        initialGrid = (0, 0)
         frameObservers.removeAll()
         surfaceChanged?()
     }
@@ -332,9 +337,29 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
         outputFrameRateChanged?(min(limit, scene.screen.maximumFramesPerSecond))
     }
 
+    public func terminalDidResize(columns: Int, rows: Int) {
+        guard !outputReady else { return }
+        initialGrid = (columns, rows)
+        // The session suppresses duplicate resizes, including across a reattach.
+        publishViewport()
+    }
+
     private func resized(_ size: InMemoryTerminalViewport) {
-        columns = Int(size.columns)
-        rows = Int(size.rows)
+        ioViewport = size
+        publishViewport()
+    }
+
+    private func publishViewport() {
+        guard let size = ioViewport else { return }
+        let grid = (Int(size.columns), Int(size.rows))
+        // Wait for the I/O thread to reach the view's grid once. Subsequent
+        // resizes follow the I/O thread as usual, including keyboard changes.
+        guard outputReady || grid == initialGrid else { return }
+        (columns, rows) = grid
+        if !outputReady {
+            outputReady = true
+            surfaceChanged?()
+        }
         resize?([NSNumber(value: size.columns), NSNumber(value: size.rows),
                  NSNumber(value: size.widthPixels), NSNumber(value: size.heightPixels)])
     }
