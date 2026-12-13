@@ -433,6 +433,13 @@ static BOOL EndsSynchronizedUpdate(NSData *data) {
         // per frame to advance the tail of a split redraw.
         CFTimeInterval delay = _frameInterval > 0 ? _frameInterval - elapsed :
                 (elapsed >= OutputIdle ? 0 : 1.0 / 60);
+        // npm 11.12.1 writes CSI 1 G, CSI 0 K and a spinner glyph separately
+        // every 80 ms. Give a standalone return to column one a frame to
+        // collect the redraw instead of flashing the cursor over the glyph.
+        static const char columnOne[] = "\033[1G";
+        if (_frameInterval > 0 && !before && len == sizeof(columnOne) - 1 &&
+                !memcmp(buf, columnOne, sizeof(columnOne) - 1))
+            delay = _frameInterval;
         if (syncEnd && now - _lastSyncHint >= _frameInterval) {
             _lastSyncHint = now;
             delay = 0;

@@ -458,6 +458,39 @@ final class TerminalIOTests: XCTestCase {
     }
     #endif
 
+    func testSpinnerRedraw() async throws {
+        let fixture = TTYFixture()
+        defer { window?.isHidden = true }
+        let bridge = try await attach(fixture)
+        // npm 11.12.1 moves to column one, erases the line and writes the
+        // next spinner glyph in three separate writes about every 80 ms.
+        let home = Data("\u{1b}[1G".utf8)
+        let erase = Data("\u{1b}[0K".utf8)
+        fixture.writeOutput(Data("⠙".utf8) + title("spinner"))
+        try await until { fixture.title == "spinner" }
+        let cursor = bridge.cursorRect
+        let start = fixture.batches
+        let frames = "⠹⠸⠼⠴⠦⠧⠇⠏⠋⠙"
+        for glyph in frames {
+            try await Task.sleep(for: .milliseconds(80))
+            fixture.writeOutput(home)
+            try await Task.sleep(for: .microseconds(500))
+            fixture.writeOutput(erase)
+            try await Task.sleep(for: .microseconds(200))
+            fixture.writeOutput(Data(String(glyph).utf8))
+            try await until { bridge.scrollbackText() == String(glyph) }
+            XCTAssertEqual(bridge.cursorRect, cursor)
+        }
+        // An extra batch can expose the cleared line or a cursor on the glyph.
+        XCTAssertEqual(fixture.batches - start, UInt(frames.count))
+
+        // On exit npm clears the spinner without writing another glyph.
+        try await Task.sleep(for: .milliseconds(80))
+        fixture.writeOutput(home)
+        fixture.writeOutput(erase)
+        try await until { bridge.scrollbackText().isEmpty && bridge.cursorRect.minX < cursor.minX }
+    }
+
     func testSplitRedrawSurvivesTabSwitch() async throws {
         let fixture = TTYFixture()
         defer { window?.isHidden = true }
