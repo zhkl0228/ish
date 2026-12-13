@@ -1,0 +1,5 @@
+lua-5.4.9.tar.gz	2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6	https://www.lua.org/ftp/lua-5.4.9.tar.gz
+git-2.52.0.tar.gz	6880cb1e737e26f81cf7db9957ab2b5bb2aa1490d87619480b860816e0c10c32	https://www.kernel.org/pub/software/scm/git/git-2.52.0.tar.gz
+sing-box-1.14.4.tar.gz	0958ccd23b1ea9a141d715d15478b1e040fd04bcca19d8ff5529636b1b753e18	https://codeload.github.com/SagerNet/sing-box/tar.gz/refs/tags/v1.14.4
+ninja-1.12.1.tar.gz	821bdff48a3f683bc4bb3b6f0b5fe7b2d647cf65d52aeb63328c91a6c6df285a	https://codeload.github.com/ninja-build/ninja/tar.gz/refs/tags/v1.12.1
+ripgrep-14.1.1.tar.gz	4dad02a2f9c8c3c8d89434e47337aa654cb0e2aa50e806589132f186bf5c2b66	https://codeload.github.com/BurntSushi/ripgrep/tar.gz/refs/tags/14.1.1
