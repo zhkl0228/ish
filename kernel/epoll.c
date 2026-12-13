@@ -16,6 +16,8 @@ fd_t sys_epoll_create(int_t flags) {
     if (IS_ERR(poll))
         return PTR_ERR(poll);
     fd->epollfd.poll = poll;
+    fd->real_fd = poll->real.fd;
+    poll->epoll_fd = fd;
     return f_install(fd, flags);
 }
 fd_t sys_epoll_create0(void) {
@@ -60,7 +62,47 @@ int_t sys_epoll_ctl(fd_t epoll_f, int_t op, fd_t f, addr_t event_addr) {
     return err;
 }
 
+// Serialize links between epolls so two simultaneous ADDs cannot both
+// pass the cycle check. Removing a link can only shorten a path.
+static lock_t nesting_lock = LOCK_INITIALIZER;
+#define EPOLL_MAX_DEPTH 5 // Four links between epoll fds.
+
+// Count epoll fds along the longest path. Downward, each set lock pins
+// its members until poll_cleanup_fd. Upward, each fd's poll_lock pins
+// its parents until poll_destroy. Never mix the two walks' locks.
+static int epoll_depth(struct fd *fd, struct fd *target, bool up) {
+    if (fd == target)
+        return EPOLL_MAX_DEPTH;
+    struct poll *poll = fd->epollfd.poll;
+    lock_t *guard = up ? &fd->poll_lock : &poll->lock;
+    lock(guard);
+    int depth = 1;
+    struct poll_fd *pfd;
+    if (up) {
+        list_for_each_entry(&fd->poll_fds, pfd, polls) {
+            struct fd *parent = pfd->poll->epoll_fd;
+            if (parent) {
+                int path = 1 + epoll_depth(parent, target, true);
+                if (path > depth)
+                    depth = path;
+            }
+        }
+    } else {
+        list_for_each_entry(&poll->poll_fds, pfd, fds) {
+            if (pfd->fd->ops == &epoll_ops) {
+                int path = 1 + epoll_depth(pfd->fd, target, false);
+                if (path > depth)
+                    depth = path;
+            }
+        }
+    }
+    unlock(guard);
+    return depth;
+}
+
 static int epoll_ctl_held(struct fd *epoll, int_t op, struct fd *fd, fd_t f, addr_t event_addr) {
+    if (epoll == fd)
+        return _EINVAL;
     // Regular files (and directories) are not pollable: they are always
     // "ready", so Linux rejects adding them to an epoll set with EPERM. iSH
     // used to accept them, which makes bun's fs.WriteStream take its polling
@@ -77,13 +119,18 @@ static int epoll_ctl_held(struct fd *epoll, int_t op, struct fd *fd, fd_t f, add
         return _EFAULT;
     STRACE(" {events: %#x, data: %#x}", event.events, event.data);
 
-    if (op == EPOLL_CTL_ADD_) {
-        if (poll_has_fd(epoll->epollfd.poll, fd, f))
-            return _EEXIST;
-        return poll_add_fd(epoll->epollfd.poll, fd, f, event.events, (union poll_fd_info) event.data);
-    } else {
-        return poll_mod_fd(epoll->epollfd.poll, fd, f, event.events, (union poll_fd_info) event.data);
-    }
+    struct poll *poll = epoll->epollfd.poll;
+    union poll_fd_info info = {.num = event.data};
+    if (op != EPOLL_CTL_ADD_)
+        return poll_mod_fd(poll, fd, f, event.events, info);
+    if (fd->ops != &epoll_ops)
+        return poll_add_fd(poll, fd, f, event.events, info);
+
+    lock(&nesting_lock);
+    int depth = epoll_depth(fd, epoll, false) + epoll_depth(epoll, NULL, true);
+    int err = depth > EPOLL_MAX_DEPTH ? _ELOOP : poll_add_fd(poll, fd, f, event.events, info);
+    unlock(&nesting_lock);
+    return err;
 }
 
 struct epoll_context {
@@ -178,5 +225,6 @@ static int epoll_close(struct fd *fd) {
 }
 
 static struct fd_ops epoll_ops = {
+    .poll = poll_epoll,
     .close = epoll_close,
 };

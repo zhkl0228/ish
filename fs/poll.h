@@ -8,9 +8,10 @@ struct real_poll {
 
 struct poll {
     struct list poll_fds;
+    struct fd *epoll_fd; // owner, NULL for a temporary poll/select set
     struct real_poll real;
     int notify_pipe[2];
-    int waiters; // if nonzero, notify_pipe exists
+    int waiters; // direct waiters and outer registrations sharing notify_pipe
 
     // This is used to solve the race/UaF described here: https://lwn.net/Articles/520012/
     // thread 1: calls poll_wait, real_poll_wait returns an event with a pointer to a poll_fd
@@ -85,9 +86,10 @@ struct poll_event {
     int types;
 };
 struct poll *poll_create(void);
+// Readiness of an epoll fd, without delivering any of its events.
+int poll_epoll(struct fd *fd);
 // Registrations are keyed on the (guest fd number, struct fd) pair to match
 // Linux epoll semantics; fd_no is the guest fd number the caller used.
-bool poll_has_fd(struct poll *poll, struct fd *fd, int fd_no);
 int poll_add_fd(struct poll *poll, struct fd *fd, int fd_no, int types, union poll_fd_info info);
 int poll_mod_fd(struct poll *poll, struct fd *fd, int fd_no, int types, union poll_fd_info info);
 int poll_del_fd(struct poll *poll, struct fd *fd, int fd_no);

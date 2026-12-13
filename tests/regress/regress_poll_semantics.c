@@ -290,6 +290,113 @@ static int c_epoll_et(void) {
     return (r1 == 1 && r2 == 0 && r3 == 1) ? 0 : 1;
 }
 
+// JDK 25's virtual-thread pollers: the master watches the sub-poller's
+// epoll fd, the sub-poller watches the socket. Both use EPOLLONESHOT.
+static int c_epoll_nested(void) {
+    int s[2], inner = epoll_create1(0), outer = epoll_create1(0);
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, s)) return 1;
+    struct epoll_event member = {.events = EPOLLIN | EPOLLONESHOT, .data.fd = s[0]};
+    struct epoll_event watch = {.events = EPOLLIN | EPOLLONESHOT, .data.fd = inner};
+    struct epoll_event out;
+    struct pollfd q = {inner, POLLIN, 0};
+    for (int round = 0; round < 2; round++) {
+        int op = round ? EPOLL_CTL_MOD : EPOLL_CTL_ADD;
+        if (epoll_ctl(outer, op, inner, &watch) || epoll_ctl(inner, op, s[0], &member)) return 1;
+        pid_t pid = -1;
+        if (!round) {
+            pid = fork();
+            if (pid == 0) { sleep_us(50000); _exit(write(s[1], "ab", 2) != 2); }
+        }
+        // The first byte arrives during the wait. The second is already
+        // queued when MOD re-arms the two registrations.
+        if (epoll_wait(outer, &out, 1, 700) != 1 || out.data.fd != inner || out.events != EPOLLIN) return 1;
+        if (!round) waitpid(pid, NULL, 0);
+        if (epoll_wait(outer, &out, 1, 0) != 0) return 1;
+        if (poll(&q, 1, 0) != 1 || q.revents != POLLIN) return 1;
+        if (epoll_wait(inner, &out, 1, 0) != 1 || out.data.fd != s[0] || out.events != EPOLLIN) return 1;
+        if (poll(&q, 1, 0) != 0) return 1;
+        char ch;
+        if (read(s[0], &ch, 1) != 1 || ch != 'a' + round) return 1;
+    }
+    close(inner);
+    return epoll_wait(outer, &out, 1, 0) != 0;
+}
+
+// eventfd has no host fd. Both adding a ready member and a later write
+// must reach an already sleeping parent, even with no inner waiter.
+static int c_epoll_nested_eventfd(void) {
+    int e = eventfd(1, EFD_NONBLOCK), inner = epoll_create1(0), outer = epoll_create1(0);
+    struct epoll_event ev = {.events = EPOLLIN, .data.fd = inner}, out;
+    if (epoll_ctl(outer, EPOLL_CTL_ADD, inner, &ev)) return 1;
+    ev.data.fd = e;
+    for (int round = 0; round < 2; round++) {
+        pid_t pid = fork();
+        if (pid == 0) {
+            sleep_us(50000);
+            uint64_t one = 1;
+            _exit(round ? write(e, &one, 8) != 8 : epoll_ctl(inner, EPOLL_CTL_ADD, e, &ev) != 0);
+        }
+        if (epoll_wait(outer, &out, 1, 700) != 1 || out.data.fd != inner) return 1;
+        waitpid(pid, NULL, 0);
+        if (epoll_wait(outer, &out, 1, 0) != 1) return 1;
+        if (epoll_wait(inner, &out, 1, 0) != 1 || out.data.fd != e) return 1;
+        uint64_t v;
+        if (read(e, &v, 8) != 8 || v != 1 || epoll_wait(outer, &out, 1, 0) != 0) return 1;
+    }
+    return 0;
+}
+
+// Only one of two pending events fits. The second must still make the
+// inner set readable, and a peek must not consume an edge.
+static int c_epoll_nested_batch(void) {
+    int s[2], inner = epoll_create1(0), outer = epoll_create1(0);
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, s)) return 1;
+    struct epoll_event ev = {.events = EPOLLIN, .data.fd = inner}, out;
+    if (epoll_ctl(outer, EPOLL_CTL_ADD, inner, &ev)) return 1;
+    ev.events = EPOLLOUT | EPOLLET | EPOLLONESHOT;
+    for (int i = 0; i < 2; i++) {
+        ev.data.u32 = i;
+        if (epoll_ctl(inner, EPOLL_CTL_ADD, s[i], &ev)) return 1;
+    }
+    unsigned seen = 0;
+    for (int i = 0; i < 2; i++) {
+        if (epoll_wait(outer, &out, 1, 0) != 1 || out.data.fd != inner) return 1;
+        if (epoll_wait(inner, &out, 1, 0) != 1 || out.events != EPOLLOUT || out.data.u32 > 1) return 1;
+        seen |= 1u << out.data.u32;
+    }
+    if (seen != 3 || epoll_wait(outer, &out, 1, 0) != 0) return 1;
+    if (epoll_ctl(inner, EPOLL_CTL_MOD, s[1], &ev)) return 1;
+    return epoll_wait(outer, &out, 1, 0) != 1 || epoll_wait(inner, &out, 1, 0) != 1 || out.data.u32 != 1;
+}
+
+// Looking into a level-triggered child must not create a second edge
+// on the parent while the same byte is still there.
+static int c_epoll_nested_et(void) {
+    int s[2], inner = epoll_create1(0), outer = epoll_create1(0);
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, s)) return 1;
+    struct epoll_event ev = {.events = EPOLLIN | EPOLLET}, out;
+    if (epoll_ctl(outer, EPOLL_CTL_ADD, inner, &ev)) return 1;
+    ev.events = EPOLLIN;
+    if (epoll_ctl(inner, EPOLL_CTL_ADD, s[0], &ev)) return 1;
+    for (int i = 0; i < 2; i++) {
+        char ch;
+        if (write(s[1], "x", 1) != 1 || epoll_wait(outer, &out, 1, 500) != 1) return 1;
+        if (epoll_wait(outer, &out, 1, 0) != 0 || epoll_wait(inner, &out, 1, 0) != 1) return 1;
+        if (read(s[0], &ch, 1) != 1 || epoll_wait(outer, &out, 1, 0) != 0) return 1;
+    }
+    return 0;
+}
+
+static int c_epoll_nested_cycle(void) {
+    int a = epoll_create1(0), b = epoll_create1(0), c = epoll_create1(0);
+    struct epoll_event ev = {.events = EPOLLIN};
+    if (epoll_ctl(a, EPOLL_CTL_ADD, dup(a), &ev) != -1 || errno != EINVAL) return 1;
+    if (epoll_ctl(a, EPOLL_CTL_ADD, b, &ev) || epoll_ctl(b, EPOLL_CTL_ADD, c, &ev)) return 1;
+    if (epoll_ctl(c, EPOLL_CTL_ADD, a, &ev) != -1 || errno != ELOOP) return 1;
+    if (epoll_ctl(a, EPOLL_CTL_DEL, b, NULL)) return 1;
+    return epoll_ctl(c, EPOLL_CTL_ADD, a, &ev) != 0;
+}
+
 // --- regular files / dirs -----------------------------------------------------
 
 // Regular files and directories are always ready for what they can do.
@@ -567,6 +674,11 @@ int main(int argc, char **argv) {
     run("socket: full rcvbuf / peer close", c_socket, 5000);
     run("epoll: level HUP every wait", c_epoll_level_hup, 5000);
     run("epoll: ET one report per write", c_epoll_et, 3000);
+    run("epoll: nested socket and ONESHOT rearm", c_epoll_nested, 3000);
+    run("epoll: nested eventfd add and write", c_epoll_nested_eventfd, 3000);
+    run("epoll: nested edges, maxevents = 1", c_epoll_nested_batch, 3000);
+    run("epoll: nested level, one parent edge", c_epoll_nested_et, 3000);
+    run("epoll: nested cycle and self", c_epoll_nested_cycle, 3000);
     run("epoll: regular file EPERM", c_epoll_regfile_eperm, 3000);
     run("epoll: 2 waiters, added EPOLLIN", c_epoll_two_waiters_level, 5000);
     run("epoll: 2 waiters, added hup-only then MOD", c_epoll_two_waiters_mod, 5000);
