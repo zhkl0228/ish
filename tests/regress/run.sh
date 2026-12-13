@@ -533,6 +533,18 @@ else
         status=1
     fi
     echo
+    section "indirect branches, remapped targets and interrupts"
+    if "$CC_GUEST" -static -O1 -pthread -Wall -o "$GUEST_ROOT/tmp/regress_indirect" \
+            tests/regress/regress_indirect.c; then
+        out=$(timeout 30 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_indirect 2>&1)
+        echo "$out"
+        echo "$out" | grep -Fxq 'indirect branches passed' || status=1
+        rm -f "$GUEST_ROOT/tmp/regress_indirect"
+    else
+        echo "failed to build regress_indirect" >&2
+        status=1
+    fi
+    echo
     section "a page another thread remaps: made code, copied on write"
     if "$CC_GUEST" -static -O1 -Wall -o "$GUEST_ROOT/tmp/regress_tlb_cross_thread" \
             tests/regress/regress_tlb_cross_thread.c; then

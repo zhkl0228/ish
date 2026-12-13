@@ -52,6 +52,24 @@ M1 Ultra，macOS 15.6.1，Alpine ARM64，Meson Release。各项计时串行运�
 
 Node 的 60,576,234 次调度中，块缓存未命中 288,083 次，调度循环消费唤醒标志 6 次。调度选项改成全进程初始化一次，每次进入执行循环取一次快照。无唤醒请求时只读标志，有请求时再原子交换。对同一共享 TLB 单独交错比较，Node 耗时中位数从 6.47 秒变成 6.45 秒，差值小于各轮波动，无法确认稳定提速。
 
+### 间接跳转与块缓存
+
+2026-12-13 在 Apple M1 Ultra 上用纯解释器（`-Djit=false`）分别测调度次数和执行时间。此前只有主循环查块缓存。[解释器](../../asbestos/guest-arm64/gadgets-aarch64/control.S)现在遇到 `BR`、`BLR` 和返回地址缓存未命中的 `RET`，会直接查同一张每线程块缓存。如果返回地址已匹配、返回点尚未链接，仍交给主循环补链接。没有新增缓存或改动原生代码生成。
+
+| 负载 | 优化前这三类占总调度 | 这三类的块缓存命中率 | 主循环调度次数，关 → 开 | 耗时，基线 → 新版 |
+| --- | ---: | ---: | ---: | ---: |
+| Node | 98.85% | 99.69% | 60,576,445 → 881,798 | 6.45 → 6.20 秒 |
+| Git 解包和暂存 | 78.09% | 99.86% | 11,493,603 → 2,530,683 | 14.75 → 14.77 秒 |
+| Codex 执行、滚动和恢复会话 | 86.87% | 98.17% | 55,540,929 → 7,172,142 | 22.06 → 22.18 秒 |
+
+- [诊断计数](indirect-trace-2026-12-13.csv)来自同一个 `ISH_STAGE_TRACE` 构建，开关各跑一次。按实际进入 `fiber_enter` 的原因统计。每个执行片段的首次调度归入 `entry`，`br`、`blr`、`ret_miss` 分别对应表中的三类，`ret_unlinked` 单列待补链接的返回点。其他回到主循环的路径归入 `other`。命中与未命中统计的是主循环的块缓存查询。直接链接和在汇编中已处理的跳转都不再计入调度。
+- [16 次独立计时](indirect-time-2026-12-13.csv)使用关闭计数的 Release 构建。Node 取宿主耗时，Git 取客体内 `RESULT`，均为三轮中位数。Codex 0.177.3 取两轮宿主耗时均值，包括等待模拟服务、屏幕同步和退出。不同轮次的进程调度和工作量会变，未测单帧延迟或真机能耗。
+- Node 三轮都更快，中位数降低 3.9%。Git 和 Codex 略慢，现有样本看不出提速。保留默认开启，依据是 Node 可复现的收益。不能用主循环次数的降幅推算 Codex 的交互延迟。
+
+命中前检查地址空间、映射和失效代际、目标地址及块的存活状态。线程唤醒或到达定时中断边界时回主循环处理。单步、逐块跟踪、强制重新编译和原生函数接管等模式保留原路径。
+
+[新增回归](../../tests/regress/regress_indirect.c)覆盖 `BLR X30`、不同目标映射到同一缓存槽、代码改写、原址重新映射、虚拟计时器和线程信号。纯解释器、编入 JIT 但运行时关闭、PIC JIT 三种模式均通过这项测试和现有跨线程失效、映射、分叉、进程信号、CPU 计时器测试。仅 AOT 构建也通过新增回归，并用现有 `8322e121` 的 Codex `rg` 镜像通过搜索测试，加载 1 个镜像，拒绝 0 个。
+
 ### 编译与文件基准
 
 [初测](swipterm-2026-12-12.csv)与[排查复测](lookup-2026-12-13.csv)沿用[五项测试](../swipterm/README.md)，PIC JIT，CLI 默认 128 MiB 代码区（16 个 8 MiB 分区）。4 GiB 是可配置的上限。五项产物均通过校验。单位为秒。历史列取自[早先的测试](../swipterm/results-2026-12-12.md)，前 3 项为 3 次中位数，后 2 项为单次。其余各格为单次，空缺表示该版本未复跑这一项。中间版关闭了回收记录，尚未加入最终的 8/64 次默认策略。
@@ -131,16 +149,40 @@ for bench in ripgrep sing-box; do
 done
 ```
 
-以下命令收集诊断次数。计时时去掉 `-Dc_args=-DISH_STAGE_TRACE`，使用另一个构建目录。读写分离试验在独立源码副本中先执行 `git apply benchmark/jit-thresholds/split-tlb.patch` 再按相同步骤构建。补丁不支持 JIT 或 AOT。两版都构建好后可给 `compare.py` 传两个 `--binary` 和 `--rounds 3`。
+以下命令复现此前的 TLB 对照，先关闭后来增加的间接跳转优化。计时时去掉 `-Dc_args=-DISH_STAGE_TRACE`，使用另一个构建目录。读写分离试验在独立源码副本中先执行 `git apply benchmark/jit-thresholds/split-tlb.patch` 再按相同步骤构建。补丁不支持 JIT 或 AOT。两版都构建好后可给 `compare.py` 传两个 `--binary` 和 `--rounds 3`。
 
 ```sh
+export ISH_NO_INDIRECT_CACHE=1
 meson setup build-trace -Djit=false --buildtype=release -Dwerror=true -Dc_args=-DISH_STAGE_TRACE
 ninja -C build-trace ish
 /usr/bin/time -l build-trace/ish -f "$AOT_ROOT" /usr/bin/node /tmp/aojit/node/holdout.js
 python3 benchmark/swipterm/compare.py --root "$SW_ROOT" \
   --binary shared build-trace/ish interpreter --output git-trace --cases git
+unset ISH_NO_INDIRECT_CACHE
 ```
 
 Node 的预期输出为 `225988 117 765 n0`。客体 PID 1 退出时，`Stage trace` 汇总调度与块缓存、编译、链接尝试、唤醒和定时中断。直接链接绕过调度，调度次数排除了这些跳转。`TLB trace` 统计读写慢路径、稳定填充时替换其他页的次数、全量清空和翻译失败。统计范围包括所有客体进程。
 
 按 [JIT 回归准备说明](../../tools/jit-test-mac.sh)重新生成客体程序后运行 `bash tools/jit-test-mac.sh build-jit`。压力测试会改写部分被调用代码，首轮每个函数调用 8 次，再分别回访 2 或 8 次，核对返回值和第二轮新增的原生翻译数量。
+
+### 复跑间接跳转测试
+
+使用上文的 `AOT_ROOT` 和 `SW_ROOT`，在仓库根目录构建。计时基线是在 `68f785fe` 上按相同选项构建的纯解释器。新版也可以在启动前设置 `ISH_NO_INDIRECT_CACHE=1`，单独关掉汇编中的间接跳转缓存查询，主循环仍查块缓存。两者的代码布局有差异，复现计时表时应使用原提交构建基线。
+
+```sh
+meson setup build-plain -Djit=false --buildtype=release -Dwerror=true
+meson setup build-dispatch -Djit=false --buildtype=release -Dwerror=true -Dc_args=-DISH_STAGE_TRACE
+ninja -C build-plain ish
+ninja -C build-dispatch ish
+
+run_indirect_cases() {
+    gtimeout 90 /usr/bin/time -p "$1" -f "$AOT_ROOT" /usr/bin/node /tmp/aojit/node/holdout.js &&
+    gtimeout 150 /usr/bin/time -p "$1" -f "$SW_ROOT" /bin/sh /opt/swipterm-bench/run.sh git &&
+    SCREEN_TIMEOUT=180 gtimeout 300 /usr/bin/time -p "$1" -f "$AOT_ROOT" /bin/sh /tmp/aojit/codex/codex_train.sh
+}
+ISH_NO_INDIRECT_CACHE=1 run_indirect_cases build-dispatch/ish
+ISH_NO_INDIRECT_CACHE=0 run_indirect_cases build-dispatch/ish
+run_indirect_cases build-plain/ish
+```
+
+诊断版只取计数。按同一负载交替运行两个计时版本，顺序见计时表。核对 Node 输出、Git 的 `RESULT git` 和 Codex 的 `Review complete`。Codex 使用本地模拟服务，两个版本的 CLI 均提示找不到模型元数据并使用默认值。

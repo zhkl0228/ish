@@ -1,0 +1,17 @@
+round,case,binary,guest_seconds,host_seconds,user_seconds,sys_seconds
+1,node,base,,6.46,6.34,0.03
+1,node,fast,,6.26,6.10,0.04
+1,git,fast,14.79,17.01,12.26,3.98
+1,git,base,14.75,16.96,12.29,3.95
+1,codex,base,,22.09,31.12,3.49
+1,codex,fast,,22.29,26.86,2.88
+2,node,fast,,6.20,6.08,0.03
+2,node,base,,6.45,6.33,0.03
+2,git,base,14.73,16.86,12.27,3.97
+2,git,fast,14.77,16.96,12.32,3.98
+2,codex,fast,,22.06,31.09,3.62
+2,codex,base,,22.02,26.61,2.80
+3,node,base,,6.41,6.29,0.03
+3,node,fast,,6.15,6.03,0.04
+3,git,fast,14.68,16.89,12.22,3.97
+3,git,base,14.77,17.01,12.32,4.01

@@ -65,12 +65,21 @@ void cpu(void) {
     OFFSET(LOCAL, fiber_frame, value);
     OFFSET(LOCAL, fiber_frame, value_addr);
     OFFSET(LOCAL, fiber_frame, last_block);
+#ifdef ISH_TRACE_DISPATCH
+    OFFSET(LOCAL, fiber_frame, dispatch_reason);
+    MACRO(DISPATCH_BR);
+    MACRO(DISPATCH_BLR);
+    MACRO(DISPATCH_RET_MISS);
+    MACRO(DISPATCH_RET_UNLINKED);
+    MACRO(DISPATCH_OTHER);
+#endif
     OFFSET(LOCAL, fiber_frame, jit_exit_sp);
     OFFSET(LOCAL, fiber_frame, fault_stream);
     OFFSET(LOCAL, fiber_frame, sp_entry);
     OFFSET(LOCAL, fiber_frame, ss_top);
     OFFSET(LOCAL, fiber_frame, ss);
     OFFSET(LOCAL, fiber_frame, ret_cache);
+    OFFSET(LOCAL, fiber_frame, indirect_owner);
     OFFSET(CPU, cpu_state, segfault_addr);
     OFFSET(CPU, cpu_state, segfault_was_write);
     OFFSET(CPU, cpu_state, poked_ptr);
@@ -78,6 +87,8 @@ void cpu(void) {
     MACRO(MEM_READ);
     MACRO(MEM_WRITE);
 
+    OFFSET(ASBESTOS, asbestos, invalidate_gen);
+    OFFSET(FIBER_BLOCK, fiber_block, is_jetsam);
     OFFSET(FIBER_BLOCK, fiber_block, addr);
     OFFSET(FIBER_BLOCK, fiber_block, code);
 #ifdef ISH_JIT
@@ -97,4 +108,7 @@ void cpu(void) {
     OFFSET(TLB_ENTRY, tlb_entry, data_minus_addr);
     OFFSET(TLB_ENTRY, tlb_entry, gen);
     OFFSET(MMU, mmu, changes);
+    OFFSET(MMU, mmu, asbestos);
+    OFFSET(MMU, mmu, detach_requested);
+    DEFINE(FIBER_CACHE_MASK, FIBER_CACHE_SIZE - 1);
 }

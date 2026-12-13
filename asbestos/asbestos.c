@@ -45,13 +45,37 @@ static _Atomic uint64_t st_block_cache_miss, st_block_compile, st_chain_attempts
 static _Atomic uint64_t st_int_poke, st_int_poke_foreign, st_int_cycle, st_poke_calls;
 #define STAGE_COUNT(counter) atomic_fetch_add_explicit(&(counter), 1, memory_order_relaxed)
 
+#ifdef ISH_TRACE_DISPATCH
+static _Atomic uint64_t st_dispatch[DISPATCH_REASONS][2];
+#endif
+
 void dump_stage_trace(void) {
+#ifdef ISH_TRACE_DISPATCH
+    // Other threads may still dispatch while PID 1 writes the report.
+    // Sum the same samples we print, before any I/O can delay the reader.
+    uint64_t hits[DISPATCH_REASONS], misses[DISPATCH_REASONS];
+    uint64_t dispatches = 0;
+    for (int i = 0; i < DISPATCH_REASONS; i++) {
+        hits[i] = atomic_load_explicit(&st_dispatch[i][1], memory_order_relaxed);
+        misses[i] = atomic_load_explicit(&st_dispatch[i][0], memory_order_relaxed);
+        dispatches += hits[i] + misses[i];
+    }
+#else
+    uint64_t dispatches = s_dispatch_iterations;
+#endif
     fprintf(stderr, "Stage trace: dispatch=%llu cache_miss=%llu compile=%llu chain=%llu "
             "poke=%llu foreign=%llu cycle=%llu poke_calls=%llu\n",
-            (unsigned long long) s_dispatch_iterations, (unsigned long long) st_block_cache_miss,
+            (unsigned long long) dispatches, (unsigned long long) st_block_cache_miss,
             (unsigned long long) st_block_compile, (unsigned long long) st_chain_attempts,
             (unsigned long long) st_int_poke, (unsigned long long) st_int_poke_foreign,
             (unsigned long long) st_int_cycle, (unsigned long long) st_poke_calls);
+#ifdef ISH_TRACE_DISPATCH
+    static const char *const names[] = {"entry", "br", "blr", "ret_miss", "ret_unlinked", "other"};
+    static_assert(sizeof(names) / sizeof(names[0]) == DISPATCH_REASONS, "Missing dispatch reason");
+    for (int i = 0; i < DISPATCH_REASONS; i++)
+        fprintf(stderr, "Dispatch trace: reason=%s hits=%llu misses=%llu\n", names[i],
+                (unsigned long long) hits[i], (unsigned long long) misses[i]);
+#endif
     tlb_dump_stats();
 }
 #else
@@ -75,6 +99,7 @@ static uint64_t g_pc_trace_lo, g_pc_trace_hi;
 static struct dispatch_options {
     bool trace, histogram, fine, profile, count;
     bool no_block_cache, no_jit_reuse, no_chain, no_retcache;
+    bool indirect_cache;
 } dispatch;
 static pthread_once_t dispatch_once = PTHREAD_ONCE_INIT;
 
@@ -179,6 +204,10 @@ static void init_dispatch_options(void) {
         blk_prof = calloc(BLK_PROF_SZ, sizeof(*blk_prof));
     dispatch.profile = blk_prof != NULL;
     dispatch.trace = getenv("ISH_PC_TRACE_FILE") != NULL;
+    dispatch.indirect_cache = !dispatch_flag("ISH_NO_INDIRECT_CACHE") &&
+        !dispatch.no_block_cache && !dispatch.no_jit_reuse && !dispatch.no_chain &&
+        !dispatch.no_retcache && !dispatch.count && !dispatch.histogram &&
+        !dispatch.profile && !dispatch.trace;
     if (dispatch.trace) {
         const char *range = getenv("ISH_PC_TRACE_RANGE");
         unsigned long long lo, hi;
@@ -1316,6 +1345,7 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
     }
     frame->last_block = NULL;
+    frame->indirect_owner = options.indirect_cache && !native_offload_sym_active() ? asbestos : NULL;
     frame->cpu = *cpu;
 #ifdef ISH_JIT
     jit_frame_enter(frame, asbestos->free_gen);
@@ -1323,6 +1353,9 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
     host_fpsr_write(frame->cpu.fpsr);
 
     int interrupt = INT_NONE;
+#ifdef ISH_TRACE_DISPATCH
+    frame->dispatch_reason = DISPATCH_ENTRY;
+#endif
     int crash_retry_count = 0;
     while (interrupt == INT_NONE) {
         // Check if blocks were invalidated since last check (e.g. CoW by another thread).
@@ -1411,6 +1444,13 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
             fiber_cpu_out(cpu, frame);
             return INT_PREBUILT_RET;
         }
+#ifdef ISH_TRACE_DISPATCH
+        // Attribute only the next actual fiber_enter in this slice. A
+        // native offload consumes the target without a block lookup.
+        enum dispatch_reason reason = frame->dispatch_reason;
+        frame->dispatch_reason = DISPATCH_OTHER;
+        bool cache_hit = false;
+#endif
         // --- Pluggable native offload (ARM64 guest only) ---
         // If a native handler is registered for this guest PC, run it instead
         // of compiling/dispatching the guest function. Lossless: when nothing
@@ -1532,6 +1572,11 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
                 cache[cache_index] = block;
                 unlock(&asbestos->lock);
             }
+#ifdef ISH_TRACE_DISPATCH
+            else {
+                cache_hit = true;
+            }
+#endif
         looked_up:;
         }
         if (options.no_retcache)
@@ -1595,7 +1640,9 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         if (options.profile && block != NULL)
             blk_prof_record(blk_prof_key(tlb, block->addr), (block->end_addr - block->addr) >> 2);
 
-#ifdef ISH_STAGE_TRACE
+#ifdef ISH_TRACE_DISPATCH
+        STAGE_COUNT(st_dispatch[reason][cache_hit]);
+#elif defined(ISH_STAGE_TRACE)
         STAGE_COUNT(s_dispatch_iterations);
 #else
         if (options.count)

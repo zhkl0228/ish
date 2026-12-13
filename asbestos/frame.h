@@ -5,6 +5,14 @@
 #define FIBER_RETURN_CACHE_SIZE 4096
 #define FIBER_RETURN_CACHE_HASH(x) ((x) & 0xFFF0) >> 4)
 
+#if defined(ISH_STAGE_TRACE) && !defined(ISH_JIT)
+#define ISH_TRACE_DISPATCH
+enum dispatch_reason {
+    DISPATCH_ENTRY, DISPATCH_BR, DISPATCH_BLR, DISPATCH_RET_MISS,
+    DISPATCH_RET_UNLINKED, DISPATCH_OTHER, DISPATCH_REASONS,
+};
+#endif
+
 struct fiber_frame {
     struct cpu_state cpu;
     void *bp;
@@ -31,5 +39,11 @@ struct fiber_frame {
     unsigned ss_free_gen;
     uint64_t ss_epoch;
     struct { uint64_t ret_inv, host, ctx, pad; } ss[64];
+#ifdef ISH_TRACE_DISPATCH
+    enum dispatch_reason dispatch_reason;
+#endif
     long ret_cache[FIBER_RETURN_CACHE_SIZE]; // a map of ip to pointer-to-call-gadget-arguments
+    // The cache owner protected by this slice's jetsam read lock. NULL
+    // for single stepping and modes that need every indirect dispatch.
+    struct asbestos *indirect_owner;
 };

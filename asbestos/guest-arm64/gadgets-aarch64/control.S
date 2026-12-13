@@ -109,11 +109,23 @@
     mov _pc, x9
     b fiber_ret_chain
 
+// Track which transfer led to the next C dispatch. A cache hit below
+// stays in the interpreter, so it clears this label.
+.macro dispatch_exit reason, target=fiber_ret
+#ifdef LOCAL_dispatch_reason
+    mov w8, #\reason
+    str w8, [_cpu, #LOCAL_dispatch_reason]
+#endif
+#ifdef DISABLE_BLOCK_CHAINING
+    b fiber_ret
+#else
+    b \target
+#endif
+.endm
+
 /*
  * Branch to register (BR)
  * Code stream: [gadget addr][rn (64-bit)]
- *
- * Indirect branch - always returns to main loop since we don't know the target.
  */
 .gadget branch_reg
     ldr x8, [_pc]           // rn
@@ -127,8 +139,7 @@
     // neither should land in cpu->pc uncleaned.
     and x10, x10, #0xffffffffffff
     str x10, [_cpu, #CPU_pc]
-    // Indirect branch: always return to main loop
-    b fiber_ret
+    dispatch_exit DISPATCH_BR, indirect_target
 
 /*
  * Branch to register with link (BLR)
@@ -157,7 +168,7 @@
     // Mask to 48-bit (see branch_reg for rationale)
     and x10, x10, #0xffffffffffff
     str x10, [_cpu, #CPU_pc]
-    b fiber_ret
+    dispatch_exit DISPATCH_BLR, indirect_target
 #else
 /*
  * Code stream: [gadget addr][rn (64-bit)][return addr (64-bit)]
@@ -177,8 +188,7 @@
     // Mask to 48-bit (see branch_reg for rationale)
     and x10, x10, #0xffffffffffff
     str x10, [_cpu, #CPU_pc]
-    // Indirect branch: always return to main loop
-    b fiber_ret
+    dispatch_exit DISPATCH_BLR, indirect_target
 #endif
 
 /*
@@ -226,10 +236,71 @@ ret_unchained:
     // so main loop can patch the return_cont on next dispatch
     ldr x8, [x14]                // x14[0] = block_self_ptr
     str x8, [_cpu, #LOCAL_last_block]
-    b fiber_ret
+    dispatch_exit DISPATCH_RET_UNLINKED
 ret_no_cache:
+    dispatch_exit DISPATCH_RET_MISS, indirect_target
+#else
+    dispatch_exit DISPATCH_RET_MISS
 #endif
-    b fiber_ret
+
+#ifndef DISABLE_BLOCK_CHAINING
+// x10 is the guest target, already in cpu->pc. Only the dispatcher
+// fills the cache. A miss must still see the original cycle and source
+// block, including the call site of a return awaiting a direct link.
+indirect_target:
+    cbz x10, 9f
+    add x12, _cpu, #(LOCAL_indirect_owner >> 12), lsl #12
+    ldr x12, [x12, #(LOCAL_indirect_owner & 4095)]
+    cbz x12, 9f
+
+    // Preserve cpu_step_to_interrupt's mapping and invalidation checks.
+    // A change may require flushing both caches or leaving this owner.
+    ldp x13, x14, [_tlb, #(TLB_mmu - TLB_entries)]
+    add x15, x13, #MMU_changes
+    ldar x15, [x15]
+    cmp x14, x15
+    b.ne 9f
+    ldr x14, [x13, #MMU_asbestos]
+    cmp x14, x12
+    b.ne 9f
+    ldrb w14, [x13, #MMU_detach_requested]
+    cbnz w14, 9f
+    ldr w13, [x12, #ASBESTOS_invalidate_gen]
+    add x11, _tlb, #((TLB_block_cache_gen - TLB_entries) >> 12), lsl #12
+    ldr w11, [x11, #((TLB_block_cache_gen - TLB_entries) & 4095)]
+    cmp w11, w13
+    b.ne 9f
+
+    // fiber_cache_hash(x10). Collisions and invalidated blocks miss.
+    eor x11, x10, x10, lsr #12
+    and x11, x11, #FIBER_CACHE_MASK
+    add x12, _tlb, #(TLB_block_cache - TLB_entries)
+    ldr x9, [x12, x11, lsl #3]
+    cbz x9, 9f
+    ldr x11, [x9, #FIBER_BLOCK_addr]
+    cmp x11, x10
+    b.ne 9f
+    ldrb w12, [x9, #FIBER_BLOCK_is_jetsam]
+    cbnz w12, 9f
+
+    // Let C consume a poke or charge the tick that triggers the timer.
+    ldr x12, [_cpu, #CPU_poked_ptr]
+    ldarb w12, [x12]
+    cbnz w12, 9f
+    ldr x11, [_cpu, #CPU_cycle]
+    add x11, x11, #1
+    tst x11, #0x3ff
+    b.eq 9f
+#ifdef LOCAL_dispatch_reason
+    mov w14, #DISPATCH_OTHER
+    str w14, [_cpu, #LOCAL_dispatch_reason]
+#endif
+    str x11, [_cpu, #CPU_cycle]
+    str x9, [_cpu, #LOCAL_last_block]
+    add _pc, x9, #FIBER_BLOCK_code
+    gret
+9:  b fiber_ret
+#endif
 
 // Short forward guards. The displacement counts bytes of gadget stream,
 // from the first word of the guarded instruction to the common successor.
