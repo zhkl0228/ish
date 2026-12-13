@@ -5,7 +5,15 @@
 #include "util/list.h"
 #include "util/sync.h"
 
-#define JIT_MAX_ARENAS 32u  // one bit per arena in fiber_block.jit_arenas
+#ifdef ISH_JIT
+#define JIT_MAX_ARENAS 64u  // one bit per arena in fiber_block.jit_arenas
+
+// A block spanning multiple arenas uses the last list. Callers with no
+// native segments do not put the block on a list.
+static inline unsigned jit_single_arena(uint64_t arenas) {
+    return arenas && !(arenas & (arenas - 1)) ? (unsigned) __builtin_ctzll(arenas) : JIT_MAX_ARENAS;
+}
+#endif
 
 #define FIBER_INITIAL_HASH_SIZE (1 << 10)
 #define FIBER_CACHE_SIZE (1 << 12)  // 4096 entries
@@ -128,6 +136,13 @@ struct fiber_block {
 #endif
     };
     bool is_jetsam;
+#ifdef ISH_JIT
+    // Use padding before tag so a 64-bit arena mask does not move code[]
+    // or any field addressed by the generated code and AOT images.
+    bool jit_registered;
+    uint16_t jit_bucket;        // PIC: registry bucket shared by this translation's direct links
+    unsigned jit_idx;           // PIC: translation slot in the module context
+#endif
     // What code it was translated from (mmu_code_tag, of both its pages): 0,
     // the address space's own; CODE_TAG_EARLY, what all using its asbestos
     // have; else bytes of a file only some may have there
@@ -142,11 +157,7 @@ struct fiber_block {
     uint32_t *native_loop;      // self-loop block: head of the promoted loop body
     uintptr_t native_entry;     // hot entry of the native code at code[0], 0 if none
     void *jit_ctx;              // PIC: module context the native code runs with (x29)
-    unsigned jit_idx;           // PIC: its translation's slot in that context
-    // The arenas of the code region its native code is in, a bit each: an
-    // arena evicted invalidates the blocks of its bit. In what padding there
-    // was before code[], whose offset the AOT images' abi has.
-    uint32_t jit_arenas;
+    uint64_t jit_arenas;        // one bit per arena containing this block's native code
 #endif
 
     unsigned long code[];

@@ -268,7 +268,8 @@ Mode and type the code iSH shows), or import one made on a computer with `idevic
 enable it, now or as iSH starts: then three seconds after the start, once the app's own launch is
 done, so the two do not peak together. iSH starts without it, and the programs compiled once the
 helper has given the JIT its code region run as native code. The region's size is a setting
-(128 MB by default, in arenas of 128 MB): enabling the JIT takes about a second for the attach,
+(128 MB by default). The JIT recycles the oldest arena first. Arenas start at 8 MiB and double
+in size as needed to keep at most 64 per region. Enabling the JIT takes about a second for the attach,
 which debugserver waits out, and half a second per 512 MB, a byte written in each of its 16 KB
 pages. `/proc/ish/jit` says where the region came from, or why there is none, and the helper's
 last steps with their times. It needs Developer Mode, the app signed with a development profile

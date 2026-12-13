@@ -354,8 +354,8 @@ static int TunnelAction(const char *bytes, size_t size);
     [self changed];
 }
 
-// Whole arenas of 128 MB (asbestos/guest-arm64/jit.c): the native dispatch's
-// window, 128 MB from each arena's start, ends where the region does
+// Keep the total code budget independent of the eviction granularity.
+// Each choice covers at least one native dispatch window (128 MiB).
 + (NSArray<NSNumber *> *)codeRegionChoices {
     return @[@128, @256, @512, @1024, @1536, @2048];
 }

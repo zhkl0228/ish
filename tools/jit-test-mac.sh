@@ -21,6 +21,8 @@
 #     4 MB one in arenas of 1 MB (ISH_JIT_ARENA_MB=1), its code placed in one
 #     arena after another, each with its own stubs, the oldest evicted as the
 #     one in use nears its end;
+#   - regress_jit_arenas: PIC callers and callees spanning 64 arenas,
+#     crossing the ring repeatedly while guest code changes;
 #   - regress_jit_fp: scalar floating point, each instruction's results and
 #     flags the gadgets' (ISH_JIT_PIC=1, as on iOS);
 #   - regress_jit_insns: atomics, SIMD loads and stores, literal loads, dc
@@ -68,6 +70,7 @@ if [ "${1:-}" = --prepare ]; then
     build fenv -O0 tests/regress/regress_fenv.c -lm
     build jit_fault -O0 tests/regress/regress_jit_fault.c
     build jit_flush -O0 tests/regress/regress_jit_flush.c
+    build jit_arenas -O2 benchmark/jit-arenas/pressure.c -pthread
     build jit_fp -O0 tests/regress/regress_jit_fp.c
     build jit_insns -O0 tests/regress/regress_jit_insns.c
     build jit_tlb_reuse -O0 tests/regress/regress_jit_tlb_reuse.c
@@ -150,6 +153,20 @@ echo "== regress_jit_flush, 4 arenas"
 out=$(ISH_JIT_REGION_MB=4 ISH_JIT_ARENA_MB=1 timeout 300 "$ISH" -r "$ROOT" /tmp/regress_jit_flush 2>&1)
 echo "$out" | grep -v '^PASS' | tail -20
 echo "$out" | grep -Eq '^[0-9]+ passed, 0 failed$' || fail "regress_jit_flush, 4 arenas"
+
+# The upper 32 bits of the arena mask must participate. Force compilation
+# on the first call, then rewrite the newest callees and revisit old code.
+for workers in 1 4; do
+    echo "== regress_jit_arenas, $workers workers"
+    out=$(ISH_JIT_PIC=1 ISH_JIT_HOT=0 ISH_JIT_REGION_MB=64 ISH_JIT_ARENA_MB=1 \
+        timeout 120 "$ISH" -r "$ROOT" /tmp/regress_jit_arenas 4 "$workers" 1 2>&1)
+    if [ $? != 0 ] || ! echo "$out" | grep -Fq "checked 131072 calls with $workers workers" ||
+            ! echo "$out" | grep -Eq 'of 64 \(1 MB each,.*arenas evicted [1-9]' ||
+            ! echo "$out" | grep -Eq ' [1-9][0-9]* links reset'; then
+        echo "$out" | tail -35
+        fail "regress_jit_arenas, $workers workers"
+    fi
+done
 
 # scalar FP: each instruction run as gadgets and run hot, the JIT's (PIC, as
 # on iOS, where a block runs as gadgets till hot)

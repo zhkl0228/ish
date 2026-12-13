@@ -418,20 +418,27 @@ static void pass_end(unsigned gen) {
     atomic_fetch_sub(&in_pass[gen & 1], 1);
 }
 
-static void pass_grace(void) {
+static uint64_t pass_grace(void) {
+    uint64_t start = jit_ticks();
     unsigned gen = atomic_fetch_add(&pass_gen, 1);
-    struct timespec ms = {0, 1000000};
-    while (atomic_load(&in_pass[gen & 1]) != 0)
-        nanosleep(&ms, NULL);
+    // Most passes end well within a millisecond. Check early, then back
+    // off for a descheduled thread without spinning or weakening the barrier.
+    struct timespec delay = {0, 62500};
+    while (atomic_load(&in_pass[gen & 1]) != 0) {
+        nanosleep(&delay, NULL);
+        if (delay.tv_nsec < 1000000)
+            delay.tv_nsec *= 2;
+    }
+    return jit_ticks() - start;
 }
 
 // Called under the address space lock, when a block enters the cache with
 // native code or acquires it on promotion. AOT and gadget blocks have no bit.
 static void index_arena_block(struct asbestos *asbestos, struct fiber_block *block) {
-    uint32_t arenas = block->jit_arenas;
+    uint64_t arenas = block->jit_arenas;
     if (!arenas)
         return;
-    unsigned index = (arenas & (arenas - 1)) ? JIT_MAX_ARENAS : (unsigned) __builtin_ctz(arenas);
+    unsigned index = jit_single_arena(arenas);
     list_init_add(&asbestos->arena_blocks[index], &block->arena_link);
 }
 
@@ -444,7 +451,7 @@ static void asbestos_invalidate_arena(struct asbestos *asbestos, unsigned k) {
             continue;
         struct fiber_block *block, *tmp;
         list_for_each_entry_safe(lists[i], block, tmp, arena_link) {
-            if (!(block->jit_arenas & (1u << k)))
+            if (!(block->jit_arenas & (UINT64_C(1) << k)))
                 continue;
             fiber_block_disconnect(asbestos, block);
             block->is_jetsam = true;
@@ -464,7 +471,7 @@ void asbestos_jit_flush(void) {
     if (what == JIT_FLUSH_NONE)
         return;
     // the translations begun before the claim are done: none is made from now
-    pass_grace();
+    uint64_t grace = pass_grace();
     lock(&all_lock);
     struct asbestos *asbestos;
     list_for_each_entry(&all_asbestos, asbestos, jit_all) {
@@ -478,8 +485,8 @@ void asbestos_jit_flush(void) {
     // shadow stacks); entered before, it runs till the grace period's end
     jit_flush_invalidated();
     // no pass runs a block it came by before the invalidation
-    pass_grace();
-    jit_flush_end(what);
+    grace += pass_grace();
+    jit_flush_end(what, grace);
 }
 #endif
 

@@ -54,6 +54,15 @@
 #include <stdint.h>
 #include "asbestos/gen.h"
 
+// Timings summed over every block: jit_ticks() reads the counter without the
+// barrier mach_absolute_time() has, which would wait for the cache misses of the
+// lookup just before it (about as long as the lookup).
+static inline uint64_t jit_ticks(void) {
+    uint64_t v;
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v));
+    return v;
+}
+
 #define JIT_MAX_UNITS 1100
 
 // One gen_step() worth of code-stream words and the guest code it covers.
@@ -227,7 +236,7 @@ bool jit_region_usage(size_t *used, size_t *size);
 bool jit_paused(void);
 bool jit_flush_wanted(void);
 int jit_flush_claim(void);
-void jit_flush_end(int what);
+void jit_flush_end(int what, uint64_t grace);
 uint64_t jit_flushes(void);
 // Writes to /proc/ish/jit: "off" / "on" stop / resume installing AOT images
 // in blocks compiled afterwards (for A/B timing on a device); "region" maps
@@ -255,10 +264,9 @@ bool jit_translates_with_room(void);
 // default, 128): it applies when the region is made, as iSH starts or by
 // jit_region_now(), and ISH_JIT_REGION_MB comes before it. Under TXM the
 // debugger makes it once, so a new size waits for iSH's next start. The
-// region is cut into arenas of 128 MB at most, each with its own stubs, as a
-// `b` reaches +-128MB (ISH_JIT_ARENA_MB: smaller ones, for a test); with more
-// than one, the oldest is evicted as the one in use nears its end, rather
-// than the whole region flushed when it is full.
+// region normally uses 8 MiB arenas, doubling their size as needed to stay
+// within 64 arenas. ISH_JIT_ARENA_MB overrides this. Each has its own stubs
+// within branch reach. Evict the oldest as the current one fills.
 void jit_set_region_mb(unsigned mb);
 
 #endif

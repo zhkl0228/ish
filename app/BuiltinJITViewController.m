@@ -82,10 +82,9 @@ static NSString *RegionSizeText(NSUInteger mb) {
                 "and the Network Extensions capability, and Wi-Fi (or, without, airplane mode after the tunnel is "
                 "up): enabled as iSH starts, it waits for Wi-Fi, and is enabled once iSH is on it. iSH's own loopback tunnel, a VPN, runs only while the JIT is enabled, unless one is up already "
                 "(LocalDevVPN): iOS turns off another VPN while it runs.\n\n"
-                "Code Region: the room for translated code. At 128 MB, when it is full, every program's code is "
-                "translated again; a larger one is used 128 MB at a time, and as it fills only the code translated "
-                "longest ago is. It takes that much more memory as the JIT is enabled (the debugger writes in each "
-                "of its pages). It is made once: a new size applies at iSH's next start if the JIT translates now.";
+                "Code Region sets the memory reserved for translated code. As it fills, the JIT reuses the "
+                "oldest section first. Larger regions keep more code available but use more memory as soon "
+                "as the JIT starts. If the JIT is running, a size change takes effect when iSH next starts.";
     case SectionPairing:
         return OnDevicePairing.available
             ? @"The device's pairing file: made here, by pairing the device with iSH in Settings, or on a computer "

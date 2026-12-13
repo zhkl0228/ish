@@ -105,14 +105,6 @@ static _Atomic uint64_t st_decided, st_native_blocks;
 // translated when hot (and with native code)
 static _Atomic uint64_t st_later, st_hot, st_hot_native, st_hot_reused;
 
-// Timings summed over every block: jit_ticks() reads the counter without the
-// barrier mach_absolute_time() has, which would wait for the cache misses of the
-// lookup just before it (about as long as the lookup).
-static inline uint64_t jit_ticks(void) {
-    uint64_t v;
-    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v));
-    return v;
-}
 static double jit_ticks_ms(uint64_t ticks) {
     uint64_t hz;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
@@ -139,11 +131,11 @@ static _Atomic uint64_t st_ss_calls, st_ss_rets;   // calls made with a host bl,
 // Its size is set before it is made (jit_set_region_mb(), the app's setting;
 // ISH_JIT_REGION_MB): on iOS 26 with TXM the debugger allocates it once, as
 // iSH starts, and none comes after. A `b` reaches +-128MB, so the region is
-// cut into arenas of 128MB at most (ISH_JIT_ARENA_MB: smaller, for a test),
+// cut into arenas of 128MB at most (normally 8MB, see region_config),
 // each beginning with its own copy of the shared stubs (arena_floor bytes):
 // code placed in an arena branches to its stubs only, and is placed whole in
 // one, never across two. The native dispatch's test of whether a code-stream
-// word is native code takes the arena's base (arena_base_of()), which the
+// word is native code takes a dispatch base (dispatch_base_of()), which the
 // code is given as it is placed; its window is 128MB from there.
 //
 // The arenas are used in turn, as a ring. With more than one, the oldest is
@@ -153,9 +145,11 @@ static _Atomic uint64_t st_ss_calls, st_ss_rets;   // calls made with a host bl,
 // it leave the registry (jit_flush_end()). Should it not be evicted by then,
 // the region is flushed whole, as with one arena.
 
-#define REGION_MB_DEFAULT 128u   // one arena, whole
+#define REGION_MB_DEFAULT 128u
 #define REGION_MB_MAX 4096u
+#define ARENA_MB_DEFAULT 8u
 #define ARENA_MB_MAX 128u
+#define DISPATCH_WINDOW ((size_t) 128 << 20) // emit_native_dispatch_ex: lsr #27
 #define EVICT_AHEAD(arena) ((arena) / 8)
 static uint8_t *region;   // executable view
 static intptr_t rw_delta; // writable view - executable view
@@ -176,8 +170,20 @@ static _Atomic bool arena_held[JIT_MAX_ARENAS];
 // The arena to evict, -1 none: the one after the arena in use, asked for by
 // region_alloc() as that one nears its end, done by asbestos_jit_flush()
 static _Atomic int evict_wanted = -1;
-static _Atomic uint64_t st_evictions, st_evict_ticks, st_evict_max_ticks;
 static uint64_t eviction_started;   // exclusive to the thread that claimed this eviction
+static _Atomic uint64_t st_evictions;
+struct eviction_time {
+    _Atomic uint64_t total, longest;
+};
+static struct eviction_time eviction, grace_wait, reclaim, registry;
+static _Atomic uint64_t st_evict_buckets, st_evict_entries, st_evict_links;
+
+// Only the thread holding the eviction claim updates these counters.
+static void note_time(struct eviction_time *stat, uint64_t ticks) {
+    atomic_fetch_add_explicit(&stat->total, ticks, memory_order_relaxed);
+    if (ticks > atomic_load_explicit(&stat->longest, memory_order_relaxed))
+        atomic_store_explicit(&stat->longest, ticks, memory_order_relaxed);
+}
 // make_arena_stubs(): allocations in the arena stub_arena (-1: none) from its
 // start, at stub_used
 static int stub_arena = -1;
@@ -207,15 +213,10 @@ static void region_none(const char *fmt, ...) {
 }
 
 #ifndef ISH_JIT_NO_EMIT   // AOT-only builds never map executable memory
-// The address space from the region's start that the native dispatch's test
-// takes for native code: 128MB from each arena's base (its lsr #27). Past the
-// region it is reserved where iSH maps the region, and asked for where the
-// debugger does (map_prepared()), so that nothing else is mapped there: a
-// code-stream word there, a gadget's above all, would be entered as native
-// code. A region of whole arenas of 128MB has none past it.
+// Native dispatch recognizes a 128 MiB window. For a smaller region
+// reserve the tail so no gadget can be mistaken for translated code.
 static size_t region_window(void) {
-    size_t w = (size_t) (n_arenas - 1) * arena_size + ((size_t) ARENA_MB_MAX << 20);
-    return w > region_size ? w : region_size;
+    return region_size < DISPATCH_WINDOW ? DISPATCH_WINDOW : region_size;
 }
 
 #if defined(__APPLE__) && !TARGET_OS_OSX
@@ -327,9 +328,7 @@ static bool map_prepared(uint64_t answer) {
     dual_map = true;
     snprintf(region_how, sizeof(region_how), "allocated by the debugger iSH was launched under (JIT26), "
              "a writable view of it mapped by iSH");
-    // The rest of the dispatch's window (region_window()), reserved: nothing
-    // is mapped there after this (a region not of whole arenas of 128MB:
-    // ISH_JIT_REGION_MB's). If something is already, it is said.
+    // Reserve any unused tail of a small region (ISH_JIT_REGION_MB).
     size_t tail = region_window() - region_size;
     if (tail != 0) {
         vm_address_t at = rx + region_size;
@@ -529,12 +528,18 @@ static bool map_jit(void) {
 }
 #endif
 
-// The arena code at p (in the region) is placed in, and its base
+// The arena code at p (in the region) is placed in
 static unsigned arena_of(const void *p) {
     return (unsigned) (((uintptr_t) p - (uintptr_t) region) / arena_size);
 }
-static uintptr_t arena_base_of(const void *p) {
-    return (uintptr_t) region + (uintptr_t) arena_of(p) * arena_size;
+
+// Slide the last windows back into the mapped region. Each still covers
+// its entire arena. Smaller arenas must not require extra address space
+// past an iOS debugger allocation.
+static uintptr_t dispatch_base_of(const void *p) {
+    size_t start = (size_t) arena_of(p) * arena_size;
+    size_t last = region_size > DISPATCH_WINDOW ? region_size - DISPATCH_WINDOW : 0;
+    return (uintptr_t) region + (start < last ? start : last);
 }
 
 // The arena (from 0) region_used is in: its allocations end at it
@@ -545,6 +550,17 @@ static unsigned arena_at(size_t used) {
 static size_t arena_end(unsigned k) {
     size_t end = ((size_t) k + 1) * arena_size;
     return end < region_size ? end : region_size;
+}
+
+static __thread struct tlb *cm_tlb; // the compiling thread's TLB (jit_units_begin)
+
+static void request_eviction(unsigned k) {
+    int none = -1;
+    atomic_compare_exchange_strong(&evict_wanted, &none, (int) k);
+    // Return each allocating thread to the between-pass check, even when
+    // another requested eviction first. If that thread gets descheduled,
+    // the others can fill the arena and force a full flush before it runs.
+    cpu_poke(cm_tlb->cpu);
 }
 
 // Room for `bytes` in the arena in use, or else after the stubs of the next
@@ -586,8 +602,7 @@ static uint8_t *region_alloc(size_t bytes) {
             atomic_store(&arena_held[k], true);
         unsigned next = (k + 1) % n_arenas;
         if (n_arenas > 1 && arena_end(k) - (at + need) < EVICT_AHEAD(arena_size) && atomic_load(&arena_held[next])) {
-            int none = -1;
-            atomic_compare_exchange_strong(&evict_wanted, &none, (int) next);
+            request_eviction(next);
         }
         return region + at;
     }
@@ -932,11 +947,11 @@ static void put_mov64_at(uint32_t *w, int rd, uint64_t v) {
         w[hw] = 0xF2800000u | (uint32_t) hw << 21 | (uint32_t) ((v >> (16 * hw)) & 0xffff) << 5 | (uint32_t) rd;
 }
 
-// x<rd> = the base of the arena the code is placed in: movz and three movk of
+// x<rd> = the dispatch base for this arena: movz and three movk of
 // the region's start with a REL_SYM of it, as mov_host_ptr() emits a host
 // address in PIC code (a recording's "@region", which an image takes for its
 // own text start), and so without PIC too: the relocation marks the words
-// that place_arena_base() gives the arena's base once the code is placed.
+// that place_arena_base() gives the dispatch base once the code is placed.
 static void mov_arena_base(struct em *e, int rd) {
     add_rel(e, REL_SYM, (uintptr_t) region);
     if (e->n + 4 > sizeof(e->buf) / 4) { e->fail = true; return; }
@@ -944,11 +959,11 @@ static void mov_arena_base(struct em *e, int rd) {
     e->n += 4;
 }
 
-// Every mov_arena_base() of the code in e->buf, placed at dst: its arena's base
+// Every mov_arena_base() of the code in e->buf, placed at dst: its dispatch base
 static void place_arena_base(struct em *e, const uint8_t *dst) {
     for (unsigned j = 0; j < e->nrel; j++)
         if (e->rel[j].kind == REL_SYM && e->rel[j].val == (uintptr_t) region)
-            put_mov64_at(&e->buf[e->rel[j].at], (int) (e->buf[e->rel[j].at] & 31), arena_base_of(dst));
+            put_mov64_at(&e->buf[e->rel[j].at], (int) (e->buf[e->rel[j].at] & 31), dispatch_base_of(dst));
 }
 
 // ---- PIC (ISH_JIT_PIC=1)
@@ -2504,7 +2519,7 @@ static uint8_t *finish_native(struct em *e, struct fiber_block *b, uintptr_t ori
     if (!dst)
         return NULL;
     place_arena_base(e, dst);
-    b->jit_arenas |= 1u << arena_of(dst);
+    b->jit_arenas |= UINT64_C(1) << arena_of(dst);
     for (unsigned i = 0; i < e->nfix; i++) {
         if (e->fix[i].kind == 4) {   // a shared stub, its arena's
             uintptr_t stub = arena_stubs[arena_of(dst)][e->fix[i].stub];
@@ -2580,6 +2595,8 @@ static uintptr_t link_target(struct fiber_block *from, struct fiber_block *to) {
     return to->jit_ctx == from->jit_ctx ? entry + 4 : entry;
 }
 
+static void index_direct_link(const struct fiber_block *from, uintptr_t target);
+
 // PIC code is shared: every block with the same translation (in this and
 // other address spaces) has the same direct-link site. So deciding a chain
 // and claiming the site are one step: a successor may be chained only once
@@ -2591,14 +2608,18 @@ bool jit_chain_ok(struct fiber_block *from, int i, struct fiber_block *to) {
     uint32_t *site = from->native_link[i];
     bool writable = (uintptr_t) site >= (uintptr_t) region && (uintptr_t) site < (uintptr_t) region + region_size;
     uint64_t lit = __atomic_load_n((uint64_t *) (site + 1), __ATOMIC_ACQUIRE);
-    if (lit == LINK_UNSET && (!writable || link_off))
-        return true;   // never linked (read-only AOT code, or links off): the branch falls through
+    // If registration ran out of memory there is no entry to restore this
+    // site's original instruction when its target arena is reclaimed.
+    if (lit == LINK_UNSET && (!writable || link_off || !from->jit_registered))
+        return true;   // the branch always falls through
     uintptr_t target = link_target(from, to);
     if (!target)
         return false;
     int64_t d = (int64_t) target - (int64_t) (uintptr_t) site;
     if (lit == LINK_UNSET) {
         if (fits(d >> 2, 26) && claim_u64((uint64_t *) (site + 1), LINK_UNSET, (uint64_t) d)) {
+            if (n_arenas > 1)
+                index_direct_link(from, target);
             patch_insn(site, ENC_B(d));
             atomic_fetch_add_explicit(&st_links, 1, memory_order_relaxed);
             return true;
@@ -3602,7 +3623,9 @@ struct reg_entry {
     uint64_t hash, hash2;
     uint64_t off;
     int mod;
-    unsigned nkey, nseg, idx;
+    unsigned nkey;
+    uint16_t nseg, arena;   // JIT_MAX_ARENAS for entries without one unique owner
+    unsigned idx;
     uint32_t *link[2];
     uint32_t link_orig[2];   // what a link replaces at link[i]: an evicted target's is undone (evict_arena())
     struct { unsigned pos; uint8_t *code; struct rec_seg *rec; } *seg;
@@ -3612,12 +3635,24 @@ struct reg_entry {
 static struct reg_entry **reg_table;
 static pthread_mutex_t reg_lock = PTHREAD_MUTEX_INITIALIZER;
 
-// Candidate hash buckets for arena eviction, protected by reg_lock. A shared
-// branch can be patched after registration, so keep its bucket in link_buckets
-// as long as any entry in it has a patchable site.
+// reg_lock protects membership. PIC branches are claimed later, under
+// different address-space locks. Only the winner indexes the source
+// bucket, before publishing the branch. The eviction grace periods drain
+// those writers before taking the target arena's incoming bits.
 #define REG_BUCKET_WORDS (REG_BUCKETS / 64)
+_Static_assert(REG_BUCKETS <= UINT16_MAX + 1u, "jit_bucket must hold a registry bucket");
 static uint64_t arena_buckets[JIT_MAX_ARENAS][REG_BUCKET_WORDS];
-static uint64_t link_buckets[REG_BUCKET_WORDS];
+static _Atomic uint64_t incoming[JIT_MAX_ARENAS][REG_BUCKET_WORDS];
+
+static void index_direct_link(const struct fiber_block *from, uintptr_t target) {
+    if (target - (uintptr_t) region >= region_size)
+        return; // AOT targets are permanent
+    unsigned k = arena_of((const void *) target);
+    if (from->jit_arenas & (UINT64_C(1) << k))
+        return; // all users of this translation leave with the target
+    unsigned bucket = from->jit_bucket;
+    atomic_fetch_or_explicit(&incoming[k][bucket / 64], UINT64_C(1) << (bucket % 64), memory_order_relaxed);
+}
 
 // Everything the generated code depends on: the module and offset, page
 // offset of the block (adrp), stream layout, each unit's words, pc relative
@@ -3754,8 +3789,6 @@ void jit_asbestos_free(struct asbestos *a) {
     }
 }
 
-static __thread struct tlb *cm_tlb;   // tlb of the block being compiled (code map below)
-
 // Module, offset and base of the guest code at pc; anonymous code is its own
 // module per address, at base 0. -1 if pc is not mapped.
 static int jit_locate(addr_t pc, uint64_t *off, uint64_t *base);
@@ -3858,10 +3891,12 @@ static bool reg_install(struct fiber_block *b, struct jit_ctx *ctx, const struct
     if (!slot_claim(ctx, r->idx, b, ctx->base, ctx->base))
         return false;
     b->jit_ctx = ctx;
+    b->jit_bucket = r->hash & (REG_BUCKETS - 1);
+    b->jit_registered = true;
     b->native_link[0] = r->link[0];
     b->native_link[1] = r->link[1];
     for (unsigned i = 0; i < r->nseg; i++) {
-        b->jit_arenas |= 1u << arena_of(r->seg[i].code);
+        b->jit_arenas |= UINT64_C(1) << arena_of(r->seg[i].code);
         b->code[r->seg[i].pos] = (unsigned long) r->seg[i].code;
         if (r->seg[i].pos == 0 && n_pinned)
             __atomic_store_n(&b->native_entry, (uintptr_t) r->seg[i].code + entry_off(), __ATOMIC_RELEASE);
@@ -4038,8 +4073,7 @@ static void idx_ran_out(void) {
     for (unsigned i = 1; i < n_arenas; i++) {
         unsigned k = (now + i) % n_arenas;
         if (atomic_load(&arena_held[k])) {
-            int none = -1;
-            atomic_compare_exchange_strong(&evict_wanted, &none, (int) k);
+            request_eviction(k);
             return;
         }
     }
@@ -4761,7 +4795,9 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
     r->link[1] = b->native_link[1];
     r->link_orig[0] = b->native_link_orig[0];
     r->link_orig[1] = b->native_link_orig[1];
+    _Static_assert(sizeof(e->inst) / sizeof(e->inst[0]) <= UINT16_MAX, "nseg must fit all segments");
     r->nseg = e->ninst;
+    r->arena = jit_single_arena(b->jit_arenas);
     if (e->record)
         memcpy(r->key, key, nkey * 4);
     for (unsigned i = 0; i < e->ninst; i++) {
@@ -4773,12 +4809,12 @@ static enum jit_outcome jit_translate(struct fiber_block *b, const struct jit_un
     unsigned bucket = h & (REG_BUCKETS - 1);
     r->next = reg_table[bucket];
     reg_table[bucket] = r;
+    b->jit_bucket = bucket;
+    b->jit_registered = true;
     if (n_arenas > 1) {
         uint64_t bit = UINT64_C(1) << (bucket % 64);
-        for (uint32_t arenas = b->jit_arenas; arenas; arenas &= arenas - 1)
-            arena_buckets[__builtin_ctz(arenas)][bucket / 64] |= bit;
-        if (r->link[0] || r->link[1])
-            link_buckets[bucket / 64] |= bit;
+        for (uint64_t arenas = b->jit_arenas; arenas; arenas &= arenas - 1)
+            arena_buckets[__builtin_ctzll(arenas)][bucket / 64] |= bit;
     }
     pthread_mutex_unlock(&reg_lock);
     return native;
@@ -5645,9 +5681,21 @@ size_t jit_describe(char *buf, size_t size) {
             (unsigned long long) st_flushes, region_how);
     else if (region == NULL && region_how[0] != '\0')
         OUT("code region: none: %s\n", region_how);
-    if (on && !images_only && st_evictions)
+    if (on && !images_only)
+        OUT("native segments emitted: %llu, code bytes including stubs: %llu\n",
+            (unsigned long long) st_segments, (unsigned long long) st_bytes);
+    if (on && !images_only && st_evictions) {
         OUT("arena eviction time (including grace periods): %.1f ms total, %.1f ms longest\n",
-            jit_ticks_ms(st_evict_ticks), jit_ticks_ms(st_evict_max_ticks));
+            jit_ticks_ms(eviction.total), jit_ticks_ms(eviction.longest));
+        OUT("arena grace periods: %.3f ms total, %.3f ms longest\n",
+            jit_ticks_ms(grace_wait.total), jit_ticks_ms(grace_wait.longest));
+        OUT("arena reclaim (excluding grace periods): %.3f ms total, %.3f ms longest\n",
+            jit_ticks_ms(reclaim.total), jit_ticks_ms(reclaim.longest));
+        OUT("arena registry cleanup: %.3f ms total, %.3f ms longest, %llu buckets, %llu entries removed, %llu links reset\n",
+            jit_ticks_ms(registry.total), jit_ticks_ms(registry.longest),
+            (unsigned long long) st_evict_buckets, (unsigned long long) st_evict_entries,
+            (unsigned long long) st_evict_links);
+    }
     if (on && !images_only)
         OUT("translation indices: a module's %u all taken at %llu translations (the oldest arena but the one in "
             "use evicted then, its translations' indices free; none: the block runs as gadgets)\n", CTX_MAX,
@@ -5819,9 +5867,8 @@ static unsigned env_mb(const char *name, unsigned max) {
 
 // The region's size, and its arenas', as it is about to be made: from
 // ISH_JIT_REGION_MB, else jit_set_region_mb()'s (the app's setting), else
-// REGION_MB_DEFAULT; arenas of ARENA_MB_MAX, or ISH_JIT_ARENA_MB's (a test's,
-// for many arenas in a small region). A recording takes one arena: an image
-// has one copy of the stubs, and its code one base.
+// REGION_MB_DEFAULT. Keep the requested capacity with at most 64 arenas.
+// A recording keeps the full 128 MiB reach of a single set of stubs.
 static void region_config(void) {
     unsigned mb = env_mb("ISH_JIT_REGION_MB", REGION_MB_MAX);
     if (mb == 0)
@@ -5833,8 +5880,11 @@ static void region_config(void) {
     if (mb == 0)
         mb = REGION_MB_DEFAULT;
     unsigned amb = env_mb("ISH_JIT_ARENA_MB", ARENA_MB_MAX);
-    if (amb == 0)
-        amb = ARENA_MB_MAX;
+    if (amb == 0) {
+        amb = getenv("ISH_JIT_RECORD") ? ARENA_MB_MAX : ARENA_MB_DEFAULT;
+        while (mb > JIT_MAX_ARENAS * amb)
+            amb *= 2;
+    }
     region_size = (size_t) mb << 20;
     arena_size = (size_t) amb << 20;
     if (getenv("ISH_JIT_RECORD") != NULL && region_size > arena_size)
@@ -6135,6 +6185,7 @@ void jit_block_init(struct fiber_block *b) {
     b->native_entry = 0;
     b->jit_ctx = NULL;
     b->jit_idx = 0;
+    b->jit_registered = false;
     b->jit_arenas = 0;
     b->jit_runs = 0;
     b->jit_first = 0;
@@ -6222,44 +6273,47 @@ int jit_flush_claim(void) {
     return JIT_FLUSH_NONE;
 }
 
-// Return whether surviving entries still have patchable links.
-static bool evict_registry_bucket(unsigned bucket, bool may_own_code, uintptr_t lo, uintptr_t hi) {
+struct eviction_counts { unsigned buckets, entries, links; };
+
+// A bucket can have collisions, or the source may already have been
+// evicted. Always check the current entry and branch literal before patching.
+static void evict_registry_bucket(unsigned bucket, unsigned k, bool may_link, uintptr_t lo, uintptr_t hi,
+                                  struct eviction_counts *counts) {
+    counts->buckets++;
     struct reg_entry **p = &reg_table[bucket];
-    bool has_links = false;
     while (*p != NULL) {
         struct reg_entry *r = *p;
-        bool in = false;
-        if (may_own_code) {
-            for (unsigned i = 0; i < r->nseg; i++) {
-                uintptr_t code = (uintptr_t) r->seg[i].code;
-                if (code >= lo && code < hi) {
+        // A bucket collision normally needs no access to the separately
+        // allocated segment list. Only a translation spanning arenas does.
+        bool in = r->arena == k;
+        if (r->arena == JIT_MAX_ARENAS)
+            for (unsigned i = 0; i < r->nseg; i++)
+                if (arena_of(r->seg[i].code) == k) {
                     in = true;
                     break;
                 }
-            }
-        }
         if (in) {
             *p = r->next;
+            counts->entries++;
             idx_free(r->mod, r->idx);
             free(r->seg);
             free(r);
             continue;
         }
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; may_link && i < 2; i++) {
             uint32_t *site = r->link[i];
             if (site == NULL)
                 continue;
-            has_links = true;
             uint64_t lit = __atomic_load_n((uint64_t *) (site + 1), __ATOMIC_ACQUIRE);
             uintptr_t target = (uintptr_t) site + (uintptr_t) (int64_t) lit;
             if (lit == LINK_UNSET || target < lo || target >= hi)
                 continue;
+            counts->links++;
             patch_insn(site, r->link_orig[i]);
             claim_u64((uint64_t *) (site + 1), lit, LINK_UNSET);
         }
         p = &r->next;
     }
-    return has_links;
 }
 
 // The translations in arena k leave the registry, their indices free for
@@ -6271,19 +6325,27 @@ static bool evict_registry_bucket(unsigned bucket, bool may_own_code, uintptr_t 
 // its block's slot is unchained, so the branch is not taken as it is
 // patched, and jit_chain_ok() claims it again from LINK_UNSET. reg_lock held.
 static void evict_arena(unsigned k) {
+    struct eviction_counts counts = {0};
     uintptr_t lo = (uintptr_t) region + (uintptr_t) k * arena_size, hi = (uintptr_t) region + arena_end(k);
+    // This thread is between guest passes. On MAP_JIT keep it writable
+    // across all the unlinks instead of toggling twice per link.
+    jit_write_begin();
     for (unsigned word = 0; reg_table && word < REG_BUCKET_WORDS; word++) {
         uint64_t owners = arena_buckets[k][word];
-        uint64_t candidates = owners | link_buckets[word];
+        uint64_t links = atomic_exchange_explicit(&incoming[k][word], 0, memory_order_relaxed);
+        uint64_t candidates = owners | links;
         arena_buckets[k][word] = 0;
         while (candidates) {
             unsigned bit = __builtin_ctzll(candidates);
             uint64_t mask = UINT64_C(1) << bit;
             candidates &= candidates - 1;
-            if (!evict_registry_bucket(word * 64 + bit, (owners & mask) != 0, lo, hi))
-                link_buckets[word] &= ~mask;
+            evict_registry_bucket(word * 64 + bit, k, links & mask, lo, hi, &counts);
         }
     }
+    jit_exec_ready();
+    atomic_fetch_add_explicit(&st_evict_buckets, counts.buckets, memory_order_relaxed);
+    atomic_fetch_add_explicit(&st_evict_entries, counts.entries, memory_order_relaxed);
+    atomic_fetch_add_explicit(&st_evict_links, counts.links, memory_order_relaxed);
     // the loop blocks' ranges in it are other code's now: one of them would
     // give a fault there the wrong registers to sync (sync_pinned())
     pthread_mutex_lock(&loopmap_lock);
@@ -6295,7 +6357,7 @@ static void evict_arena(unsigned k) {
     pthread_mutex_unlock(&loopmap_lock);
 }
 
-void jit_flush_end(int what) {
+void jit_flush_end(int what, uint64_t grace) {
     pthread_mutex_lock(&reg_lock);
     if (what == JIT_FLUSH_ALL) {
         for (unsigned bucket = 0; reg_table != NULL && bucket < REG_BUCKETS; bucket++) {
@@ -6310,7 +6372,8 @@ void jit_flush_end(int what) {
         }
         if (n_arenas > 1) {
             memset(arena_buckets, 0, n_arenas * sizeof(arena_buckets[0]));
-            memset(link_buckets, 0, sizeof(link_buckets));
+            // No native links can be claimed until the full flush ends.
+            memset(incoming, 0, n_arenas * sizeof(incoming[0]));
         }
         // a module's indices from 0 again: a slot an invalidated block still
         // holds is taken over (slot_set), and its jit_block_free leaves it be
@@ -6331,12 +6394,14 @@ void jit_flush_end(int what) {
         // what was asked meanwhile was of the region full before
         atomic_store(&flush_wanted, false);
     } else {
+        uint64_t cleanup = jit_ticks();
         evict_arena((unsigned) what);
         atomic_store(&arena_held[what], false);
-        uint64_t elapsed = jit_ticks() - eviction_started;
-        atomic_fetch_add_explicit(&st_evict_ticks, elapsed, memory_order_relaxed);
-        if (elapsed > atomic_load_explicit(&st_evict_max_ticks, memory_order_relaxed))
-            atomic_store_explicit(&st_evict_max_ticks, elapsed, memory_order_relaxed);
+        uint64_t end = jit_ticks();
+        note_time(&eviction, end - eviction_started);
+        note_time(&grace_wait, grace);
+        note_time(&reclaim, end - eviction_started - grace);
+        note_time(&registry, end - cleanup);
         atomic_fetch_add(&st_evictions, 1);
     }
     atomic_store(&evict_wanted, -1);
