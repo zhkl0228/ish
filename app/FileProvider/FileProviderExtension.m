@@ -10,6 +10,7 @@
 #import "FileProviderEnumerator.h"
 #import "NSError+ISHErrno.h"
 #import "../AppGroup.h"
+#import "../RootBackup.h"
 #import "../ExceptionExfiltrator.h"
 #include "fs/fake-db.h"
 
@@ -38,6 +39,18 @@
             NSURL *fs_dir = [[container URLByAppendingPathComponent:@"roots"]
                       URLByAppendingPathComponent:self.domain.identifier];
             _root = [fs_dir URLByAppendingPathComponent:@"data"];
+            NSFileManager *manager = NSFileManager.defaultManager;
+            NSArray *files = [manager contentsOfDirectoryAtPath:fs_dir.path error:error];
+            if (files == nil)
+                return NO;
+            NSArray *entries = [manager contentsOfDirectoryAtPath:_root.path error:error];
+            if (entries == nil)
+                return NO;
+            if ([files containsObject:kPendingReset] || (IsHomeBackup(files) && SystemWasOmitted(entries))) {
+                *error = [NSError errorWithDomain:NSFileProviderErrorDomain code:NSFileProviderErrorServerUnreachable
+                                        userInfo:@{NSLocalizedDescriptionKey: @"Open iSH to restore this filesystem."}];
+                return NO;
+            }
             _mount.source = strdup(_root.fileSystemRepresentation);
             _mount.root_fd = open(_mount.source, O_RDONLY | O_DIRECTORY);
             int err = fake_db_init(&_mount.db, [fs_dir URLByAppendingPathComponent:@"meta.db"].fileSystemRepresentation, _mount.root_fd);

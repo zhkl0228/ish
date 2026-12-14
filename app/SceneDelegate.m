@@ -7,6 +7,7 @@
 
 #import <UserNotifications/UserNotifications.h>
 #import "SceneDelegate.h"
+#import "Roots.h"
 #import "AboutViewController.h"
 #import "TerminalSession.h"
 #include "debug.h"
@@ -97,6 +98,7 @@ NSArray<NSUUID *> *SceneTerminalUUIDs(NSUserActivity *activity) {
 - (void)sceneDidEnterBackground:(UIScene *)scene {
     printk("scene: in the background\n");
     [TerminalViewController saveTabs];
+    [Roots.instance refreshBackupExclusions];
 }
 
 - (void)sceneWillEnterForeground:(UIScene *)scene {

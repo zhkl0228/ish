@@ -23,6 +23,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly) NSOrderedSet<NSString *> *roots;
 @property NSString *defaultRoot;
 @property (readonly) BOOL wantsVersionFile;
+@property (readonly, nullable) NSError *recoveryError;
+- (void)refreshBackupExclusions;
 - (NSURL *)rootUrl:(NSString *)name;
 - (BOOL)importRootFromArchive:(NSURL *)archive name:(NSString *)name error:(NSError **)error progressReporter:(id<ProgressReporter> _Nullable)progress;
 /// Whether the default filesystem was not set up from the filesystem built into

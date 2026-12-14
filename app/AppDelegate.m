@@ -241,6 +241,8 @@ static void mount_terminal_paste(void) {
     ish_install_anon_cap();
     ish_memory_governor_start();
 
+    if (Roots.instance.recoveryError != nil)
+        return _EIO;
     NSURL *root = [Roots.instance rootUrl:Roots.instance.defaultRoot];
 
     int err = mount_root(&fakefs, [root URLByAppendingPathComponent:@"data"].fileSystemRepresentation);
@@ -378,7 +380,7 @@ static void mount_terminal_paste(void) {
 + (void)maybeOfferRootResetOnViewController:(UIViewController *)vc {
     static BOOL offered;
     // Not over another alert
-    if (offered || vc.presentedViewController != nil || !Roots.instance.defaultRootIsOutdated)
+    if (offered || vc.presentedViewController != nil || Roots.instance.recoveryError || !Roots.instance.defaultRootIsOutdated)
         return;
     offered = YES;
     NSString *message = [NSString stringWithFormat:

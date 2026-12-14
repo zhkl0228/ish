@@ -7,9 +7,12 @@
 
 #import <FileProvider/FileProvider.h>
 #import "Roots.h"
+#import "RootBackup.h"
 #import "AppGroup.h"
 #import "NSObject+SaneKVO.h"
 #include "tools/fakefs.h"
+#include <errno.h>
+#include <stdio.h>
 
 static NSURL *RootsDir(void) {
     static NSURL *rootsDir;
@@ -60,6 +63,7 @@ static NSString *BundledRootVersion(void) {
 @property BOOL updatingDomains;
 @property BOOL domainsNeedUpdate;
 @property BOOL wantsVersionFile;
+@property NSError *recoveryError;
 @end
 
 @implementation Roots
@@ -67,7 +71,6 @@ static NSString *BundledRootVersion(void) {
 - (instancetype)init {
     if (self = [super init]) {
         NSError *error = nil;
-        [self removeResetLeftovers];
         NSArray<NSString *> *rootNames = [NSFileManager.defaultManager contentsOfDirectoryAtPath:RootsDir().path error:&error];
         NSAssert(error == nil, @"couldn't list roots: %@", error);
         self.roots = [rootNames mutableCopy];
@@ -79,15 +82,24 @@ static NSString *BundledRootVersion(void) {
             }
             _wantsVersionFile = YES;
         }
+        if ((!self.defaultRoot || ![self.roots containsObject:self.defaultRoot]) && self.roots.count)
+            self.defaultRoot = self.roots.firstObject;
+
+        // Recover before either the kernel or Files can rebuild meta.db.
+        for (NSString *name in self.roots) {
+            NSError *recoveryError = nil;
+            if (![self prepareRootNamed:name error:&recoveryError]) {
+                NSLog(@"Failed to prepare filesystem %@: %@", name, recoveryError);
+                if ([name isEqualToString:self.defaultRoot])
+                    self.recoveryError = recoveryError;
+            }
+        }
         [self observe:@[@"roots"] options:0 owner:self usingBlock:^(typeof(self) self) {
             if (self.defaultRoot == nil && self.roots.count)
                 self.defaultRoot = self.roots[0];
             [self syncFileProviderDomains];
         }];
         [self syncFileProviderDomains];
-
-        if ((!self.defaultRoot || ![self.roots containsObject:self.defaultRoot]) && self.roots.count)
-            self.defaultRoot = self.roots.firstObject;
     }
     return self;
 }
@@ -104,6 +116,7 @@ static NSString *BundledRootVersion(void) {
 }
 
 - (void)syncFileProviderDomains {
+#if TARGET_OS_IOS
     if (self.updatingDomains) {
         self.domainsNeedUpdate = YES;
         return;
@@ -139,6 +152,7 @@ static NSString *BundledRootVersion(void) {
             [self syncFileProviderDomains];
         self.updatingDomains = NO;
     }];
+#endif
 }
 
 - (BOOL)accessInstanceVariablesDirectly {
@@ -239,69 +253,198 @@ static NSError *_Nullable FakefsError(struct fakefsify_error *fs_err) {
         NSLog(@"Failed to write %@: %@", url.path, error);
 }
 
-// What a reset keeps: the home directories, with the user's files, keys and
-// settings
+// Back up exactly the trees a reset carries over. Keep meta.db (including
+// its WAL) beside data: it holds file types, ownership and permissions.
 static const char *const kResetKeeps[] = {"/root", "/home", NULL};
-static NSString *const kResetNewPrefix = @"reset-new-";
-static NSString *const kResetOldPrefix = @"reset-old-";
 
-// The bundled root takes the default root's place, with the default root's
-// home directories. It is imported beside the roots, on their volume, so the
-// homes are moved, not copied; the old root is set aside only once the new
-// one has them, and if anything fails it is put back as it was.
+static BOOL IsHome(NSString *name) {
+    for (int i = 0; kResetKeeps[i]; i++)
+        if ([name isEqualToString:@(kResetKeeps[i] + 1)])
+            return YES;
+    return NO;
+}
+
+static BOOL SetBackupExclusion(NSURL *url, BOOL exclude, NSError **error) {
+    NSNumber *excluded;
+    if (![url getResourceValue:&excluded forKey:NSURLIsExcludedFromBackupKey error:error])
+        return NO;
+    return excluded.boolValue == exclude ||
+        [url setResourceValue:@(exclude) forKey:NSURLIsExcludedFromBackupKey error:error];
+}
+
+static void ApplyBackupExclusions(NSURL *root) {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    // Imported and unversioned roots cannot be recreated from the bundle.
+    if (![manager fileExistsAtPath:[root URLByAppendingPathComponent:kRootVersionFile].path])
+        return;
+    NSError *error = nil;
+    NSURL *data = [root URLByAppendingPathComponent:@"data"];
+    NSArray<NSURL *> *entries = [manager contentsOfDirectoryAtURL:data
+                                      includingPropertiesForKeys:@[NSURLIsExcludedFromBackupKey, NSURLIsSymbolicLinkKey]
+                                                         options:0 error:&error];
+    if (!entries) {
+        NSLog(@"Cannot list %@ for backup: %@", data.path, error);
+        return;
+    }
+    // A local marker outside the guest distinguishes a partial restore
+    // from a running system where the user removed a system directory.
+    NSURL *local = [root URLByAppendingPathComponent:kLocalSystem];
+    if ((![manager fileExistsAtPath:local.path] && ![NSData.data writeToURL:local options:NSDataWritingAtomic error:&error]) ||
+        !SetBackupExclusion(local, YES, &error)) {
+        NSLog(@"Cannot mark the local filesystem at %@: %@", root.path, error);
+        return;
+    }
+    // This second marker is backed up. No legacy or imported root has it.
+    NSURL *marker = [root URLByAppendingPathComponent:kHomeBackup];
+    if (![manager fileExistsAtPath:marker.path] && ![NSData.data writeToURL:marker options:NSDataWritingAtomic error:&error]) {
+        NSLog(@"Cannot mark %@ for home backup: %@", root.path, error);
+        return;
+    }
+    for (NSURL *url in entries) {
+        // Host symlinks can point outside the root (bind mounts).
+        NSNumber *link;
+        if (![url getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:&error] ||
+            (!link.boolValue && !SetBackupExclusion(url, !IsHome(url.lastPathComponent), &error)))
+            NSLog(@"Cannot set backup exclusion on %@: %@", url.path, error);
+    }
+}
+
+// A package or a user may have created or replaced a top-level directory
+// since launch. Descendants inherit the directory's exclusion.
+- (void)refreshBackupExclusions {
+    if (!self.recoveryError && self.defaultRoot)
+        ApplyBackupExclusions([self rootUrl:self.defaultRoot]);
+}
+
+static NSURL *ReplacementURL(NSString *name) {
+    return [[ContainerURL() URLByAppendingPathComponent:@"replacements"] URLByAppendingPathComponent:name];
+}
+
+// Until the atomic swap, the old root still has its original database.
+// Its journal lists only the homes that existed before the first move.
+// Rollback is itself restartable, even if only one home made it across.
+static BOOL RollBackHomes(NSURL *root, NSURL *fresh, NSError **error) {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSURL *journal = [root URLByAppendingPathComponent:kPendingReset];
+    NSArray *homes = [NSArray arrayWithContentsOfURL:journal error:error];
+    if (!homes)
+        return NO;
+    NSURL *data = [root URLByAppendingPathComponent:@"data"];
+    NSArray *entries = [manager contentsOfDirectoryAtPath:data.path error:error];
+    if (!entries)
+        return NO;
+    for (int i = 0; kResetKeeps[i]; i++) {
+        NSString *home = @(kResetKeeps[i] + 1);
+        if (![homes containsObject:home] || [entries containsObject:home])
+            continue;
+        NSURL *source = [[fresh URLByAppendingPathComponent:@"data"] URLByAppendingPathComponent:home];
+        if (![manager moveItemAtURL:source toURL:[data URLByAppendingPathComponent:home] error:error])
+            return NO;
+    }
+    return [manager removeItemAtURL:journal error:error];
+}
+
+static BOOL CleanUpReplacement(NSURL *root, NSURL *fresh, NSArray *files, NSError **error) {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    if ([files containsObject:kPendingReset] && !RollBackHomes(root, fresh, error))
+        return NO;
+    // Interrupted import, or the old root left after a successful swap.
+    return ![manager fileExistsAtPath:fresh.path] || [manager removeItemAtURL:fresh error:error];
+}
+
+- (BOOL)prepareRootNamed:(NSString *)name error:(NSError **)error {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSURL *root = [self rootUrl:name];
+    NSArray *files = [manager contentsOfDirectoryAtPath:root.path error:error];
+    if (!files || !CleanUpReplacement(root, ReplacementURL(name), files, error))
+        return NO;
+    if (IsHomeBackup(files)) {
+        NSArray *entries = [manager contentsOfDirectoryAtPath:[root URLByAppendingPathComponent:@"data"].path error:error];
+        if (!entries)
+            return NO;
+        if (SystemWasOmitted(entries))
+            return [self resetRootNamed:name error:error];
+    }
+    ApplyBackupExclusions(root);
+    return YES;
+}
+
 - (BOOL)resetDefaultRoot:(NSError **)error {
-    NSFileManager *files = NSFileManager.defaultManager;
     NSString *name = self.defaultRoot;
+    NSURL *root = [self rootUrl:name];
+    NSArray *files = [NSFileManager.defaultManager contentsOfDirectoryAtPath:root.path error:error];
+    if (!files || !CleanUpReplacement(root, ReplacementURL(name), files, error))
+        return NO;
+    return [self resetRootNamed:name error:error];
+}
+
+static BOOL CarryHomesAndSwap(NSURL *old, NSURL *fresh, NSArray *homes, NSError **error) {
+    struct fakefsify_error fs_err;
+    if (!fakefs_carry_over(old.fileSystemRepresentation, fresh.fileSystemRepresentation, kResetKeeps, &fs_err)) {
+        *error = FakefsError(&fs_err);
+        return NO;
+    }
+    // A home missing from meta.db is skipped by fakefs_carry_over.
+    // Never discard an untracked directory along with the old system.
+    NSURL *data = [old URLByAppendingPathComponent:@"data"];
+    NSArray *remaining = [NSFileManager.defaultManager contentsOfDirectoryAtPath:data.path error:error];
+    if (!remaining)
+        return NO;
+    if ([remaining firstObjectCommonWithArray:homes]) {
+        *error = [NSError errorWithDomain:@"iSH" code:0 userInfo:@{
+            NSLocalizedDescriptionKey: @"Cannot restore home directories with missing metadata."}];
+        return NO;
+    }
+    if (renamex_np(old.fileSystemRepresentation, fresh.fileSystemRepresentation, RENAME_SWAP) < 0) {
+        *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+        return NO;
+    }
+    return YES;
+}
+
+- (BOOL)resetRootNamed:(NSString *)name error:(NSError **)error {
+    NSFileManager *manager = NSFileManager.defaultManager;
     NSURL *old = [self rootUrl:name];
-    NSString *unique = NSProcessInfo.processInfo.globallyUniqueString;
-    NSURL *fresh = [ContainerURL() URLByAppendingPathComponent:[kResetNewPrefix stringByAppendingString:unique]];
-    NSURL *setAside = [ContainerURL() URLByAppendingPathComponent:[kResetOldPrefix stringByAppendingString:unique]];
+    NSURL *fresh = ReplacementURL(name);
+    NSURL *journal = [old URLByAppendingPathComponent:kPendingReset];
+    // SQLite ATTACH would otherwise create an empty database in the backup.
+    if (![[old URLByAppendingPathComponent:@"meta.db"] checkResourceIsReachableAndReturnError:error])
+        return NO;
+    if (![manager createDirectoryAtURL:fresh.URLByDeletingLastPathComponent withIntermediateDirectories:YES
+                            attributes:nil error:error])
+        return NO;
 
     NSURL *bundled = [NSBundle.mainBundle URLForResource:@"root" withExtension:@"tar.gz"];
     if (![self importArchive:bundled toURL:fresh error:error progressReporter:nil])
         return NO;
     NSString *version = BundledRootVersion();
     if (version != nil && ![version writeToURL:[fresh URLByAppendingPathComponent:kRootVersionFile]
-                                    atomically:YES encoding:NSUTF8StringEncoding error:error]) {
-        [files removeItemAtURL:fresh error:nil];
+                                    atomically:YES encoding:NSUTF8StringEncoding error:error])
         return NO;
-    }
-    struct fakefsify_error fs_err;
-    if (!fakefs_carry_over(old.fileSystemRepresentation, fresh.fileSystemRepresentation, kResetKeeps, &fs_err)) {
-        *error = FakefsError(&fs_err);
-        [files removeItemAtURL:fresh error:nil];
-        return NO;
-    }
 
-    BOOL setOldAside = [files moveItemAtURL:old toURL:setAside error:error];
-    if (!setOldAside || ![files moveItemAtURL:fresh toURL:old error:error]) {
-        if (setOldAside)
-            [files moveItemAtURL:setAside toURL:old error:nil];
-        // the homes back where they were
-        if (!fakefs_carry_over(fresh.fileSystemRepresentation, old.fileSystemRepresentation, kResetKeeps, &fs_err)) {
-            NSLog(@"Reset failed, and putting the home directories back in %@ failed too: %@", old.path, FakefsError(&fs_err));
-            return NO;
-        }
-        [files removeItemAtURL:fresh error:nil];
+    NSURL *data = [old URLByAppendingPathComponent:@"data"];
+    NSArray *entries = [manager contentsOfDirectoryAtPath:data.path error:error];
+    if (!entries)
+        return NO;
+    NSMutableArray *homes = [NSMutableArray array];
+    for (NSString *entry in entries)
+        if (IsHome(entry))
+            [homes addObject:entry];
+    if (![homes writeToURL:journal error:error])
+        return NO;
+
+    if (!CarryHomesAndSwap(old, fresh, homes, error)) {
+        NSError *rollbackError = nil;
+        if (!RollBackHomes(old, fresh, &rollbackError))
+            NSLog(@"Cannot put the home directories back in %@: %@", old.path, rollbackError);
         return NO;
     }
+    // The journal went with the old root. The new one is complete.
+    ApplyBackupExclusions(old);
     NSError *removeError = nil;
-    if (![files removeItemAtURL:setAside error:&removeError])
-        NSLog(@"Reset: could not remove the old filesystem at %@: %@", setAside.path, removeError);
-    self.defaultRoot = name;
+    if (![manager removeItemAtURL:fresh error:&removeError])
+        NSLog(@"Cannot remove previous filesystem at %@: %@", fresh.path, removeError);
     return YES;
-}
-
-// What a reset that did not finish (the app killed in it) left beside the roots
-- (void)removeResetLeftovers {
-    NSFileManager *files = NSFileManager.defaultManager;
-    for (NSString *entry in [files contentsOfDirectoryAtPath:ContainerURL().path error:nil]) {
-        if (![entry hasPrefix:kResetNewPrefix] && ![entry hasPrefix:kResetOldPrefix])
-            continue;
-        NSError *error = nil;
-        if (![files removeItemAtURL:[ContainerURL() URLByAppendingPathComponent:entry] error:&error])
-            NSLog(@"Could not remove %@: %@", entry, error);
-    }
 }
 
 - (BOOL)exportRootNamed:(NSString *)name toArchive:(NSURL *)archive error:(NSError **)error progressReporter:(id<ProgressReporter> _Nullable)progress {
