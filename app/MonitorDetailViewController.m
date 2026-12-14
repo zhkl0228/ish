@@ -85,6 +85,15 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
         }];
         UIPopoverPresentationController *popover = self.popoverPresentationController;
         popover.sourceView = view;
+        // An anchor in the status column confines the popover below its
+        // indicators. Keep the arrow level with the meters but just inside
+        // the safe area so UIKit can recenter as the process rows appear.
+        UIWindow *window = view.window;
+        CGRect safe = [view convertRect:window.safeAreaLayoutGuide.layoutFrame fromView:window];
+        if (window && CGRectGetMaxX(rect) > CGRectGetMaxX(safe)) {
+            rect.origin.x = MIN(CGRectGetMinX(rect), CGRectGetMaxX(safe) - 1);
+            rect.size.width = 0;
+        }
         popover.sourceRect = rect;
         popover.permittedArrowDirections = UIPopoverArrowDirectionRight;
         popover.backgroundColor = [UIColor.systemBackgroundColor resolvedColorWithTraitCollection:traits];
