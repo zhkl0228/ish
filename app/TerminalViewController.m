@@ -163,7 +163,6 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 @property NSLayoutConstraint *monitorColumnTop;
 @property FloatingToolsView *floatingTools;
 @property NSArray<NSLayoutConstraint *> *nativeColumnConstraints;
-@property BOOL softwareKeyboardVisible;
 // Keys in the column, right under its meters, while it is shown
 // (updateColumnKeys, addColumnKeys): with the keyboard down, what a program's
 // menus take (claude's: / for its commands, esc to leave one) without the
@@ -1227,7 +1226,7 @@ static CGFloat terminalKeyboardPad(CGRect bounds, CGRect keyboard, CGRect keys, 
     self.keyboardNoticeKept = NO;
     self.keyboardPad = pad;
     self.keyboardUp = pad >= 100;
-    self.softwareKeyboardVisible = keyboardFrame.size.height >= 100;
+    self.termView.softwareKeyboardVisible = keyboardFrame.size.height >= 100;
     [self updateSymbolKey];
     BOOL compactMeters = [self compactMetersForKeyboard];
     self.monitorColumn.keyboardUp = compactMeters;
@@ -1416,7 +1415,7 @@ static const char *SceneActivationStateName(UISceneActivationState state) {
 // Only the software keyboard's bar follows the shell here. A foreground
 // job such as ssh shares the default column profile but still needs /.
 - (void)updateSymbolKey {
-    [self updateSymbolKeyForShell:self.softwareKeyboardVisible && self.selectedSession.shellIsForeground];
+    [self updateSymbolKeyForShell:self.termView.softwareKeyboardVisible && self.selectedSession.shellIsForeground];
 }
 
 - (void)updateSymbolKeyForShell:(BOOL)shell {
@@ -1830,7 +1829,7 @@ static const CGFloat kColumnKeysBottom = 24;
 
 - (void)updateColumnProfile {
     // The keyboard bar also follows tab and job changes with the column hidden.
-    [self updateSymbolKeyForShell:self.softwareKeyboardVisible && self.selectedSession.displaysShell];
+    [self updateSymbolKeyForShell:self.termView.softwareKeyboardVisible && self.selectedSession.displaysShell];
     if (self.columnKeys.hidden)
         return;
     ColumnKeyProfile profile = [self columnProfileForSession:self.selectedSession];
@@ -2463,7 +2462,7 @@ static NSString *ShellQuoted(NSString *string) {
     UIEdgeInsets insets = view.safeAreaInsets;
     CGSize size = view.bounds.size;
     BOOL nativeColumn = insets.right >= 44 && insets.left < insets.right / 2;
-    BOOL floating = !nativeColumn && !self.softwareKeyboardVisible && !self.keyboardUp;
+    BOOL floating = !nativeColumn && !self.termView.softwareKeyboardVisible && !self.keyboardUp;
     [self useFloatingTools:floating];
     BOOL column = UserPreferences.shared.showMeters && (nativeColumn || (floating && self.floatingTools.expanded));
 

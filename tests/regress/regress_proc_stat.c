@@ -11,6 +11,7 @@
 //
 // Build: aarch64-linux-musl-gcc -static -O0 -o regress_proc_stat regress_proc_stat.c
 
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -38,6 +39,46 @@ static void check(const char *name, int ok, const char *detail) {
         failed++;
         printf("FAIL %s: %s\n", name, detail);
     }
+}
+
+// In a fresh guest the only runnable task at the first sample is the
+// spinning child. The second sample has none, even with the child alive.
+static void check_load(void) {
+    pid_t child = fork();
+    if (child == 0)
+        for (;;) {}
+    if (child < 0) {
+        check("fork load worker", 0, "fork failed");
+        return;
+    }
+    sleep(6);
+    kill(child, SIGSTOP);
+    waitpid(child, NULL, WUNTRACED);
+    struct sysinfo busy = {0}, idle = {0};
+    int rc = sysinfo(&busy);
+    char detail[256];
+    snprintf(detail, sizeof(detail), "loads %lu %lu %lu", busy.loads[0], busy.loads[1], busy.loads[2]);
+    // 65536 * (1 - exp(-5 / window_seconds)), rounded to the nearest unit.
+    check("one runnable guest thread for one sample", rc == 0 &&
+          busy.loads[0] == 5240 && busy.loads[1] == 1083 && busy.loads[2] == 363, detail);
+    FILE *f = fopen("/proc/loadavg", "r");
+    char line[128] = "";
+    if (f != NULL) {
+        fgets(line, sizeof(line), f);
+        fclose(f);
+    }
+    const char expected[] = "0.08 0.02 0.01 1/2 ";
+    check("loadavg matches sysinfo and excludes the stopped worker",
+          strncmp(line, expected, sizeof(expected) - 1) == 0, line);
+    sleep(6);
+    rc = sysinfo(&idle);
+    kill(child, SIGKILL);
+    waitpid(child, NULL, 0);
+    snprintf(detail, sizeof(detail), "loads %lu %lu %lu", idle.loads[0], idle.loads[1], idle.loads[2]);
+    check("all three loads decay while idle", rc == 0 &&
+          idle.loads[0] > 0 && idle.loads[0] < busy.loads[0] &&
+          idle.loads[1] > 0 && idle.loads[1] < busy.loads[1] &&
+          idle.loads[2] > 0 && idle.loads[2] < busy.loads[2], detail);
 }
 
 int main(int argc, char **argv) {
@@ -117,6 +158,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--fresh-boot") == 0) {
         snprintf(detail, sizeof(detail), "/proc/uptime %.2f", uptime);
         check("a new iSH instance has a recent boot time", uptime >= 0 && uptime < 30, detail);
+        check_load();
     }
 
     printf("%d passed, %d failed\n", passed, failed);

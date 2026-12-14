@@ -254,7 +254,8 @@ struct tgroup {
     struct list session;
     struct list pgroup;
 
-    bool stopped;
+    // Also read by the load sampler without taking each group's lock.
+    _Atomic bool stopped;
     cond_t stopped_cond;
     // SIGCONT continued it from a stop: for its parent's wait (WCONTINUED),
     // and for its parent's SIGCHLD, which it sends as it runs on (calls.c).
@@ -365,12 +366,19 @@ struct pid *pid_get(dword_t pid);
 struct task *pid_get_task(dword_t pid);
 // The pid last given out (/proc/loadavg). Caller holds pids_lock.
 pid_t_ pid_last_allocated(void);
+// Live threads and the subset running. Caller holds pids_lock.
+unsigned live_tasks(unsigned *running);
+// The guest's 1, 5 and 15 minute averages in sysinfo's 16-bit fixed point.
+// Caller holds pids_lock.
+void guest_loads(uint64_t loads[3]);
 // Its children to init (none if it is init, or init is gone), for a task that
 // leaves without do_exit giving them away. Caller holds pids_lock.
 void task_give_children_to_init(struct task *task);
 struct task *pid_get_task_zombie(dword_t id); // don't return null if the task exists as a zombie
 
 #define MAX_PID (1 << 15) // oughta be enough
+
+void guest_load_start(void);
 
 // [T-ish-cpu-top] Successful fork/clone count (kernel/fork.c), for host diagnostics.
 extern _Atomic uint64_t ish_guest_forks;

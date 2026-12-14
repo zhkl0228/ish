@@ -88,9 +88,12 @@ static struct task *construct_task(struct task *parent) {
             (uint64_t)_ts.tv_sec * 1000000000ULL + _ts.tv_nsec,
             memory_order_relaxed);
     }
+    // task_create_ has already published the task to the load sampler.
+    lock(&pids_lock);
     list_add(&group->threads, &task->group_links);
     task->group = group;
     task->tgid = task->pid;
+    unlock(&pids_lock);
     task_setsid(task);
 
     task_set_mm(task, mm_new());
@@ -119,6 +122,7 @@ int become_first_process(void) {
         return PTR_ERR(task);
 
     current = task;
+    guest_load_start();
     return 0;
 }
 

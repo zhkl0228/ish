@@ -255,7 +255,7 @@ static struct ticks_between TicksBetween(struct cpu_usage last, struct cpu_usage
     _lastCoreCount = count;
     reading.coreBusy = coreBusy;
 
-    // 16-bit fixed point, as sysinfo's (/proc/loadavg)
+    // Device load in 16-bit fixed point. The guest tracks its own load.
     struct load_average load = get_load_average();
     reading.load1 = load.load_1m / 65536.0;
     reading.load5 = load.load_5m / 65536.0;

@@ -27,8 +27,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Each CPU's busy share, as many as the host has (get_per_cpu_usage); none
 // where not counted
 @property (readonly) NSArray<NSNumber *> *coreBusy;
-// The device's load averages over 1, 5 and 15 minutes (vm.loadavg, as the
-// guest's /proc/loadavg has them)
+// The device's load averages over 1, 5 and 15 minutes (vm.loadavg).
 @property (readonly) double load1;
 @property (readonly) double load5;
 @property (readonly) double load15;

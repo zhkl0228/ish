@@ -16,23 +16,6 @@ static int proc_show_version(struct proc_entry *UNUSED(entry), struct proc_data 
     return 0;
 }
 
-// Tasks that have not begun to exit, and of them those running: as
-// /proc/<pid>/stat has it, those not in a system call (where a task waits),
-// and the one reading this.
-static unsigned live_tasks(unsigned *running) {
-    unsigned tasks = 0;
-    *running = 0;
-    for (pid_t_ pid = 1; pid <= MAX_PID; pid++) {
-        struct task *task = pid_get_task(pid);
-        if (task == NULL || task->exiting)
-            continue;
-        tasks++;
-        if (task == current || !atomic_load(&task->in_syscall))
-            (*running)++;
-    }
-    return tasks;
-}
-
 static int proc_show_stat(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
     struct cpu_usage usage = get_cpu_usage();
     // All ten of Linux's fields: procps-ng 4 refuses a cpu line with fewer
@@ -134,21 +117,21 @@ static int proc_show_meminfo(struct proc_entry *UNUSED(entry), struct proc_data 
     return 0;
 }
 
-// The host's load averages (uptime, top and w show them), as Linux prints
+// The guest's load averages (uptime, top and w show them), as Linux prints
 // them: two decimals, then running/all tasks and the last pid given out.
 static int proc_show_loadavg(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    struct load_average load = get_load_average();
-    uint64_t loads[] = {load.load_1m, load.load_5m, load.load_15m};
+    uint64_t loads[3];
+    unsigned running;
+    lock(&pids_lock);
+    guest_loads(loads);
+    unsigned tasks = live_tasks(&running);
+    pid_t_ last_pid = pid_last_allocated();
+    unlock(&pids_lock);
     for (int i = 0; i < 3; i++) {
         // in 16-bit fixed point, as sysinfo's
         uint64_t hundredths = (loads[i] * 100 + (1 << 15)) >> 16;
         proc_printf(buf, "%"PRIu64".%02"PRIu64" ", hundredths / 100, hundredths % 100);
     }
-    unsigned running;
-    lock(&pids_lock);
-    unsigned tasks = live_tasks(&running);
-    pid_t_ last_pid = pid_last_allocated();
-    unlock(&pids_lock);
     proc_printf(buf, "%u/%u %d\n", running, tasks, last_pid);
     return 0;
 }

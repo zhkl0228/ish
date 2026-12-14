@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <errno.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +49,51 @@ static int cur_pid = 0; // the last pid given out; locked by pids_lock
 
 pid_t_ pid_last_allocated(void) {
     return cur_pid;
+}
+
+// As in /proc/<pid>/stat, approximate sleeping by being in a syscall.
+// The reader itself is running. The load sampler has no guest task.
+unsigned live_tasks(unsigned *running) {
+    unsigned tasks = 0;
+    *running = 0;
+    for (pid_t_ pid = 1; pid <= MAX_PID; pid++) {
+        struct task *task = pids[pid].task;
+        if (task == NULL || task->zombie || task->exiting)
+            continue;
+        tasks++;
+        if (!task->group->stopped && (task == current || !atomic_load(&task->in_syscall)))
+            (*running)++;
+    }
+    return tasks;
+}
+
+static double load_averages[3]; // protected by pids_lock
+
+// Sample even when nobody reads /proc/loadavg. After suspension, decay the
+// old load over the whole gap but count the new sample for just one interval.
+static void *sample_load(void *UNUSED(arg)) {
+    const int interval = 5;
+    const double windows[] = {60, 300, 900};
+    uint64_t last = guest_uptime_ticks();
+    for (;;) {
+        struct timespec delay = {.tv_sec = interval};
+        while (nanosleep(&delay, &delay) < 0 && errno == EINTR) {}
+        lock(&pids_lock);
+        unsigned running;
+        live_tasks(&running);
+        uint64_t now = guest_uptime_ticks();
+        double elapsed = (now - last) / 100.0;
+        last = now;
+        for (int i = 0; i < 3; i++)
+            load_averages[i] = load_averages[i] * exp(-elapsed / windows[i])
+                    + running * (1 - exp(-interval / windows[i]));
+        unlock(&pids_lock);
+    }
+}
+
+void guest_loads(uint64_t loads[3]) {
+    for (int i = 0; i < 3; i++)
+        loads[i] = (uint64_t) (load_averages[i] * 65536 + 0.5);
 }
 
 _Atomic uint64_t st_pids_waits, st_pids_wait_ns, st_pids_wait_max_ns;
@@ -333,6 +379,13 @@ __attribute__((constructor)) static void create_attr(void) {
     int err = pthread_attr_setstacksize(&task_thread_attr, TASK_STACK_SIZE);
     if (err != 0)
         die("pthread_attr_setstacksize(%zu): %s", TASK_STACK_SIZE, strerror(err));
+}
+
+void guest_load_start(void) {
+    pthread_t sampler;
+    int err = pthread_create(&sampler, &task_thread_attr, sample_load, NULL);
+    if (err != 0)
+        printk("Cannot start guest load sampler: %s\n", strerror(err));
 }
 
 // ISH_TASK_START_FAIL=<n>: every n-th task_start (init's is the first)

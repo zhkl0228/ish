@@ -34,7 +34,9 @@ enum OverrideAppearance {
 // A tap on the margin view, set with marginView.
 @property (copy, nullable) void (^marginTapped)(void);
 
-// Whether a tap must be near the input line to show the keyboard. The
+// Hardware keyboard focus alone must survive a tap.
+@property (nonatomic) BOOL softwareKeyboardVisible;
+// Whether a tap must be near the input line to toggle the keyboard. The
 // foreground program decides at tap time: top takes input anywhere even on
 // the normal screen, while an agent has a prompt on either screen.
 @property (copy, nullable) BOOL (^limitKeyboardTapToInput)(BOOL alternate);
