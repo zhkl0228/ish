@@ -40,6 +40,13 @@ NSString *const TerminalSessionNotificationUUIDKey = @"session";
 @property NSDate *startDate;
 @property (nullable) TerminalForeground *foreground;
 @property BOOL polling;
+@property BOOL inBackground;
+@property int waitingAgentPid;
+@property (nullable) NSString *waitingAgentProgram;
+@property uint64_t waitingAgentStart;
+@property NSTimeInterval agentPauseDelay;
+@property BOOL agentPaused;
+@property (nullable) NSTimer *pauseTimer;
 @property (nullable) NSString *shownTitle; // displayTitle as last announced
 @property TerminalSessionActivity shownActivity; // activity as last announced
 @property TerminalSessionAgent shownAgent; // agent as last announced
@@ -55,6 +62,8 @@ NSString *const TerminalSessionNotificationUUIDKey = @"session";
 - (void)refreshState;
 - (void)pollOnQueue:(dispatch_queue_t)queue;
 - (void)observeTerminal;
+- (void)stopObservingTerminal;
+- (void)clearWaitingAgent;
 @end
 
 @implementation TerminalSession
@@ -113,14 +122,22 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
     return glyphs;
 }
 
-// An agent's state, as it reports it (Terminal's programStatus: recorded
-// working, idle, and done, its turn over, and Claude Code's blocked, waiting
-// to be allowed), while the job that reported it owns the terminal
-- (TerminalSessionAgent)reportedAgentForGroup:(int)group {
-    NSString *status = self.terminal.programStatus;
-    if (status == nil || self.terminal.programStatusGroup != group)
-        return TerminalSessionAgentNone;
-    return [status isEqualToString:@"working"] ? TerminalSessionAgentWorking : TerminalSessionAgentWaiting;
++ (NSString *)agentAppForProgram:(NSString *)program {
+    static NSDictionary<NSString *, NSString *> *apps;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        apps = @{@"codex": @"codex", @"agy": @"antigravity", @"kimi-code": @"kimi-code", @"claude": @"claude-code"};
+    });
+    return program ? apps[program] : nil;
+}
+
+// The same whole-program notification drives the tab and background
+// policy. Match the reporter to the foreground job before using its state.
+- (NSString *)reportedStatusForProgram:(NSString *)program group:(int)group {
+    if (!group || self.terminal.programStatusGroup != group ||
+        ![[TerminalSession agentAppForProgram:program] isEqualToString:self.terminal.programStatusApp])
+        return nil;
+    return self.terminal.programStatus;
 }
 
 // The title the job owning the terminal set, nil if none, and the agent's
@@ -140,9 +157,9 @@ static NSDictionary<NSString *, NSNumber *> *AgyTitleGlyphs(void) {
     if (self.state != TerminalSessionStateRunning)
         return nil;
     int fg_group = self.foreground.group;
-    if ([program isEqualToString:@"kimi-code"] || [program isEqualToString:@"claude"] ||
-        [program isEqualToString:@"codex"] || [program isEqualToString:@"agy"])
-        *agent = [self reportedAgentForGroup:fg_group];
+    NSString *status = [self reportedStatusForProgram:program group:fg_group];
+    if (status)
+        *agent = [status isEqualToString:@"working"] ? TerminalSessionAgentWorking : TerminalSessionAgentWaiting;
     NSString *title = self.terminal.windowTitle;
     if (title.length == 0 || self.terminal.windowTitleGroup != fg_group)
         return nil;
@@ -374,6 +391,10 @@ static void ReadPrograms(TerminalForeground *info, struct task *leader) {
 }
 
 - (void)applyForeground:(TerminalForeground *)info seen:(BOOL)seen {
+    if (self.waitingAgentPid && info.group != self.waitingAgentPid &&
+        self.terminal.foregroundProcessGroup != self.waitingAgentPid) {
+        [self clearWaitingAgent];
+    }
     TerminalForeground *old = self.foreground;
     self.foreground = info;
     NSString *program = info.program;
@@ -482,20 +503,148 @@ static void ReadPrograms(TerminalForeground *info, struct task *leader) {
     return [self readForeground:self.terminal.foregroundProcessGroup directory:NO].programs;
 }
 
+// Only a matching agent status report can nominate a process. Recheck its identity
+// before parking it, and never signal a whole job or one of its children.
+static BOOL IsJobLeader(struct task *task, int session) {
+    return session && task && task->group && !task->exiting && task_is_leader(task) &&
+        task->group->pgid == task->pid && task->group->sid == session;
+}
+
+- (void)resumeAgent {
+    [self.pauseTimer invalidate];
+    self.pauseTimer = nil;
+    if (!self.agentPaused)
+        return;
+    lock(&pids_lock);
+    struct task *task = pid_get_task(self.waitingAgentPid);
+    if (task && task->group && task->start_ticks == self.waitingAgentStart)
+        task_set_background_paused(task->group, false);
+    unlock(&pids_lock);
+    self.agentPaused = NO;
+}
+
+- (void)clearWaitingAgent {
+    [self resumeAgent];
+    self.waitingAgentPid = 0;
+    self.waitingAgentProgram = nil;
+    self.waitingAgentStart = 0;
+    self.agentPauseDelay = 0;
+}
+
+// Give the user time to answer a prompt. A completed turn only needs
+// enough time to send its notification and start any queued turn.
+static NSTimeInterval AgentPauseDelay(NSString *status) {
+    if ([status isEqualToString:@"blocked"])
+        return 30;
+    if ([status isEqualToString:@"idle"] || [status isEqualToString:@"done"])
+        return 1;
+    return 0;
+}
+
+- (void)scheduleAgentPause {
+    if (!self.inBackground || !self.waitingAgentPid || self.agentPaused || self.pauseTimer)
+        return;
+    // Start when both conditions hold, regardless of which came first.
+    __weak typeof(self) weakSelf = self;
+    self.pauseTimer = [NSTimer scheduledTimerWithTimeInterval:self.agentPauseDelay repeats:NO block:^(NSTimer *_) {
+        [weakSelf pauseWaitingAgent];
+    }];
+}
+
+- (void)pauseWaitingAgent {
+    self.pauseTimer = nil;
+    int pid = self.waitingAgentPid;
+    NSString *program = self.waitingAgentProgram;
+    if (!pid || !self.inBackground || self.state != TerminalSessionStateRunning ||
+        self.terminal.foregroundProcessGroup != pid)
+        return;
+    int session = self.terminal.sessionId;
+    lock(&pids_lock);
+    struct task *task = pid_get_task(pid);
+    BOOL paused = NO;
+    if (IsJobLeader(task, session) && task->start_ticks == self.waitingAgentStart) {
+        // Serialize with exec changing comm. A later exec clears the pause.
+        lock(&task->general_lock);
+        if (strncmp(task->comm, program.UTF8String, sizeof(task->comm)) == 0)
+            paused = task_set_background_paused(task->group, true);
+        unlock(&task->general_lock);
+    }
+    unlock(&pids_lock);
+    self.agentPaused = paused;
+}
+
+- (void)programStatusChanged:(NSNotification *)notification {
+    if (self.state != TerminalSessionStateRunning)
+        return;
+    // Only a program status report starts the timer. Bells, desktop
+    // notifications and title glyphs do not identify a waiting state.
+    int group = self.terminal.programStatusGroup;
+    NSTimeInterval delay = AgentPauseDelay(self.terminal.programStatus);
+    NSString *program = nil;
+    uint64_t start = 0;
+    BOOL paused = NO;
+    if (delay > 0 && group && self.terminal.foregroundProcessGroup == group) {
+        int session = self.terminal.sessionId;
+        lock(&pids_lock);
+        struct task *task = pid_get_task(group);
+        if (IsJobLeader(task, session)) {
+            program = ProgramName(task);
+            start = task->start_ticks;
+            paused = task->group->background_paused;
+        }
+        unlock(&pids_lock);
+    }
+
+    if (!program || ![self reportedStatusForProgram:program group:group]) {
+        [self clearWaitingAgent];
+    } else {
+        // Repeated waiting reports must not push back the deadline. A
+        // signal can wake a paused agent before its next status report.
+        if (delay != self.agentPauseDelay || group != self.waitingAgentPid ||
+            start != self.waitingAgentStart || ![program isEqualToString:self.waitingAgentProgram]) {
+            [self resumeAgent];
+            self.waitingAgentPid = group;
+            self.waitingAgentProgram = program;
+            self.waitingAgentStart = start;
+            self.agentPauseDelay = delay;
+        }
+        if (!paused)
+            self.agentPaused = NO;
+        [self scheduleAgentPause];
+    }
+    [self refreshGroup:group seen:NO];
+}
+
+// App-wide notifications: a single window going away should not pause a
+// visible terminal in another window. A temporary interruption isn't sleep.
+- (void)enteredBackground:(NSNotification *)notification {
+    self.inBackground = YES;
+    [self scheduleAgentPause];
+}
+
+- (void)enteringForeground:(NSNotification *)notification {
+    self.inBackground = NO;
+    [self resumeAgent];
+}
+
+- (void)stopObservingTerminal {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    [self clearWaitingAgent];
+}
+
 - (void)observeTerminal {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    [center addObserver:self selector:@selector(reportChanged:) name:TerminalTitleDidChangeNotification object:self.terminal];
-    [center addObserver:self selector:@selector(reportChanged:) name:TerminalProgramStatusDidChangeNotification object:self.terminal];
+    self.inBackground = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
+    [center addObserver:self selector:@selector(enteredBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [center addObserver:self selector:@selector(enteringForeground:) name:UIApplicationWillEnterForegroundNotification object:nil];
+    [center addObserver:self selector:@selector(titleChanged:) name:TerminalTitleDidChangeNotification object:self.terminal];
+    [center addObserver:self selector:@selector(programStatusChanged:) name:TerminalProgramStatusDidChangeNotification object:self.terminal];
     [center addObserver:self selector:@selector(attentionAsked:) name:TerminalAttentionNotification object:self.terminal];
 }
 
-- (void)reportChanged:(NSNotification *)notification {
-    if (self.state != TerminalSessionStateRunning)
-        return;
-    // Terminal already sampled the foreground group with the report.
-    int group = [notification.name isEqualToString:TerminalTitleDidChangeNotification]
-            ? self.terminal.windowTitleGroup : self.terminal.programStatusGroup;
-    [self refreshGroup:group seen:NO];
+- (void)titleChanged:(NSNotification *)notification {
+    if (self.state == TerminalSessionStateRunning)
+        [self refreshGroup:self.terminal.windowTitleGroup seen:NO];
 }
 
 @end
@@ -699,7 +848,7 @@ static int start_process(NSArray<NSString *> *command, NSString *directory, Term
     NSAssert(NSThread.isMainThread, @"sessions are closed from the main thread");
     if (session.state == TerminalSessionStateClosed)
         return;
-    [NSNotificationCenter.defaultCenter removeObserver:session];
+    [session stopObservingTerminal];
     [session.terminal destroy];
     session.state = TerminalSessionStateClosed;
     [self.mutableSessions removeObject:session];
@@ -723,6 +872,7 @@ static int start_process(NSArray<NSString *> *command, NSString *directory, Term
     for (TerminalSession *session in self.mutableSessions) {
         if (session.state != TerminalSessionStateRunning)
             continue;
+        [session stopObservingTerminal];
         [session.terminal destroy];
         [pids addObject:@(session.pid)];
     }
@@ -751,7 +901,7 @@ static int start_process(NSArray<NSString *> *command, NSString *directory, Term
     reap_init_child(pid);
     for (TerminalSession *session in self.mutableSessions) {
         if (session.pid == pid && session.state == TerminalSessionStateRunning) {
-            [NSNotificationCenter.defaultCenter removeObserver:session];
+            [session stopObservingTerminal];
             session.exitCode = code;
             session.state = TerminalSessionStateExited;
             // Not destroy: the tab stays visible, so output still in flight must be rendered.

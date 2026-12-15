@@ -14,6 +14,12 @@ enum OverrideAppearance {
     OverrideAppearanceDark,
 };
 
+typedef NS_ENUM(NSInteger, TerminalKeyboardTapMode) {
+    TerminalKeyboardTapAnywhere,
+    TerminalKeyboardTapInputLine,
+    TerminalKeyboardTapAgentPrompt,
+};
+
 @interface TerminalView : UIView <UITextInput>
 
 @property IBInspectable (nonatomic) BOOL canBecomeFirstResponder;
@@ -36,10 +42,9 @@ enum OverrideAppearance {
 
 // Hardware keyboard focus alone must survive a tap.
 @property (nonatomic) BOOL softwareKeyboardVisible;
-// Whether a tap must be near the input line to toggle the keyboard. The
-// foreground program decides at tap time: top takes input anywhere even on
-// the normal screen, while an agent has a prompt on either screen.
-@property (copy, nullable) BOOL (^limitKeyboardTapToInput)(BOOL alternate);
+// Agent prompts can reposition the cursor even when mouse tracking
+// changes during a redraw. Keep their keyboard up away from the caret.
+@property (copy, nullable) TerminalKeyboardTapMode (^keyboardTapMode)(BOOL mouseCaptured);
 // A tap brings the keyboard up nowhere: the column's letter pad is shown
 // (TerminalViewController's padShown), what is typed is typed on it
 @property (nonatomic) BOOL keyboardWithheld;

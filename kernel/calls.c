@@ -585,8 +585,7 @@ void handle_interrupt(int interrupt) {
     receive_signals();
     struct tgroup *group = current->group;
     lock(&group->lock);
-    while (group->stopped)
-        wait_for_ignore_signals(&group->stopped_cond, &group->lock, NULL);
+    task_wait_for_resume(group);
     // continued by SIGCONT: its parent hears of it now, as on Linux from the
     // process as it runs on
     bool continued = group->continued_unnotified;

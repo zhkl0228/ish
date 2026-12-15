@@ -214,7 +214,7 @@ static char task_state(struct task *task) {
         return 'Z';
     if (task->group->stopped)
         return 'T';
-    if (task != current && atomic_load(&task->in_syscall))
+    if (task != current && (task->group->background_paused || atomic_load(&task->in_syscall)))
         return 'S';
     return 'R';
 }

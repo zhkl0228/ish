@@ -187,6 +187,7 @@ static void end_stop(struct tgroup *group, int sig) {
         group->group_exit_code = 0;
     }
     group->stopped = false;
+    group->background_paused = false;
     notify(&group->stopped_cond);
     unlock(&group->lock);
 }
@@ -238,6 +239,8 @@ void send_signal(struct task *task, int sig, struct siginfo_ info) {
 
     if (sig == SIGCONT_ || sig == SIGKILL_)
         end_stop(task->group, sig);
+    else if (task->group->background_paused && action != SIGNAL_IGNORE)
+        task_set_background_paused(task->group, false);
 }
 
 // Wakes a thread of group that would take one of the signals in set, for
@@ -319,6 +322,8 @@ void send_process_signal(struct tgroup *group, int sig, struct siginfo_ info) {
 
     if (sig == SIGCONT_ || sig == SIGKILL_)
         end_stop(group, sig);
+    else if (group->background_paused && action != SIGNAL_IGNORE)
+        task_set_background_paused(group, false);
 }
 
 bool signal_ignored_or_blocked(int sig) {

@@ -61,7 +61,8 @@ unsigned live_tasks(unsigned *running) {
         if (task == NULL || task->zombie || task->exiting)
             continue;
         tasks++;
-        if (!task->group->stopped && (task == current || !atomic_load(&task->in_syscall)))
+        if (!task->group->stopped && !task->group->background_paused &&
+                (task == current || !atomic_load(&task->in_syscall)))
             (*running)++;
     }
     return tasks;

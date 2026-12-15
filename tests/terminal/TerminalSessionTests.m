@@ -16,7 +16,9 @@ static struct fs_info files = {.lock = LOCK_INITIALIZER, .pwd = &directory};
 static struct task shell = {.pid = 2, .comm = "zsh", .general_lock = LOCK_INITIALIZER, .fs = &files};
 static struct task job = {.pid = 20, .comm = "codex", .general_lock = LOCK_INITIALIZER, .fs = &files};
 static struct task pager = {.pid = 21, .comm = "less", .general_lock = LOCK_INITIALIZER};
-static struct tgroup commandGroup = {.leader = &job};
+static struct tgroup commandGroup = {
+    .leader = &job, .pgid = 20, .sid = 2, .lock = LOCK_INITIALIZER, .stopped_cond = COND_INITIALIZER,
+};
 static struct tgroup pagerGroup = {.leader = &pager};
 static struct pid foregroundGroup;
 static int directoryFD;
@@ -84,11 +86,24 @@ int fd_close(struct fd *fd) {
 @property NSString *windowTitle;
 @property int windowTitleGroup;
 @property NSString *programStatus;
+@property NSString *programStatusApp;
 @property int programStatusGroup;
 @property NSUInteger outputCount;
 @property NSUInteger attentionCount;
 @end
 @implementation SessionTerminal
+@end
+
+// Use Terminal's real OSC 7501 handler with a controlled foreground job.
+@interface Terminal (StatusTesting)
+- (void)programStatusReported:(NSString *)report frame:(NSData *)frame;
+@end
+
+@interface ReportingTerminal : Terminal
+@end
+@implementation ReportingTerminal
+- (int)foregroundProcessGroup { return job.pid; }
+- (int)sessionId { return shell.pid; }
 @end
 
 @interface TerminalSession (Testing)
@@ -99,6 +114,8 @@ int fd_close(struct fd *fd) {
 - (BOOL)displaysShell;
 - (NSArray<NSString *> *)displayedPrograms;
 - (void)observeTerminal;
+- (void)stopObservingTerminal;
+@property (readonly) NSTimer *pauseTimer;
 - (void)pollOnQueue:(dispatch_queue_t)queue;
 @end
 
@@ -114,6 +131,8 @@ int fd_close(struct fd *fd) {
 
 - (void)setUp {
     [super setUp];
+    job.tgid = job.pid;
+    job.group = &commandGroup;
     list_init(&foregroundGroup.pgroup);
     list_add(&foregroundGroup.pgroup, &commandGroup.pgroup);
     directoryFD = open(NSTemporaryDirectory().fileSystemRepresentation, O_RDONLY);
@@ -138,6 +157,216 @@ int fd_close(struct fd *fd) {
     return session;
 }
 
+- (TerminalSession *)agentSession:(NSString *)app {
+    TerminalSession *session = [self newSession];
+    SessionTerminal *terminal = (SessionTerminal *)session.terminal;
+    terminal.foregroundProcessGroup = terminal.programStatusGroup = job.pid;
+    terminal.programStatusApp = app;
+    [session observeTerminal];
+    return session;
+}
+
+- (void)report:(NSString *)state toSession:(TerminalSession *)session {
+    SessionTerminal *terminal = (SessionTerminal *)session.terminal;
+    terminal.programStatus = state;
+    [NSNotificationCenter.defaultCenter postNotificationName:TerminalProgramStatusDidChangeNotification object:terminal];
+}
+
+- (void)testIdleCodexWaitsForTheWholeAppAndWakesOnReturn {
+    TerminalSession *session = [self agentSession:@"codex"];
+    [self report:@"idle" toSession:session];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center postNotificationName:UISceneDidEnterBackgroundNotification object:nil];
+    XCTAssertNil(session.pauseTimer);
+    [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    XCTAssertNotNil(session.pauseTimer);
+    [session.pauseTimer fire];
+    XCTAssertTrue(commandGroup.background_paused);
+    XCTAssertFalse(commandGroup.stopped);
+    XCTAssertFalse(pagerGroup.background_paused);
+
+    // Exercise the kernel wait with real sleepers. No SIGCONT or shell
+    // job-control state change should be needed to let them run again.
+    dispatch_group_t workers = dispatch_group_create();
+    dispatch_semaphore_t entered = dispatch_semaphore_create(0);
+    for (int i = 0; i < 2; ++i) {
+        dispatch_group_async(workers, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            lock(&commandGroup.lock);
+            dispatch_semaphore_signal(entered);
+            task_wait_for_resume(&commandGroup);
+            unlock(&commandGroup.lock);
+        });
+    }
+    for (int i = 0; i < 2; ++i)
+        XCTAssertEqual(dispatch_semaphore_wait(entered, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)), 0);
+    XCTAssertNotEqual(dispatch_group_wait(workers, DISPATCH_TIME_NOW), 0);
+    [center postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+    XCTAssertEqual(dispatch_group_wait(workers, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)), 0);
+    XCTAssertFalse(commandGroup.background_paused);
+    XCTAssertFalse(commandGroup.continued_unwaited);
+    [session stopObservingTerminal];
+}
+
+- (void)testAgentsFinishInBackgroundAndStartAnotherTurn {
+    NSDictionary *apps = @{@"codex": @"codex", @"agy": @"antigravity", @"kimi-code": @"kimi-code", @"claude": @"claude-code"};
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    for (NSString *name in apps) {
+        strcpy(job.comm, name.UTF8String);
+        TerminalSession *session = [self agentSession:apps[name]];
+        [self report:@"working" toSession:session];
+        XCTAssertEqual(session.agent, TerminalSessionAgentWorking);
+        [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+        XCTAssertNil(session.pauseTimer);
+
+        if ([name isEqualToString:@"claude"] || [name isEqualToString:@"agy"]) {
+            [self report:@"blocked" toSession:session];
+            XCTAssertEqual(session.agent, TerminalSessionAgentWaiting);
+            NSTimer *blocked = session.pauseTimer;
+            XCTAssertEqualWithAccuracy(blocked.fireDate.timeIntervalSinceNow, 30, 0.5);
+            [self report:@"blocked" toSession:session];
+            XCTAssertEqual(blocked, session.pauseTimer);
+            [self report:@"working" toSession:session];
+            XCTAssertFalse(blocked.valid);
+            XCTAssertNil(session.pauseTimer);
+            XCTAssertFalse(commandGroup.background_paused);
+        }
+
+        [self report:@"done" toSession:session];
+        XCTAssertTrue(session.agentStoppedUnseen);
+        NSTimer *pending = session.pauseTimer;
+        XCTAssertTrue(pending.valid);
+        [self report:@"idle" toSession:session];
+        XCTAssertEqual(pending, session.pauseTimer);
+        [self report:@"working" toSession:session];
+        XCTAssertFalse(pending.valid);
+        XCTAssertFalse(commandGroup.background_paused);
+
+        [self report:@"done" toSession:session];
+        [session.pauseTimer fire];
+        XCTAssertTrue(commandGroup.background_paused);
+        [self report:@"working" toSession:session];
+        XCTAssertFalse(commandGroup.background_paused);
+        [self report:@"idle" toSession:session];
+        [session.pauseTimer fire];
+        XCTAssertTrue(commandGroup.background_paused);
+        [center postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+        XCTAssertFalse(commandGroup.background_paused);
+        [session stopObservingTerminal];
+    }
+    strcpy(job.comm, "codex");
+}
+
+- (void)testBlockedAgentNeedsContinuousTimeInBackground {
+    strcpy(job.comm, "claude");
+    TerminalSession *session = [self agentSession:@"claude-code"];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [self report:@"blocked" toSession:session];
+    XCTAssertNil(session.pauseTimer);
+    [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    NSTimer *first = session.pauseTimer;
+    XCTAssertEqualWithAccuracy(first.fireDate.timeIntervalSinceNow, 30, 0.5);
+    [center postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+    XCTAssertFalse(first.valid);
+    XCTAssertFalse(commandGroup.background_paused);
+
+    [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    XCTAssertEqualWithAccuracy(session.pauseTimer.fireDate.timeIntervalSinceNow, 30, 0.5);
+    [session.pauseTimer fire];
+    XCTAssertTrue(commandGroup.background_paused);
+    [center postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+    XCTAssertFalse(commandGroup.background_paused);
+    [session stopObservingTerminal];
+    strcpy(job.comm, "codex");
+}
+
+- (void)testBlockedAndCompletedReportsReplaceEachOthersDeadline {
+    strcpy(job.comm, "agy");
+    TerminalSession *session = [self agentSession:@"antigravity"];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    [self report:@"idle" toSession:session];
+    NSTimer *idle = session.pauseTimer;
+    [self report:@"blocked" toSession:session];
+    XCTAssertFalse(idle.valid);
+    NSTimer *blocked = session.pauseTimer;
+    XCTAssertEqualWithAccuracy(blocked.fireDate.timeIntervalSinceNow, 30, 0.5);
+    [self report:@"done" toSession:session];
+    XCTAssertFalse(blocked.valid);
+    XCTAssertEqualWithAccuracy(session.pauseTimer.fireDate.timeIntervalSinceNow, 1, 0.5);
+    [session.pauseTimer fire];
+    XCTAssertTrue(commandGroup.background_paused);
+    [session stopObservingTerminal];
+    XCTAssertFalse(commandGroup.background_paused);
+    strcpy(job.comm, "codex");
+}
+
+- (void)testProgramStatusNotificationAndClear {
+    strcpy(job.comm, "kimi-code");
+    ReportingTerminal *terminal = [ReportingTerminal new];
+    TerminalSession *session = [TerminalSession new];
+    [session setTerminal:terminal];
+    [session setPid:shell.pid];
+    [session observeTerminal];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    [terminal programStatusReported:@"state=idle:app=kimi-code"
+                             frame:[@"\033]7501;state=idle:app=kimi-code\007" dataUsingEncoding:NSUTF8StringEncoding]];
+    XCTAssertEqualObjects(session.agentName, @"Kimi");
+    NSTimer *pending = session.pauseTimer;
+    XCTAssertTrue(pending.valid);
+    [terminal programStatusReported:@"state=clear"
+                             frame:[@"\033]7501;state=clear\007" dataUsingEncoding:NSUTF8StringEncoding]];
+    XCTAssertFalse(pending.valid);
+    XCTAssertNil(session.pauseTimer);
+    XCTAssertEqual(session.agent, TerminalSessionAgentNone);
+    [session stopObservingTerminal];
+    strcpy(job.comm, "codex");
+}
+
+- (void)testTitleAloneDoesNotPauseAnAgent {
+    strcpy(job.comm, "claude");
+    TerminalSession *session = [self agentSession:@"claude-code"];
+    SessionTerminal *terminal = (SessionTerminal *)session.terminal;
+    terminal.windowTitleGroup = job.pid;
+    terminal.windowTitle = @"✳ Editing";
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center postNotificationName:TerminalTitleDidChangeNotification object:terminal];
+    [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    XCTAssertEqual(session.agent, TerminalSessionAgentWaiting);
+    XCTAssertNil(session.pauseTimer);
+    [session stopObservingTerminal];
+    strcpy(job.comm, "codex");
+}
+
+- (void)testPauseRequiresTheSameCodexProcessAndReport {
+    TerminalSession *session = [self agentSession:@"codex"];
+    SessionTerminal *terminal = (SessionTerminal *)session.terminal;
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    terminal.programStatusApp = @"claude-code";
+    [self report:@"idle" toSession:session];
+    XCTAssertNil(session.pauseTimer);
+    terminal.programStatusApp = @"codex";
+    [self report:@"idle" toSession:session];
+    job.start_ticks++;
+    [session.pauseTimer fire];
+    XCTAssertFalse(commandGroup.background_paused);
+    [self report:@"done" toSession:session];
+    terminal.foregroundProcessGroup = shell.pid;
+    [session.pauseTimer fire];
+    XCTAssertFalse(commandGroup.background_paused);
+    terminal.foregroundProcessGroup = job.pid;
+    [self report:@"idle" toSession:session];
+    strcpy(job.comm, "ssh");
+    [session.pauseTimer fire];
+    XCTAssertFalse(commandGroup.background_paused);
+    strcpy(job.comm, "codex");
+    [self report:@"idle" toSession:session];
+    commandGroup.stopped = true;
+    [session.pauseTimer fire];
+    [session stopObservingTerminal];
+    XCTAssertFalse(commandGroup.background_paused);
+    XCTAssertTrue(commandGroup.stopped);
+    commandGroup.stopped = false;
+}
+
 - (void)testAgentReportsAndTabSelection {
     TerminalSession *active = [self newSession];
     TerminalSession *other = [self newSession];
@@ -152,6 +381,7 @@ int fd_close(struct fd *fd) {
         XCTAssertTrue(NSThread.isMainThread);
     }];
     terminal.foregroundProcessGroup = terminal.windowTitleGroup = terminal.programStatusGroup = job.pid;
+    terminal.programStatusApp = @"codex";
     terminal.windowTitle = @"⠋ Editing";
     [center postNotificationName:TerminalTitleDidChangeNotification object:terminal];
     XCTAssertEqualObjects(active.displayTitle, @"Editing");
@@ -313,6 +543,7 @@ int fd_close(struct fd *fd) {
             TerminalSession *active = tabs.firstObject;
             SessionTerminal *terminal = (SessionTerminal *)active.terminal;
             terminal.foregroundProcessGroup = terminal.windowTitleGroup = terminal.programStatusGroup = job.pid;
+            terminal.programStatusApp = @"codex";
             terminal.windowTitle = @"Codex";
             terminal.programStatus = @"working";
             [active refreshState];

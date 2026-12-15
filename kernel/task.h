@@ -256,6 +256,9 @@ struct tgroup {
 
     // Also read by the load sampler without taking each group's lock.
     _Atomic bool stopped;
+    // A host pause parks this process only, without a job control stop,
+    // SIGCHLD, or any change of foreground job. Protected by group->lock.
+    _Atomic bool background_paused;
     cond_t stopped_cond;
     // SIGCONT continued it from a stop: for its parent's wait (WCONTINUED),
     // and for its parent's SIGCHLD, which it sends as it runs on (calls.c).
@@ -330,6 +333,24 @@ struct tgroup {
     // for everything in this struct not locked by something else
     lock_t lock;
 };
+
+// The caller keeps the process alive (pids_lock, or its own thread).
+static inline bool task_set_background_paused(struct tgroup *group, bool paused) {
+    lock(&group->lock);
+    paused = paused && !group->doing_group_exit && !group->stopped;
+    if (group->background_paused && !paused)
+        notify(&group->stopped_cond);
+    group->background_paused = paused;
+    unlock(&group->lock);
+    return paused;
+}
+
+// At an interrupt boundary, with no guest memory or syscall locks held.
+// A foreground transition must never resume a job stopped by the shell.
+static inline void task_wait_for_resume(struct tgroup *group) {
+    while (group->stopped || (group->background_paused && !group->doing_group_exit))
+        wait_for_ignore_signals(&group->stopped_cond, &group->lock, NULL);
+}
 
 // Whether task has a signal waiting that it does not block, its own or its
 // process's: what ends an interruptible wait.

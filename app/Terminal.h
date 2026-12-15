@@ -58,6 +58,7 @@ struct tty;
 // the terminal then, as with the title. Each change posts
 // TerminalProgramStatusDidChangeNotification.
 @property (readonly) NSString *programStatus;
+@property (readonly) NSString *programStatusApp;
 @property (readonly) int programStatusGroup;
 // Batches submitted on the tty output queue, read by the tab on the main thread.
 @property (atomic, readonly) NSUInteger outputCount;

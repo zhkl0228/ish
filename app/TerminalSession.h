@@ -50,6 +50,9 @@ typedef NS_ENUM(NSInteger, TerminalSessionState) {
 
 @interface TerminalSession : NSObject
 
+// OSC 7501 app identifier for a known guest process name.
++ (nullable NSString *)agentAppForProgram:(nullable NSString *)program;
+
 @property (readonly) NSUUID *uuid; // same as terminal.uuid
 @property (readonly) Terminal *terminal;
 @property (readonly) int pid;

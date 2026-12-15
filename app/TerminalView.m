@@ -135,17 +135,16 @@ struct rowcol {
     };
     bridge.requestKeyboard = ^(CGFloat y) {
         TerminalView *view = weakSelf;
-        if (!view || view.keyboardWithheld || (view.isFirstResponder && !view.softwareKeyboardVisible))
+        if (!view || view.keyboardWithheld)
             return;
         GhosttyBridge *current = view.terminal.ghostty;
         CGRect cursor = current.cursorRect;
-        if (view.limitKeyboardTapToInput && view.limitKeyboardTapToInput(current.mouseCaptured) &&
+        TerminalKeyboardTapMode mode = view.keyboardTapMode ? view.keyboardTapMode(current.mouseCaptured) : TerminalKeyboardTapAnywhere;
+        if (mode != TerminalKeyboardTapAnywhere &&
                 cursor.origin.y > cursor.size.height && fabs(y - CGRectGetMidY(cursor)) > 1.5 * cursor.size.height)
             return;
-        if (view.isFirstResponder)
-            [view resignFirstResponder];
-        else
-            [view becomeFirstResponder];
+        [current toggleKeyboardFor:view softwareKeyboardVisible:view.softwareKeyboardVisible
+                       agentPrompt:mode == TerminalKeyboardTapAgentPrompt];
     };
     bridge.openURL = ^(NSString *url) {
         [UIApplication askToOpenURL:url];

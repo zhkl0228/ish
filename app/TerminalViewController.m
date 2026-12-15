@@ -470,10 +470,12 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
     self.monitorColumnTop = [column.topAnchor constraintEqualToAnchor:self.view.topAnchor];
     [self addColumnKeys];
     __weak typeof(self) weakSelf = self;
-    self.termView.limitKeyboardTapToInput = ^BOOL(BOOL alternate) {
+    self.termView.keyboardTapMode = ^TerminalKeyboardTapMode(BOOL mouseCaptured) {
         TerminalViewController *controller = weakSelf;
         ColumnKeyProfile profile = [controller programProfileForPrograms:controller.selectedSession.foregroundJobPrograms];
-        return profile == ColumnKeyProfileAgent || (!alternate && profile != ColumnKeyProfileTop);
+        if (profile == ColumnKeyProfileAgent)
+            return TerminalKeyboardTapAgentPrompt;
+        return mouseCaptured || profile == ColumnKeyProfileTop ? TerminalKeyboardTapAnywhere : TerminalKeyboardTapInputLine;
     };
     self.termView.marginTapped = self.monitorStrip.activated = ^{
         [weakSelf showMeterDetailsFrom:weakSelf.monitorStrip];
@@ -1806,12 +1808,11 @@ static const CGFloat kColumnKeysBottom = 24;
 
 // The profile of what runs, whether the keys follow it or not
 - (ColumnKeyProfile)programProfileForPrograms:(NSArray<NSString *> *)programs {
-    static NSSet<NSString *> *pagers, *editors, *agents;
+    static NSSet<NSString *> *pagers, *editors;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         pagers = [NSSet setWithArray:@[@"less", @"more", @"man", @"most"]];
         editors = [NSSet setWithArray:@[@"vi", @"vim", @"nvim", @"view", @"vimdiff"]];
-        agents = [NSSet setWithArray:@[@"claude", @"kimi-code", @"codex", @"agy"]];
     });
     for (NSString *program in programs)
         if ([pagers containsObject:program])
@@ -1820,7 +1821,7 @@ static const CGFloat kColumnKeysBottom = 24;
         if ([editors containsObject:program])
             return ColumnKeyProfileEditor;
     for (NSString *program in programs)
-        if ([agents containsObject:program])
+        if ([TerminalSession agentAppForProgram:program])
             return ColumnKeyProfileAgent;
     if ([programs containsObject:@"top"])
         return ColumnKeyProfileTop;

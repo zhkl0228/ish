@@ -62,6 +62,9 @@ private final class FixtureController: UIViewController {
     private let fixture = TTYFixture()
     private lazy var terminal = fixture.bridge as! GhosttyBridge
     private let status = UILabel()
+    private let mouseTest = ProcessInfo.processInfo.arguments.contains("--mouse-test")
+    private let agentPrompt = ProcessInfo.processInfo.arguments.contains("--agent-prompt")
+    private let input = UITextField()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -71,10 +74,19 @@ private final class FixtureController: UIViewController {
             controller.reportAppearance()
         }
         status.text = "Starting"
+        if mouseTest || agentPrompt { view.addSubview(input) }
         view.addSubview(status)
         view.addSubview(terminal.view)
         terminal.requestKeyboard = { [weak self] y in
             guard let self else { return }
+            #if !ISH_TERMINAL_BASELINE
+            if mouseTest || agentPrompt {
+                let editing = input.isFirstResponder
+                terminal.toggleKeyboard(for: input, softwareKeyboardVisible: true, agentPrompt: agentPrompt)
+                status.text = input.isFirstResponder ? (editing ? "Keep keyboard" : "Opened") : "Closed"
+                return
+            }
+            #endif
             status.text = y > terminal.view.bounds.midY ? "Keyboard" : "Upper tap"
         }
         terminal.scrollChanged = { [weak self] far in
@@ -98,6 +110,7 @@ private final class FixtureController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         let text = (0..<4000).map { "output \($0) 中文\r\n" }.joined()
-        fixture.writeOutput(Data((text + "$ \u{1b}]0;Ready\u{7}").utf8))
+        let mouse = mouseTest ? "\u{1b}[?1000h\u{1b}[?1006h" : ""
+        fixture.writeOutput(Data((text + mouse + "$ \u{1b}]0;Ready\u{7}").utf8))
     }
 }

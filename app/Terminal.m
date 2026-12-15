@@ -298,6 +298,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
         return;
     }
     _programStatus = clear ? nil : state;
+    _programStatusApp = clear ? nil : pairs[@"app"];
     _programStatusGroup = self.foregroundProcessGroup;
     [NSNotificationCenter.defaultCenter postNotificationName:TerminalProgramStatusDidChangeNotification object:self];
 }

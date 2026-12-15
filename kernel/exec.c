@@ -789,6 +789,9 @@ static int exec_with_env(const char *file, struct exec_args argv, char *guest_en
     snprintf(current->comm, sizeof(current->comm), "%s", basename);
     unlock(&current->general_lock);
 
+    // An exec racing a host pause must not leave the new program parked.
+    if (current->group->background_paused)
+        task_set_background_paused(current->group, false);
     update_thread_name();
 
     // cloexec

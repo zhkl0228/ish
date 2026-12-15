@@ -29,6 +29,30 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No recorded CPU time in this period."].waitForExistence(timeout: 5))
     }
 
+    #if !ISH_TERMINAL_BASELINE
+    @MainActor
+    func testMouseClickAwayFromCursorKeepsKeyboard() {
+        checkKeyboardStaysOpen("--mouse-test")
+    }
+
+    @MainActor
+    func testAgentPromptWithoutMouseTrackingKeepsKeyboard() {
+        checkKeyboardStaysOpen("--agent-prompt")
+    }
+
+    @MainActor
+    private func checkKeyboardStaysOpen(_ mode: String) {
+        let app = XCUIApplication()
+        app.launchArguments = ["--gesture-test", mode]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Ready"].waitForExistence(timeout: 10))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.35)).tap()
+        XCTAssertTrue(app.staticTexts["Opened"].waitForExistence(timeout: 3))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.35)).tap()
+        XCTAssertTrue(app.staticTexts["Keep keyboard"].waitForExistence(timeout: 3))
+    }
+    #endif
+
     @MainActor
     func testTapAndScroll() {
         let app = XCUIApplication()

@@ -7,6 +7,8 @@ import UIKit
 private final class GhosttyView: UITerminalView {
     var requestKeyboard: ((CGFloat) -> Void)?
     private var tapY: CGFloat = 0
+    private(set) var tappedCursor = false
+    private(set) var capturedTap = false
     var requestPaste: (() -> Void)?
 
     override func paste(_ sender: Any?) {
@@ -39,10 +41,20 @@ private final class GhosttyView: UITerminalView {
         pasteMenu(super.touchSelectionMenuItems(for: context))
     }
 
+    var cursorCell: CGRect {
+        // Ghostty anchors the IME at the horizontal center of its cell.
+        let rect = caretRect(for: endOfDocument)
+        return rect.offsetBy(dx: -rect.width / 2, dy: 0)
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if let touch = touches.first {
-            tapY = touch.location(in: self).y
+            let point = touch.location(in: self)
+            tapY = point.y
+            // Snapshot before Ghostty sends the click. The program may move
+            // its cursor to this cell before the keyboard callback runs.
+            capturedTap = isMouseCaptured
+            tappedCursor = cursorCell.contains(point)
         }
         super.touchesBegan(touches, with: event)
     }
@@ -486,10 +498,15 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
         terminal.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
     }
 
-    public var cursorRect: CGRect {
-        // Ghostty anchors the IME at the horizontal center of its cell.
-        let rect = terminal.caretRect(for: terminal.endOfDocument)
-        return rect.offsetBy(dx: -rect.width / 2, dy: 0)
+    public var cursorRect: CGRect { terminal.cursorCell }
+
+    @objc(toggleKeyboardFor:softwareKeyboardVisible:agentPrompt:)
+    public func toggleKeyboard(for responder: UIResponder, softwareKeyboardVisible: Bool, agentPrompt: Bool) {
+        if !responder.isFirstResponder {
+            responder.becomeFirstResponder()
+        } else if softwareKeyboardVisible && (terminal.tappedCursor || (!agentPrompt && !terminal.capturedTap)) {
+            responder.resignFirstResponder()
+        }
     }
 
     public func paste(_ text: String) {
