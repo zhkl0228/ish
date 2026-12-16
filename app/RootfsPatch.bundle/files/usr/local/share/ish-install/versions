@@ -3,7 +3,7 @@
 # them, and of the apk packages of whose code an image is, an older one of which every
 # login shell names (ish-install --outdated). Written by publish_app_images.py.
 npm @moonshot-ai/kimi-code 2.10.1
-npm @openai/codex 0.177.4
+npm @openai/codex 0.178.0
 apk busybox 1.37.0-r32
 apk coreutils 9.11-r0
 apk coreutils-env 9.11-r0
