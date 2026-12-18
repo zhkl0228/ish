@@ -14,6 +14,7 @@ NSURL *ContainerURL(void) {
 @end
 @implementation TestRoots
 - (NSString *)defaultRoot { return @"default"; }
+- (NSURL *)applicationSupportURL { return [ContainerURL() URLByAppendingPathComponent:@"Application Support"]; }
 @end
 
 static BOOL excluded(NSURL *url) {
@@ -50,7 +51,43 @@ int main(void) {
         assert(fakefs_import("old.tar.gz", "roots/default", &error, (struct progress){}));
         assert(fakefs_import("old.tar.gz", "roots/imported", &error, (struct progress){}));
         assert([@"old" writeToFile:@"roots/default/root-version" atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        // An earlier installation used Application Support instead of the app group.
+        assert([fm createDirectoryAtPath:@"Application Support" withIntermediateDirectories:NO attributes:nil error:nil]);
+        assert([fm copyItemAtPath:@"roots" toPath:@"Application Support/roots" error:nil]);
+        NSURL *storage = [ContainerURL() URLByAppendingPathComponent:@"File Provider Storage" isDirectory:YES];
+        NSString *copy = @"File Provider Storage/default/123/root";
+        assert([fm createDirectoryAtPath:copy withIntermediateDirectories:YES attributes:nil error:nil]);
+        NSString *saved = [copy stringByAppendingPathComponent:@"file"];
+        assert([@"copy" writeToFile:saved atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+
         TestRoots *roots = [TestRoots new];
+        assert(excluded(storage));
+        // Simulate saving from Files. The parent exclusion must stay behind.
+        assert([fm copyItemAtPath:copy toPath:@"saved-home" error:nil]);
+        assert(!excluded([NSURL fileURLWithPath:@"saved-home"]));
+        assert(!excluded([NSURL fileURLWithPath:@"saved-home/file"]));
+        assert([storage setResourceValue:@NO forKey:NSURLIsExcludedFromBackupKey error:nil]);
+        assert(!excluded(storage));
+        [roots refreshBackupExclusions];
+        assert(excluded(storage));
+        assert([readFile(saved) isEqual:@"copy"]);
+
+        // Reuse the same URL after Files recreates its storage without the app.
+        assert([fm moveItemAtPath:storage.path toPath:@"old-copies" error:nil]);
+        assert([fm createDirectoryAtPath:copy withIntermediateDirectories:YES attributes:nil error:nil]);
+        assert(!excluded([NSURL fileURLWithPath:storage.path]));
+        assert(ExcludeProviderCopies(storage));
+        assert(excluded(storage));
+
+        NSURL *inactive = [roots.applicationSupportURL URLByAppendingPathComponent:@"roots/default"];
+        assert(excluded([inactive URLByAppendingPathComponent:@"data/opt"]));
+        assert(!excluded([inactive URLByAppendingPathComponent:@"data/root"]));
+        assert(!excluded([inactive URLByAppendingPathComponent:@"data/home"]));
+        assert(!excluded([inactive URLByAppendingPathComponent:@"meta.db"]));
+        assert(!excluded([roots.applicationSupportURL URLByAppendingPathComponent:@"roots/imported/data/opt"]));
+        // A restored inactive root must keep its recovery signal until activated.
+        NSURL *inactiveLocal = [inactive URLByAppendingPathComponent:kLocalSystem];
+        assert([fm removeItemAtURL:inactiveLocal error:nil]);
         assert(!roots.recoveryError);
         NSURL *root = [roots rootUrl:@"default"];
         NSURL *data = [root URLByAppendingPathComponent:@"data"];
@@ -120,6 +157,9 @@ int main(void) {
         assert([readFile(@"roots/default/data/bin/system") isEqual:@"new\n"]);
         assert(excluded([data URLByAppendingPathComponent:@"bin"]));
         checkHomes();
+        assert(IsHomeBackup([fm contentsOfDirectoryAtPath:inactive.path error:nil]));
+        assert([readFile(@"Application Support/roots/default/data/bin/system") isEqual:@"old\n"]);
+        assert([readFile(@"Application Support/roots/default/data/root/.cache/file") isEqual:@"personal\n"]);
         puts("Root backup tests passed");
     }
 }

@@ -131,10 +131,11 @@
     BOOL isDir;
     if ([manager fileExistsAtPath:dir.path isDirectory:&isDir] && !isDir)
         [manager removeItemAtURL:dir error:nil];
-    return [manager createDirectoryAtURL:dir
-             withIntermediateDirectories:YES
-                              attributes:nil
-                                   error:error];
+    if (![manager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:error])
+        return NO;
+    // Files can create the storage tree before the app next launches.
+    ExcludeProviderCopies(NSFileProviderManager.defaultManager.documentStorageURL);
+    return YES;
 }
 
 - (void)providePlaceholderAtURL:(NSURL *)url completionHandler:(void (^)(NSError * _Nullable error))completionHandler {

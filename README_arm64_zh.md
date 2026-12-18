@@ -209,7 +209,9 @@ fakefs_bind_mount("/host/path/to/data", "/mnt/data", /*read_only=*/true);
   `ish-install -u` 把它们装成镜像的版本（Codex、Kimi Code 装回原位置，较旧的 apk 包升级；
   `--cn` 的镜像源还没同步到的那个，改从官方 npm 源或 Alpine 官方仓库装）
 - **设备备份**。对带版本记录的内置根文件系统，iSH 只保留 `/root`、`/home` 和文件系统元数据，
-  将其他顶层项目标记为排除备份。从 iCloud 备份恢复后，首次打开 iSH 会用随 App 提供的系统重建缺失的部分。
+  将其他顶层项目标记为排除备份。旧安装留在 Application Support 中的内置系统也按此规则处理。
+  “文件”App 生成的本地副本单独排除，主目录中的原件照常保留。
+  从 iCloud 备份恢复后，首次打开 iSH 会用随 App 提供的系统重建缺失的部分。
   `ish-install`、`apk add` 装的工具需要重新安装。要保留 `/etc` 中的配置或其他主目录外的数据，请另行导出。
   手动导入和没有版本记录的旧文件系统仍按原方式完整备份。
 - **RootfsPatch.bundle**: 增量 rootfs 更新的版本化 overlay 系统

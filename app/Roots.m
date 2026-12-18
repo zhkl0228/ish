@@ -14,6 +14,13 @@
 #include <errno.h>
 #include <stdio.h>
 
+#if TARGET_OS_IOS
+#include "debug.h"
+#define BackupLog(...) printk("backup: " __VA_ARGS__)
+#else
+#define BackupLog(...) fprintf(stderr, "backup: " __VA_ARGS__)
+#endif
+
 static NSURL *RootsDir(void) {
     static NSURL *rootsDir;
     static dispatch_once_t token;
@@ -94,6 +101,8 @@ static NSString *BundledRootVersion(void) {
                     self.recoveryError = recoveryError;
             }
         }
+        [self excludeProviderCopies];
+        [self prepareInactiveRoots];
         [self observe:@[@"roots"] options:0 owner:self usingBlock:^(typeof(self) self) {
             if (self.defaultRoot == nil && self.roots.count)
                 self.defaultRoot = self.roots[0];
@@ -264,14 +273,6 @@ static BOOL IsHome(NSString *name) {
     return NO;
 }
 
-static BOOL SetBackupExclusion(NSURL *url, BOOL exclude, NSError **error) {
-    NSNumber *excluded;
-    if (![url getResourceValue:&excluded forKey:NSURLIsExcludedFromBackupKey error:error])
-        return NO;
-    return excluded.boolValue == exclude ||
-        [url setResourceValue:@(exclude) forKey:NSURLIsExcludedFromBackupKey error:error];
-}
-
 static void ApplyBackupExclusions(NSURL *root) {
     NSFileManager *manager = NSFileManager.defaultManager;
     // Imported and unversioned roots cannot be recreated from the bundle.
@@ -300,18 +301,77 @@ static void ApplyBackupExclusions(NSURL *root) {
         NSLog(@"Cannot mark %@ for home backup: %@", root.path, error);
         return;
     }
+    NSUInteger kept = 0, excluded = 0, failures = 0;
     for (NSURL *url in entries) {
         // Host symlinks can point outside the root (bind mounts).
         NSNumber *link;
+        BOOL home = IsHome(url.lastPathComponent);
         if (![url getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:&error] ||
-            (!link.boolValue && !SetBackupExclusion(url, !IsHome(url.lastPathComponent), &error)))
-            NSLog(@"Cannot set backup exclusion on %@: %@", url.path, error);
+            (!link.boolValue && !SetBackupExclusion(url, !home, &error))) {
+            failures++;
+            BackupLog("Cannot set backup exclusion on %s: %s\n", url.path.UTF8String, error.description.UTF8String);
+        } else if (!link.boolValue) {
+            if (home)
+                kept++;
+            else
+                excluded++;
+        }
+    }
+    BackupLog("%s: %lu homes included, %lu system entries excluded, %lu errors\n",
+              root.path.UTF8String, (unsigned long)kept, (unsigned long)excluded, (unsigned long)failures);
+}
+
+- (NSURL *)applicationSupportURL {
+    return [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+}
+
+- (void)excludeProviderCopies {
+    // The documented documentStorageURL in the shared group. The extension
+    // may have been stripped when signing an update, leaving its copies.
+    NSURL *container = ContainerURL();
+    if ([container.path isEqualToString:self.applicationSupportURL.path])
+        return;
+    NSURL *storage = [container URLByAppendingPathComponent:@"File Provider Storage" isDirectory:YES];
+    if (![NSFileManager.defaultManager fileExistsAtPath:storage.path])
+        return;
+    BOOL excluded = ExcludeProviderCopies(storage);
+    BackupLog("File Provider Storage exclusion %s\n", excluded ? "verified" : "failed");
+}
+
+// An earlier signing configuration without an app group may have kept
+// independent roots in Application Support. Preserve their own homes and
+// databases. Never mount, reset or finish an interrupted restore here.
+- (void)prepareInactiveRoots {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSURL *directory = [self.applicationSupportURL URLByAppendingPathComponent:@"roots"];
+    if ([directory.path isEqualToString:RootsDir().path] || ![manager fileExistsAtPath:directory.path])
+        return;
+    NSError *error = nil;
+    NSNumber *link;
+    if (![directory getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:&error] || link.boolValue)
+        return;
+    NSArray<NSURL *> *roots = [manager contentsOfDirectoryAtURL:directory
+                                     includingPropertiesForKeys:@[NSURLIsSymbolicLinkKey] options:0 error:&error];
+    if (!roots)
+        NSLog(@"Cannot list inactive roots at %@: %@", directory.path, error);
+    for (NSURL *root in roots) {
+        if (![root getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:&error] || link.boolValue)
+            continue;
+        NSArray *files = [manager contentsOfDirectoryAtPath:root.path error:nil];
+        if (![files containsObject:kRootVersionFile] || ![files containsObject:@"meta.db"] ||
+            [files containsObject:kPendingReset] || IsHomeBackup(files))
+            continue;
+        NSURL *data = [root URLByAppendingPathComponent:@"data"];
+        if (![data getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:&error] || link.boolValue)
+            continue;
+        ApplyBackupExclusions(root);
     }
 }
 
 // A package or a user may have created or replaced a top-level directory
 // since launch. Descendants inherit the directory's exclusion.
 - (void)refreshBackupExclusions {
+    [self excludeProviderCopies];
     if (!self.recoveryError && self.defaultRoot)
         ApplyBackupExclusions([self rootUrl:self.defaultRoot]);
 }
