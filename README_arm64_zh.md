@@ -208,7 +208,10 @@ fakefs_bind_mount("/host/path/to/data", "/mnt/data", /*read_only=*/true);
   App 更新带来按新版本录制的 AOT 镜像后，每个登录 shell 都会列出版本对不上、镜像只能部分命中的程序，
   `ish-install -u` 把它们装成镜像的版本（Codex、Kimi Code 装回原位置，较旧的 apk 包升级；
   `--cn` 的镜像源还没同步到的那个，改从官方 npm 源或 Alpine 官方仓库装）
-  `ish-install -u` 也会将已安装的 Zword 升级到随 App 验证过的版本。登录时只比较本地版本。
+- **本机逆向分析**。运行 `ish-install reverse` 安装 Zword（Mach-O、ELF）和 rust_ASC（Android APK、DEX）。
+  安装时为 Kimi、Codex、agy 和 Claude Code 添加 `zword` 和 `rust_asc` 两个 MCP 服务，保留已有配置。
+  已打开的客户端重启后生效。AOT 录制流程会验证新版本，登录时只比较本地版本。
+  运行 `ish-install -u` 可升级已安装的工具，原先只装了 Zword 的环境也会补装 rust_ASC。
 - **手动换机备份**。先暂停向主目录写入的程序，再运行 `ish-backup`。它会生成一个未加密的
   `/root/Documents/iSH-Backups/ish-home-*.tar.gz`，包含 `/root` 和 `/home` 下的项目、
   隐藏配置和密钥。跳过所有 `.ipa` 文件（扩展名不区分大小写）和有 `pom.xml` 的模块下的
@@ -440,7 +443,7 @@ x86 minirootfs 缺 bind-tools/解析器配置，非模拟器 bug。
 | **包管理器** | apk、pip、npm、npx、uv |
 | **语言** | Python 3.14、Node.js 24、Go、Java（OpenJDK 25）、Perl、Ruby、Lua |
 | **AI 智能体** | Claude Code、Kimi Code、Codex、Antigravity CLI（`ish-install claude kimi codex agy`） |
-| **二进制分析** | Zword 命令行工具和本地 MCP 服务（`ish-install zword` 同时安装 `zword` 和 `zword-mcp`） |
+| **二进制分析** | `ish-install reverse` 安装 Zword（`zword`、`zword-mcp`）和 rust_ASC（`rust_ASC`、`rust_ASC mcp`） |
 | **开发工具** | git、curl、wget、ssh、vim、nano |
 | **构建工具** | gcc、g++、cmake、make、meson |
 | **数据工具** | sqlite3、jq、yt-dlp、ffmpeg（通过 native offload） |

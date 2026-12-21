@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>99</integer>
+    <integer>100</integer>
     <key>files</key>
     <array>
         <dict>
@@ -338,6 +338,21 @@
             <string>files/usr/local/share/ish-install/zword</string>
             <key>dst</key>
             <string>/usr/local/share/ish-install/zword</string>
+        </dict>
+        <!-- Android analysis CLI and MCP server release. -->
+        <dict>
+            <key>src</key>
+            <string>files/usr/local/share/ish-install/rust-asc</string>
+            <key>dst</key>
+            <string>/usr/local/share/ish-install/rust-asc</string>
+        </dict>
+        <dict>
+            <key>src</key>
+            <string>files/usr/libexec/ish-reverse-mcp</string>
+            <key>dst</key>
+            <string>/usr/libexec/ish-reverse-mcp</string>
+            <key>mode</key>
+            <integer>493</integer>
         </dict>
         <!-- the boot OpenRC would do, which init runs (user accounting:
              utmpd and the rest, for w and who) -->

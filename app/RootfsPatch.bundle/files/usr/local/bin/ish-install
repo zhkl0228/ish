@@ -7,7 +7,7 @@
 #   ish-install -l           list the groups, and which are installed
 #   ish-install bash         switch root's login shell (bash, fish or zsh).
 #                            New roots use zsh by default.
-#   ish-install -u           upgrade installed Zword to the tested release and
+#   ish-install -u           upgrade installed reverse engineering tools and
 #                            align packages the app's AOT images serve
 #                            (Codex and Kimi Code at the images' versions;
 #                            an older apk package upgraded). A mirror that has
@@ -18,8 +18,8 @@
 #
 # A group already installed is skipped. Packages come from Alpine's
 # repositories (apk), Claude Code, Kimi Code and Codex from npm, Antigravity CLI
-# from its official release manifest, and Zword from GitHub Releases. Codex and
-# Kimi Code at the versions in VERSIONS: the app's AOT images serve those builds,
+# from its official release manifest, Zword and rust_ASC from GitHub Releases.
+# Codex and Kimi Code at the versions in VERSIONS: the app's AOT images serve those builds,
 # and a tool of another version is installed again at its own. Claude Code uses
 # npm's latest release. Antigravity CLI's native build self-updates.
 # --cn makes apk, npm, pip and go use Alibaba Cloud's mirrors from then on:
@@ -29,7 +29,7 @@
 # it updates the root.
 set -e
 
-ALL_GROUPS="python node claude kimi codex agy go java c clang db tools svn thrift zword"
+ALL_GROUPS="python node claude kimi codex agy go java c clang db tools svn thrift reverse"
 # The login shells: root's, whom the app's launch command (login -f root) logs
 # in, is the one last installed. Not among ALL_GROUPS: only when named.
 SHELL_GROUPS="bash zsh fish"
@@ -72,7 +72,7 @@ describe() {
         tools)  echo "GitHub CLI, ShellCheck, 7-Zip, OpenSSL   ~66 MB" ;;
         svn)    echo "Subversion (svn)                         ~6 MB" ;;
         thrift) echo "Apache Thrift's compiler (thrift)        ~5 MB" ;;
-        zword)  echo "Zword CLI and MCP server                 ~66 MB" ;;
+        reverse) echo "Zword and rust_ASC (CLI and MCP)         ~69 MB" ;;
         bash)   echo "bash                                     ~0 MB" ;;
         zsh)    echo "zsh with suggestions (default on new roots)" ;;
         fish)   echo "fish                                     ~13 MB" ;;
@@ -104,7 +104,7 @@ packages() {
         svn)    echo "subversion" ;;
         # the compiler alone: thrift-dev brings Qt's and GLib's libraries
         thrift) echo "thrift" ;;
-        zword)  echo "curl gcompat libgcc tcc" ;;
+        reverse) echo "curl gcompat libgcc tcc jq" ;;
         bash)   echo "bash" ;;
         zsh)    echo "zsh zsh-autosuggestions" ;;
         fish)   echo "fish" ;;
@@ -132,6 +132,7 @@ root_shell() {
 # this file)
 VERSIONS=/usr/local/share/ish-install/versions
 ZWORD_PIN=/usr/local/share/ish-install/zword
+ASC_PIN=/usr/local/share/ish-install/rust-asc
 
 # The version VERSIONS gives npm package: nothing for a package it does not name
 pinned() {
@@ -169,7 +170,7 @@ NPM_GROUPS="claude kimi codex"
 native_tool() {
     case $1 in
         agy) echo /opt/antigravity/bin/agy ;;
-        zword) echo /usr/local/bin/zword ;;
+        reverse) echo /usr/local/bin/zword ;;
     esac
 }
 
@@ -181,6 +182,42 @@ zword_outdated() {
     [ -r /opt/zword/version ] || return 0
     read -r zword_have < /opt/zword/version
     [ "$zword_have" != "$zword_want" ] && [ "$(apk version -t "$zword_have" "$zword_want")" = '<' ]
+}
+
+zword_ready() {
+    [ -x /usr/local/bin/zword ] && [ -x /usr/local/bin/zword-mcp ] &&
+        [ -x /opt/zword/zword ] && [ -r /opt/zword/mallopt.so ] && ! zword_outdated
+}
+
+# The MCP server reports its crate version, which differs from the release tag.
+asc_ready() {
+    [ -x /usr/local/bin/rust_ASC ] && cmp -s "$ASC_PIN" /opt/rust-asc/release
+}
+
+reverse_pending() {
+    [ -x /opt/zword/zword ] || [ -x /usr/local/bin/rust_ASC ] || return 1
+    reverse_update=
+    if ! zword_ready; then
+        read -r release _ < "$ZWORD_PIN"
+        reverse_update="Zword $release"
+    fi
+    if ! asc_ready; then
+        read -r release _ < "$ASC_PIN"
+        reverse_update="${reverse_update:+$reverse_update, }rust_ASC $release"
+    fi
+    [ -n "$reverse_update" ]
+}
+
+install_asc() {
+    read -r version sha256 < "$ASC_PIN"
+    curl -fsSL --connect-timeout 15 --max-time 120 --retry 2 "https://github.com/MG1937/rust_ASC/releases/download/v$version/rust_ASC-linux-aarch64-musl" -o rust_ASC
+    printf '%s  rust_ASC\n' "$sha256" | sha256sum -c -
+    chmod 755 rust_ASC
+    mkdir -p /opt/rust-asc
+    cp "$ASC_PIN" release
+    mv rust_ASC /usr/local/bin/rust_ASC
+    mv release /opt/rust-asc/release
+    echo "rust_ASC $version"
 }
 
 # Run in native_install's staging directory. Both upstream binaries need
@@ -228,8 +265,10 @@ native_install() (
     staging=$(mktemp -d "${target%/*}/.install.XXXXXX")
     trap 'rm -rf "$staging"' EXIT
     cd "$staging"
-    if [ "$1" = zword ]; then
-        install_zword
+    if [ "$1" = reverse ]; then
+        if ! zword_ready; then install_zword; fi
+        if ! asc_ready; then install_asc; fi
+        /usr/libexec/ish-reverse-mcp
         exit 0
     fi
 
@@ -286,17 +325,20 @@ codex_binary_installed() {
 }
 
 # apk info -e names the packages given that are installed
-installed() {
+packages_installed() {
     # shellcheck disable=SC2046
-    [ "$(apk info -e $(packages "$1") | wc -l)" -eq "$(packages "$1" | wc -w)" ] || return 1
+    [ "$(apk info -e $(packages "$1") | wc -l)" -eq "$(packages "$1" | wc -w)" ]
+}
+
+installed() {
+    packages_installed "$1" || return 1
     shell=$(login_shell "$1")
     [ -z "$shell" ] || [ "$(root_shell)" = "$shell" ] || return 1
     native=$(native_tool "$1")
     if [ -n "$native" ]; then
-        if [ "$1" = zword ]; then
-            if zword_outdated; then return 1; fi
-            [ -x /usr/local/bin/zword-mcp ] && [ -x /opt/zword/zword ] &&
-                [ -r /opt/zword/mallopt.so ] || return 1
+        if [ "$1" = reverse ]; then
+            zword_ready && asc_ready
+            return
         fi
         [ -x "$native" ]
         return
@@ -310,8 +352,8 @@ list() {
         if installed "$group"; then
             state=installed
             [ -z "$(login_shell "$group")" ] || state="root's login shell"
-        elif [ "$group" = zword ] && zword_outdated; then
-            state="installed $zword_have, tested version $zword_want (ish-install -u)"
+        elif [ "$group" = reverse ] && reverse_pending; then
+            state="pending $reverse_update (ish-install -u)"
         elif tool=$(npm_tool "$group") && [ -n "$tool" ] && has_tool "$tool"; then
             state="installed $(tool_version), the app's AOT image is for $(pinned "$package") (ish-install -u)"
         else
@@ -335,11 +377,11 @@ list() {
 # next images are). Every login shell asks (/etc/profile.d/ish-install.sh).
 find_outdated() {
     outdated_lines='' outdated_groups='' older_apk='' newer_lines=''
-    upgrade_zword=''
-    if zword_outdated; then
-        outdated_lines="  zword $zword_have, tested version $zword_want
+    upgrade_reverse=''
+    if reverse_pending; then
+        outdated_lines="  reverse: $reverse_update
 "
-        upgrade_zword=" zword"
+        upgrade_reverse=" reverse"
     fi
     for group in $NPM_GROUPS; do
         if has_tool "$(npm_tool "$group")" && ! tool_current; then
@@ -444,8 +486,8 @@ case $1 in
             npm_install "$group"
         done
         [ -z "$outdated_groups" ] || npm cache clean --force 2> /dev/null
-        [ -z "$upgrade_zword" ] || "$0" zword
-        upgraded_groups="$outdated_groups$upgrade_zword" upgraded="$older_apk$upgraded_groups"
+        [ -z "$upgrade_reverse" ] || "$0" reverse
+        upgraded_groups="$outdated_groups$upgrade_reverse" upgraded="$older_apk$upgraded_groups"
         find_outdated
         apk_upgrade_official
         if [ -n "$outdated_lines" ]; then
@@ -465,7 +507,7 @@ case $1 in
         echo "                                        --cn: from Alibaba Cloud's mirrors, from then on)"
         echo "       ish-install zsh|fish|bash       (that one as root's login shell; only when named)"
         echo "       ish-install -l                  (the groups, and which are installed)"
-        echo "       ish-install -u                  (upgrade installed Zword and align packages"
+        echo "       ish-install -u                  (upgrade reverse tools and align packages"
         echo "                                        with the app's AOT images)"
         echo "       ish-install --outdated          (only says what -u would install)"
         echo
@@ -496,17 +538,21 @@ fi
 todo='' pkgs=''
 for group in $wanted; do
     if installed "$group"; then
+        if [ "$group" = reverse ]; then /usr/libexec/ish-reverse-mcp; fi
         echo "$group: already installed"
         continue
     fi
     todo="$todo $group"
-    pkgs="$pkgs $(packages "$group")"
+    # Existing Zword installations normally need just the new binary.
+    if [ "$group" != reverse ] || ! packages_installed "$group"; then
+        pkgs="$pkgs $(packages "$group")"
+    fi
 done
 [ -n "$todo" ] || exit 0
 
 echo "installing:$todo"
 # shellcheck disable=SC2086
-apk add --no-cache $pkgs
+[ -z "$pkgs" ] || apk add --no-cache $pkgs
 npm_installed=''
 for group in $todo; do
     if [ -n "$(native_tool "$group")" ]; then

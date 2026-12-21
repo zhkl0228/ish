@@ -221,7 +221,11 @@ Enables AI agents to share files between the host app and the Linux guest withou
   serve only in part, and `ish-install -u` installs their versions (Codex and Kimi Code
   where they are, an older apk package upgraded; one a mirror of `--cn` has not yet, from the
   official npm registry or Alpine repositories)
-  `ish-install -u` also upgrades installed copies of Zword to the release tested with the app.
+- **Local reverse engineering**. Run `ish-install reverse` for Zword (Mach-O and ELF) and
+  rust_ASC (Android APK and DEX). It adds the `zword` and `rust_asc` MCP servers to Kimi,
+  Codex, agy and Claude Code, preserving existing entries. Restart open clients to load them.
+  The AOT workflow tests new releases. Login checks local versions only. Run `ish-install -u`
+  to update installed tools or complete an existing Zword installation.
 - **Manual migration**. Stop writers and run `ish-backup`. Copy the resulting unencrypted
   `/root/Documents/iSH-Backups/ish-home-*.tar.gz` to a computer using Finder or Files.
   Names such as `ish-home-20261220-210628-8z9RxQ.tar.gz` use the local start date and time
@@ -475,7 +479,7 @@ built the x86 backend (`benchmark/run.sh` now tests ARM64 only). Full report:
 | **Package managers** | apk, pip, npm, npx, uv |
 | **Languages** | Python 3.14, Node.js 24, Go, Java (OpenJDK 25), Perl, Ruby, Lua |
 | **AI agents** | Claude Code, Kimi Code, Codex, Antigravity CLI (`ish-install claude kimi codex agy`) |
-| **Binary analysis** | Zword CLI and local MCP server (`ish-install zword` installs `zword` and `zword-mcp`) |
+| **Binary analysis** | `ish-install reverse` installs Zword (`zword`, `zword-mcp`) and rust_ASC (`rust_ASC`, `rust_ASC mcp`) |
 | **Dev tools** | git, curl, wget, ssh, vim, nano |
 | **Build tools** | gcc, g++, cmake, make, meson |
 | **Data tools** | sqlite3, jq, yt-dlp, ffmpeg (via native offload) |

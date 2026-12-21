@@ -27,7 +27,7 @@ on:
       # the root the images are recorded on, built again when it changes
       - 'tools/build-rootfs.sh'
   schedule:
-    # new versions of Zword, Codex, Kimi Code and Alpine's packages: 04:00 in China
+    # new versions of Zword, rust_ASC, Codex, Kimi Code and Alpine's packages: 04:00 in China
     - cron: '0 20 * * *'
   workflow_dispatch:
     inputs:
@@ -97,7 +97,7 @@ jobs:
           if-no-files-found: ignore
 
       # The recording step builds iSH and fetches the root even on a cache hit.
-      # A failed Zword check must not discard a successful AOT publication.
+      # A failed release check must not discard a successful AOT publication.
       - name: Test new Zword releases in iSH
         id: zword
         continue-on-error: true
@@ -106,7 +106,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api repos/sai2fast/zword/releases/latest > "$RUNNER_TEMP/zword.json"
-          python3 benchmark/aojit/update_zword.py < "$RUNNER_TEMP/zword.json"
+          python3 benchmark/aojit/update_reverse.py zword < "$RUNNER_TEMP/zword.json"
+
+      - name: Test new rust_ASC releases in iSH
+        id: rust_asc
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/MG1937/rust_ASC/releases/latest > "$RUNNER_TEMP/rust-asc.json"
+          python3 benchmark/aojit/update_reverse.py rust-asc < "$RUNNER_TEMP/rust-asc.json"
 
       - name: Commit to master
         env:
@@ -117,14 +127,17 @@ jobs:
             echo "nothing published"
             exit 0
           fi
-          pin=app/RootfsPatch.bundle/files/usr/local/share/ish-install/zword
-          zword=""
-          if ! git diff --quiet -- "$pin"; then
-            read -r zword _ < "$pin"
-            # publish_app_images may already have bumped this patch.
-            if git diff --quiet -- app/RootfsPatch.bundle/manifest.plist; then
-              (cd benchmark/aojit && python3 -c 'from publish_app_images import bump_patch_version; bump_patch_version()')
+          pins=app/RootfsPatch.bundle/files/usr/local/share/ish-install
+          updates=""
+          for tool in zword rust-asc; do
+            if ! git diff --quiet -- "$pins/$tool"; then
+              read -r version _ < "$pins/$tool"
+              updates="$updates $tool $version"
             fi
+          done
+          # publish_app_images may already have bumped this patch.
+          if [ -n "$updates" ] && git diff --quiet -- app/RootfsPatch.bundle/manifest.plist; then
+            (cd benchmark/aojit && python3 -c 'from publish_app_images import bump_patch_version; bump_patch_version()')
           fi
           build=$(($(sed -n 's/^CURRENT_PROJECT_VERSION = //p' app/AppARM64.xcconfig) + 1))
           # the app's and each extension's, whichever there are (the share
@@ -140,15 +153,15 @@ jobs:
           print('abi %s; ' % d['abi'] + ', '.join('%s %s' % i for i in sorted(r['npm'].items())) + '; ' +
                 ', '.join('%s %s' % i for i in sorted(r['apk'].items())))")
           if git diff --quiet -- benchmark/aojit/app-images.lock.json; then
-            title="ish-install: update Zword to $zword"
-            branch="aot/zword-$zword"
-            body="Build $build pins Zword $zword after CLI and MCP checks in iSH. AOT images unchanged."
+            title="ish-install: update$updates"
+            branch="aot/reverse-$build"
+            body="Build $build pins$updates after CLI and MCP checks in iSH. AOT images unchanged."
           else
             title="aot: the app's images, set $set"
             branch="aot/$set"
             body="Build $build links hk.gzmtx.cn/ish-aot/$set recorded on $summary."
-            if [ -n "$zword" ]; then
-              body="$body Also update Zword to $zword after CLI and MCP checks in iSH."
+            if [ -n "$updates" ]; then
+              body="$body Also update$updates after CLI and MCP checks in iSH."
             fi
           fi
           git config user.name 'github-actions[bot]'
@@ -167,8 +180,8 @@ jobs:
           git push -q origin "$branch"
           gh pr create --base master --head "$branch" --title "$title" --body "$body"
 
-      - name: Report failed Zword check
-        if: steps.zword.outcome == 'failure'
+      - name: Report failed reverse tool checks
+        if: steps.zword.outcome == 'failure' || steps.rust_asc.outcome == 'failure'
         run: |
-          echo "::error::Zword check failed. The previous version was kept."
+          echo "::error::Release checks failed. Zword ${{ steps.zword.outcome }}, rust_ASC ${{ steps.rust_asc.outcome }}. Failed releases kept their previous pins."
           exit 1

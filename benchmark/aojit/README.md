@@ -107,12 +107,13 @@ The login shell runs `ish-install --outdated` to report mismatched npm tools and
 older apk packages. Claude Code remains installable with `ish-install claude` and has no image pin
 in new sets.
 
-The workflow also checks the latest stable Zword release after the recording decision.
-`update_zword.py` tests new ARM64 packages on a separate copy of the root with the shipping
-installer, including SHA-256 verification, CLI inspection and an MCP handshake and tool listing.
-The tested version and digest live in `/usr/local/share/ish-install/zword`. A change to that file
-alone publishes a new app build without recording images. A failed check leaves the previous
-pin in place and reports a workflow failure after any successful AOT publication.
+After the recording decision, even on a cache hit, the workflow checks Zword and rust_ASC
+releases independently. For each new ARM64 package, `update_reverse.py` runs the shipping
+`ish-install reverse` in a fresh guest, verifies SHA-256, tests the CLI on BusyBox or a small
+DEX in an APK, and checks MCP initialization and the tool list. The tested versions and digests
+live in `/usr/local/share/ish-install/{zword,rust-asc}`. A pin change alone publishes an app
+build without recording new images. Failed checks keep the affected pins and report a workflow
+failure after any successful updates have been published.
 
 CI keeps the set current (`.github/workflows/aot-images.yml`, `ci_app_images.sh`): on a push that
 changes ish's abi or what the images are recorded from (a workload, `images-app.json`, the

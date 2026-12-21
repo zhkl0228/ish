@@ -1,0 +1,45 @@
+#!/bin/sh
+# Add missing local analysis servers. Leave existing definitions and disabled
+# servers alone, including custom paths and options.
+set -eu
+umask 077
+samples=$HOME/zword/samples
+mkdir -p "$samples"
+servers=$(jq -cn --arg samples "$samples" '{
+    zword: {command: "/usr/local/bin/zword-mcp",
+            args: ["--store", "/tmp/zword-store", "--import-root", $samples, "--tools", "compact", "--jobs", "1"]},
+    rust_asc: {command: "/usr/local/bin/rust_ASC", args: ["mcp"]}
+}')
+
+add_json() (
+    file=$1
+    mkdir -p "$(dirname "$file")"
+    if [ -L "$file" ]; then file=$(readlink -f "$file"); fi
+    tmp=$(mktemp "$file.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    if [ -e "$file" ]; then
+        if jq -e '.mcpServers | has("zword") and has("rust_asc")' "$file" >/dev/null; then
+            exit 0
+        fi
+        jq -e --argjson defaults "$2" '.mcpServers = ($defaults + .mcpServers)' "$file" >"$tmp"
+    else
+        jq -n --argjson defaults "$2" '{mcpServers: $defaults}' >"$tmp"
+    fi
+    mv "$tmp" "$file"
+)
+
+# Codex stores each server in a TOML table. Append only missing tables so
+# comments, project trust settings and other server options are preserved.
+codex=${CODEX_HOME:-$HOME/.codex}/config.toml
+mkdir -p "$(dirname "$codex")"
+for name in zword rust_asc; do
+    if [ -f "$codex" ] && tr -d "[:blank:]\"'" < "$codex" |
+        grep -q -e "^\[mcp_servers\.$name]" -e "^\[mcp_servers\.$name\."; then
+        continue
+    fi
+    jq -nr --argjson servers "$servers" --arg name "$name" '
+        $servers[$name] | "\n[mcp_servers.\($name)]\ncommand = \(.command|tojson)\nargs = \(.args|tojson)"' >> "$codex"
+done
+add_json "${KIMI_CODE_HOME:-$HOME/.kimi-code}/mcp.json" "$servers"
+add_json "$HOME/.gemini/config/mcp_config.json" "$(printf '%s' "$servers" | jq 'map_values(.disabled = false)')"
+add_json "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" "$(printf '%s' "$servers" | jq 'map_values(.type = "stdio")')"

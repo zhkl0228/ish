@@ -2,7 +2,7 @@
 # Show install instructions on a new root and check installed tools against
 # the app's local versions. Login update preferences control iSH release checks.
 ish_install_hint=1
-for ish_install_cmd in python3 node kimi go java gcc clang redis-server mariadb gh shellcheck 7z svn thrift zword; do
+for ish_install_cmd in python3 node kimi go java gcc clang redis-server mariadb gh shellcheck 7z svn thrift zword rust_ASC; do
     if command -v "$ish_install_cmd" > /dev/null; then
         ish_install_hint=
         break
