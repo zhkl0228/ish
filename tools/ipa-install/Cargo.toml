@@ -21,7 +21,7 @@ memmap2 = "0.5.10"
 idevice = { git = "https://github.com/zhkl0228/idevice", rev = "8293a9b856320354f9f10ee5d01f728fdbeedab5", default-features = false, features = ["ring", "remote_pairing", "rsd", "tunnel_tcp_stack", "afc", "installation_proxy"] }
 plist = "1.8"
 # zhkl0228's fork of Impactor, its low-memory-signing branch: a binary mapped rather than read
-plume_core = { git = "https://github.com/zhkl0228/impactor", rev = "9b741169fe127a649a3bd73c9d5a368f02fb114d", features = ["tweaks"] }
+plume_core = { git = "https://github.com/zhkl0228/impactor", rev = "24429342de65e5cfe6f7d25126f5201e4d511167", features = ["tweaks"] }
 rpassword = "7"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 serde = { version = "1", features = ["derive"] }
@@ -34,7 +34,7 @@ zip = { version = "2.6", default-features = false, features = ["deflate"] }
 # plume_core's fork of apple-codesign, from the same fork of Impactor: a Mach-O signed without
 # holding it in memory (an app's 624 MB executable signs within the memory iSH has)
 [patch.crates-io]
-apple-codesign = { git = "https://github.com/zhkl0228/impactor", rev = "9b741169fe127a649a3bd73c9d5a368f02fb114d" }
+apple-codesign = { git = "https://github.com/zhkl0228/impactor", rev = "24429342de65e5cfe6f7d25126f5201e4d511167" }
 # The tunnel's TCP as idevice's workspace patches it, which a dependent does not inherit:
 # jktcp 0.1.8 with a sliding window (0.1.8 from crates.io waits for each segment's ACK),
 # its segments built with fewer copies

@@ -40,7 +40,7 @@ struct Cli {
 enum Command {
     /// Sign in to an Apple Account, and keep its session for signing
     Login {
-        /// The account's email (asked for when not given)
+        /// Apple Account email (press Enter at the prompt to reuse the last signed-in account)
         email: Option<String>,
         /// Its password (asked for, not echoed, when not given)
         #[arg(long)]

@@ -117,9 +117,18 @@ fn two_factor(request: TwoFactorRequest) -> Result<TwoFactorAction, String> {
 }
 
 pub async fn login(email: Option<String>, password: Option<String>) -> Result<()> {
-    let email = match email {
-        Some(email) => email,
-        None => read_line("Apple Account email: ")?,
+    let previous = load_session()?;
+    let email = match (email, &previous) {
+        (Some(email), _) => email,
+        (None, Some(session)) => {
+            let input = read_line(&format!("Apple Account email [{}]: ", session.email))?;
+            if input.is_empty() {
+                session.email.clone()
+            } else {
+                input
+            }
+        }
+        (None, None) => read_line("Apple Account email: ")?,
     };
     let password = match password {
         Some(password) => password,
@@ -136,7 +145,7 @@ pub async fn login(email: Option<String>, password: Option<String>) -> Result<()
         .await
         .context("Unable to open the developer session")?;
     // The team signed for last is kept when the account signs in again
-    let team = load_session()?
+    let team = previous
         .filter(|previous| previous.email == email)
         .and_then(|previous| previous.team);
     let session = Session {

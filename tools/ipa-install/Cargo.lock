@@ -183,7 +183,7 @@ dependencies = [
 [[package]]
 name = "apple-codesign"
 version = "0.29.0"
-source = "git+https://github.com/zhkl0228/impactor?rev=9b741169fe127a649a3bd73c9d5a368f02fb114d#9b741169fe127a649a3bd73c9d5a368f02fb114d"
+source = "git+https://github.com/zhkl0228/impactor?rev=24429342de65e5cfe6f7d25126f5201e4d511167#24429342de65e5cfe6f7d25126f5201e4d511167"
 dependencies = [
  "anyhow",
  "apple-bundles",
@@ -2686,7 +2686,7 @@ dependencies = [
 [[package]]
 name = "omnisette"
 version = "2.7.3"
-source = "git+https://github.com/zhkl0228/impactor?rev=9b741169fe127a649a3bd73c9d5a368f02fb114d#9b741169fe127a649a3bd73c9d5a368f02fb114d"
+source = "git+https://github.com/zhkl0228/impactor?rev=24429342de65e5cfe6f7d25126f5201e4d511167#24429342de65e5cfe6f7d25126f5201e4d511167"
 dependencies = [
  "android-loader",
  "anyhow",
@@ -3047,7 +3047,7 @@ dependencies = [
 [[package]]
 name = "plume_core"
 version = "2.7.3"
-source = "git+https://github.com/zhkl0228/impactor?rev=9b741169fe127a649a3bd73c9d5a368f02fb114d#9b741169fe127a649a3bd73c9d5a368f02fb114d"
+source = "git+https://github.com/zhkl0228/impactor?rev=24429342de65e5cfe6f7d25126f5201e4d511167#24429342de65e5cfe6f7d25126f5201e4d511167"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm",
