@@ -20,7 +20,7 @@ static const CGFloat kStripInset = 8;
 static const CGFloat kTabSpacing = 4;
 static const CGFloat kCapsuleInset = 5;
 // A tab's capsule is as wide as what it shows, within these
-static const CGFloat kMinTabWidth = 76;
+static const CGFloat kMinTabWidth = 44;
 static const CGFloat kMaxTabWidth = 220;
 // Inside a capsule: its ends, and the room between what it shows
 static const CGFloat kCapsulePadding = 12;
@@ -36,11 +36,8 @@ static UIFont *TabFont(void) {
     return [UIFontMetrics.defaultMetrics scaledFontForFont:[UIFont systemFontOfSize:14 weight:UIFontWeightMedium]];
 }
 
-// The icon of what runs in a tab: a symbol for the kind of program, the
-// shell's while it owns the terminal
-static NSString *SymbolForProgram(NSString *_Nullable program) {
-    if (program == nil)
-        return @"terminal";
+// A symbol for the foreground program. Plain shell tabs use just the title.
+static NSString *SymbolForProgram(NSString *program) {
     static NSDictionary<NSString *, NSString *> *symbols;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -122,6 +119,7 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
 
         _label = [UILabel new];
         _label.font = TabFont();
+        _label.textAlignment = NSTextAlignmentCenter;
         _label.adjustsFontForContentSizeCategory = YES;
         _label.lineBreakMode = NSLineBreakByTruncatingTail;
         [_label setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
@@ -531,8 +529,7 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
     [self applyColors];
     [self setNeedsLayout];
 
-    // Only pull the strip to the selected tab when the selection changed or a tab was added,
-    // so a title change does not yank the user away from the tabs they are browsing.
+    // A new selection or an added tab always reveals the selected tab.
     if (grew || ![selectedUUID isEqual:self.revealedUUID]) {
         self.revealedUUID = selectedUUID;
         [self scrollSelectedTabIntoView];
@@ -599,11 +596,14 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
 // symbol's own breathing (NSSymbolBreatheEffect) did not move on a phone
 // (846, 2026-11-27: six screenshots of it alike, a still star to the eye).
 - (void)updateIconOfItem:(TabItemView *)item program:(nullable NSString *)program {
+    BOOL working = item.agent == TerminalSessionAgentWorking;
     NSString *symbol = item.exited ? @"xmark.circle"
         : item.agentStopped ? @"checkmark.circle.fill"
-        : SymbolForProgram(program);
-    item.icon.image = [UIImage systemImageNamed:symbol];
-    if (item.agent == TerminalSessionAgentWorking) {
+        : working ? @"sparkles"
+        : program ? SymbolForProgram(program) : nil;
+    item.icon.image = symbol ? [UIImage systemImageNamed:symbol] : nil;
+    item.icon.hidden = symbol == nil;
+    if (working) {
         item.icon.alpha = 0;
         [item.spinner startAnimating];
     } else {
@@ -647,11 +647,14 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
     if (self.stripConstraints)
         [NSLayoutConstraint deactivateConstraints:self.stripConstraints];
     self.stripGuide = guide;
-    NSLayoutYAxisAnchor *bottom = guide == self.safeAreaLayoutGuide
-        ? self.scrollView.bottomAnchor : self.superview.safeAreaLayoutGuide.topAnchor;
+    // Center the shared row in the entire camera inset, keeping the terminal
+    // below it. Other devices place the tabs below the status bar as usual.
+    BOOL shared = guide != self.safeAreaLayoutGuide;
+    NSLayoutYAxisAnchor *bottom = shared ? self.superview.safeAreaLayoutGuide.topAnchor : self.scrollView.bottomAnchor;
     self.stripConstraints = @[
         [self.scrollView.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor],
-        [self.scrollView.topAnchor constraintEqualToAnchor:guide.topAnchor],
+        shared ? [self.scrollView.centerYAnchor constraintEqualToAnchor:self.centerYAnchor]
+               : [self.scrollView.topAnchor constraintEqualToAnchor:guide.topAnchor],
         [self.commandsButton.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor],
         [self.bottomAnchor constraintEqualToAnchor:bottom],
     ];
@@ -731,6 +734,12 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
     self.indicator.layer.cornerRadius = frame.size.height / 2;
     if (CGRectEqualToRect(self.indicator.frame, frame))
         return;
+    // Keep a fully visible selection in view as a job changes its title.
+    // Leave the strip alone if the user has scrolled away from that tab.
+    CGRect visible = self.scrollView.bounds;
+    if (!slide && !self.scrollView.tracking && !self.scrollView.decelerating &&
+        CGRectContainsRect(visible, self.indicator.frame) && !CGRectContainsRect(visible, frame))
+        [self scrollSelectedTabIntoView];
     if (slide) {
         [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0
                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction

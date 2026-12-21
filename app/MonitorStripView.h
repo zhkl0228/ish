@@ -64,6 +64,7 @@ extern const double kMonitorMemoryBrake;
 // Touches go through it to the terminal, whose tap on it is its activation
 // (TerminalView's marginTapped)
 @interface MonitorStripView : MonitorView
+@property (nonatomic, copy, nullable) void (^metersDidLayout)(CGSize size);
 @end
 
 NS_ASSUME_NONNULL_END

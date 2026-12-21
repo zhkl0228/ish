@@ -22,7 +22,7 @@ static const CGFloat kHandleSize = 44;
         _panelWidth = width;
         NSDictionary *position = [NSUserDefaults.standardUserDefaults dictionaryForKey:kPositionKey];
         _dockedLeft = [position[@"left"] boolValue];
-        _heightFraction = [position[@"height"] doubleValue];
+        _heightFraction = position ? [position[@"height"] doubleValue] : 0.5;
 
         _panel = [UIScrollView new];
         _panel.hidden = YES;
@@ -79,6 +79,13 @@ static const CGFloat kHandleSize = 44;
     return _dragging ? _dragCenter.x < CGRectGetMidX(self.bounds) : _dockedLeft;
 }
 
+- (void)setMeterSize:(CGSize)meterSize {
+    if (CGSizeEqualToSize(_meterSize, meterSize))
+        return;
+    _meterSize = meterSize;
+    [self setNeedsLayout];
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat width = CGRectGetWidth(self.bounds), height = CGRectGetHeight(self.bounds);
@@ -88,6 +95,10 @@ static const CGFloat kHandleSize = 44;
         x = MAX(0, MIN(travelX, _dragCenter.x - kHandleSize / 2));
         y = MAX(0, MIN(travelY, _dragCenter.y - kHandleSize / 2));
     }
+    // Keep the chosen height through drag and snap. Inset only the part of
+    // the right edge occupied by the meters, leaving the rest available.
+    if (_meterSize.width > 0 && y < _meterSize.height + 4)
+        x = MIN(x, MAX(0, travelX - _meterSize.width - 4));
     _handle.frame = CGRectMake(x, y, kHandleSize, kHandleSize);
     if (!self.expanded)
         return;

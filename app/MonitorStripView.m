@@ -194,7 +194,9 @@ NSString *MonitorDetailsHint(void) {
 
 @end
 
-@implementation MonitorStripView
+@implementation MonitorStripView {
+    UIStackView *_meters;
+}
 
 - (instancetype)initWithSampler:(MonitorSampler *)sampler {
     if (self = [super initWithSampler:sampler]) {
@@ -204,7 +206,7 @@ NSString *MonitorDetailsHint(void) {
         self.accessibilityTraits = UIAccessibilityTraitButton | UIAccessibilityTraitUpdatesFrequently;
         self.accessibilityHint = MonitorDetailsHint();
 
-        UIStackView *stack = [UIStackView new];
+        UIStackView *stack = _meters = [UIStackView new];
         stack.axis = UILayoutConstraintAxisVertical;
         stack.alignment = UIStackViewAlignmentCenter;
         stack.spacing = 3;
@@ -239,6 +241,13 @@ NSString *MonitorDetailsHint(void) {
         [self applyColors];
     }
     return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    // Only the top of the full-height tap target contains visible meters.
+    if (self.metersDidLayout)
+        self.metersDidLayout(CGSizeMake(CGRectGetWidth(self.bounds), CGRectGetMaxY(_meters.frame)));
 }
 
 - (UIImageView *)addIcon:(NSString *)symbol to:(UIStackView *)stack {

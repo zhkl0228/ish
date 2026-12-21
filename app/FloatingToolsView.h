@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly) UIStackView *contentStack;
 @property (nonatomic, getter=isExpanded) BOOL expanded;
 @property (readonly) BOOL onLeft;
+// Space occupied by the meters in the upper right of the terminal.
+@property (nonatomic) CGSize meterSize;
 @property (nonatomic, copy) void (^didToggle)(void);
 @property (nonatomic, copy) void (^didMoveTools)(void);
 @end

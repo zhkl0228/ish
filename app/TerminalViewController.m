@@ -1768,6 +1768,9 @@ static const CGFloat kColumnKeysBottom = 24;
         [floating.topAnchor constraintEqualToAnchor:self.termView.topAnchor constant:4],
         [floating.bottomAnchor constraintEqualToAnchor:self.termView.bottomAnchor constant:-4],
     ]];
+    self.monitorStrip.metersDidLayout = ^(CGSize size) {
+        weakSelf.floatingTools.meterSize = size;
+    };
     floating.didToggle = ^{
         [weakSelf updateMonitorColumn];
         [weakSelf updateColumnProfile];
@@ -2443,10 +2446,9 @@ static NSString *ShellQuoted(NSString *string) {
     tools.hidden = !floating;
     tools.expanded = NO;
     self.padShown = NO;
-    self.monitorColumn.floating = floating;
     if (floating) {
         [NSLayoutConstraint deactivateConstraints:self.nativeColumnConstraints];
-        [tools.contentStack addArrangedSubview:self.monitorColumn];
+        [self.monitorColumn removeFromSuperview];
         [tools.contentStack addArrangedSubview:self.columnKeysGlass];
     } else {
         [self.view insertSubview:self.monitorColumn belowSubview:tools];
@@ -2467,7 +2469,9 @@ static NSString *ShellQuoted(NSString *string) {
     BOOL nativeColumn = !self.hasHinge && insets.right >= 44 && insets.left < insets.right / 2;
     BOOL floating = !nativeColumn && !self.termView.softwareKeyboardVisible && !self.keyboardUp;
     [self useFloatingTools:floating];
-    BOOL column = UserPreferences.shared.showMeters && (nativeColumn || (floating && self.floatingTools.expanded));
+    // Opening shortcuts must not change the terminal width or move its meters.
+    BOOL meters = UserPreferences.shared.showMeters;
+    BOOL column = meters && nativeColumn;
 
     UIStatusBarManager *statusBar = view.window.windowScene.statusBarManager;
     BOOL statusHidden = statusBar == nil || statusBar.statusBarHidden;
@@ -2515,7 +2519,7 @@ static NSString *ShellQuoted(NSString *string) {
 
     NSString *placement = floating ? @"floating handle" : @"none";
     if (column)
-        placement = floating ? @"floating" : [NSString stringWithFormat:@"from %.0f", top];
+        placement = [NSString stringWithFormat:@"from %.0f", top];
     NSString *layout = [NSString stringWithFormat:@"%@%@; safe area insets %@, view %@, status bar %@",
                         placement, nativeColumn ? [NSString stringWithFormat:@" (%@)", [by componentsJoinedByString:@"; "]] : @"",
                         NSStringFromUIEdgeInsets(insets), NSStringFromCGSize(size),
@@ -2532,13 +2536,16 @@ static NSString *ShellQuoted(NSString *string) {
 
     if (self.monitorColumn.hidden != !column)
         self.monitorColumn.hidden = !column;
-    // The strip in the terminal's margin only where the column is not: beside
-    // it, its CPU, memory and heat were the column's again
-    UIView *margin = UserPreferences.shared.showMeters && !column ? self.monitorStrip : nil;
-    if (self.termView.marginView != margin)
+    UIView *margin = meters && !column ? self.monitorStrip : nil;
+    if (self.termView.marginView != margin) {
         self.termView.marginView = margin;
+        if (margin)
+            [margin setNeedsLayout];
+        else
+            self.floatingTools.meterSize = CGSizeZero;
+    }
     // before the keys, which go by it
-    if (nativeColumn && column && self.monitorColumnTop.constant != top)
+    if (column && self.monitorColumnTop.constant != top)
         self.monitorColumnTop.constant = top;
     [self updateColumnKeys];
 }
