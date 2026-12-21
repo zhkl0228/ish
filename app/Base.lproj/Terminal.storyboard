@@ -43,7 +43,6 @@
                         <outlet property="bar" destination="4pc-Ei-ihz" id="iy4-s8-7yt"/>
                         <outlet property="barButtonWidth" destination="1Ax-5U-2CI" id="Wlc-g8-GEs"/>
                         <outlet property="barHeight" destination="3cy-zm-9Qp" id="OcF-FY-cym"/>
-                        <outlet property="barTrailing" destination="RAD-x5-aAI" id="bTr-Ou-k01"/>
                         <outlet property="barView" destination="GyN-ob-WFz" id="lVV-s6-cQt"/>
                         <outlet property="bottomConstraint" destination="TjH-PI-NBO" id="ZSq-o1-EC4"/>
                         <outlet property="controlKey" destination="W9v-cj-FWz" id="c9i-VC-j7f"/>
@@ -52,6 +51,8 @@
                         <outlet property="tabKey" destination="cJt-oG-BnW" id="YaE-o4-lKm"/>
                         <outlet property="termView" destination="FQi-r8-odu" id="QIa-yI-fmG"/>
                         <outlet property="termTop" destination="WI3-Ir-VlB" id="TtC-0p-Nav"/>
+                        <outletCollection property="barSafeEdges" destination="Ha9-7V-oYm" id="bLe-Ou-k01"/>
+                        <outletCollection property="barSafeEdges" destination="RAD-x5-aAI" id="bTr-Ou-k01"/>
                         <outletCollection property="barButtons" destination="cJt-oG-BnW" id="Yjx-uz-RbI"/>
                         <outletCollection property="barButtons" destination="W9v-cj-FWz" id="OFf-FH-2Xy"/>
                         <outletCollection property="barButtons" destination="IPm-l0-f25" id="dHH-gh-Tzq"/>

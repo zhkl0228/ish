@@ -123,12 +123,10 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 @property (weak, nonatomic) IBOutlet UIStackView *bar;
 @property (weak, nonatomic) IBOutlet NSLayoutConstraint *barButtonWidth;
 @property (weak, nonatomic) IBOutlet NSLayoutConstraint *barHeight;
-// The bar's right end: at the safe area's (barTrailing, the storyboard's), or,
-// with the column there and the keyboard up, under the column at the window's
-// edge, as the keyboard is (barUnderColumn: updateColumnKeys). Strong: one of
-// the two is inactive, and its view does not hold it then.
-@property (strong, nonatomic) IBOutlet NSLayoutConstraint *barTrailing;
-@property (nonatomic) NSLayoutConstraint *barUnderColumn;
+// The accessory window can keep a side inset on either edge even when
+// the terminal uses horizontal bars. Match the docked keyboard's width.
+@property (strong, nonatomic) IBOutletCollection(NSLayoutConstraint) NSArray<NSLayoutConstraint *> *barSafeEdges;
+@property NSArray<NSLayoutConstraint *> *barFullEdges;
 
 // The paste key (pasteKey:; held, the clipboard)
 @property (weak, nonatomic) IBOutlet BarButton *pasteButton;
@@ -163,6 +161,7 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // indicator (aboveKeys: applyBottomPad)
 @property NSLayoutConstraint *monitorColumnTop;
 @property FloatingToolsView *floatingTools;
+@property BOOL hasHinge;
 @property NSArray<NSLayoutConstraint *> *nativeColumnConstraints;
 // Keys in the column, right under its meters, while it is shown
 // (updateColumnKeys, addColumnKeys): with the keyboard down, what a program's
@@ -471,6 +470,23 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
     self.monitorColumnTop = [column.topAnchor constraintEqualToAnchor:self.view.topAnchor];
     [self addColumnKeys];
     __weak typeof(self) weakSelf = self;
+#if defined(__IPHONE_27_1)
+    if (@available(iOS 27.1, *)) {
+        // A hinge identifies a folding phone even when the inner display
+        // is in portrait. We only need the initial state, never its angle.
+        UIHingeInteraction *hinge = [[UIHingeInteraction alloc] initWithUpdateHandler:
+            ^(UIHingeInteraction *interaction, UIHingeInteractionUpdate *update) {
+                if (!update.hinge)
+                    return;
+                interaction.enabled = NO;
+                weakSelf.hasHinge = YES;
+                [UserPreferences.shared useFoldableStatusBarDefault];
+                [weakSelf setNeedsStatusBarAppearanceUpdate];
+                [weakSelf.view setNeedsUpdateConstraints];
+            }];
+        [self.view addInteraction:hinge];
+    }
+#endif
     self.termView.keyboardTapMode = ^TerminalKeyboardTapMode(BOOL mouseCaptured) {
         TerminalViewController *controller = weakSelf;
         ColumnKeyProfile profile = [controller programProfileForPrograms:controller.selectedSession.foregroundJobPrograms];
@@ -545,7 +561,11 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
         key.layer.cornerRadius = kBarKeyRadius;
         key.layer.cornerCurve = kCACornerCurveContinuous;
     }
-    self.barUnderColumn = [self.bar.trailingAnchor constraintEqualToAnchor:self.barView.trailingAnchor];
+    self.bar.insetsLayoutMarginsFromSafeArea = NO;
+    self.barFullEdges = @[
+        [self.bar.leadingAnchor constraintEqualToAnchor:self.barView.leadingAnchor],
+        [self.bar.trailingAnchor constraintEqualToAnchor:self.barView.trailingAnchor],
+    ];
     CGFloat keyFontSize = phone ? 18 : 21;
 
     // A key is 39 points wide on a 320-point screen: a name shrinks to fit.
@@ -1116,6 +1136,14 @@ static NSURL *SavedTabsDirectory(void) {
     return UserPreferences.shared.statusBarStyle;
 }
 
+#if defined(__IPHONE_27_1)
+// Keep the status area horizontal so the terminal gets the full width
+// with either keyboard state and with the status bar shown or hidden.
+- (UIVerticalBarBehavior)preferredVerticalBarBehavior API_AVAILABLE(ios(27.1)) {
+    return UIVerticalBarBehaviorDisabled;
+}
+#endif
+
 - (BOOL)prefersStatusBarHidden {
     return UserPreferences.shared.hideStatusBar;
 }
@@ -1287,6 +1315,7 @@ static const char *SceneActivationStateName(UISceneActivationState state) {
 // A rotation, or the phone folded or unfolded, changes the home indicator's room
 - (void)viewSafeAreaInsetsDidChange {
     [super viewSafeAreaInsetsDidChange];
+    [self.tabBar setNeedsUpdateConstraints];
     [self applyBottomPad];
     [self updateMonitorColumn];
 }
@@ -1380,8 +1409,8 @@ static const char *SceneActivationStateName(UISceneActivationState state) {
     NSUInteger views = self.bar.arrangedSubviews.count;
     NSUInteger keys = views - 1;
     UIEdgeInsets insets = self.barView.safeAreaInsets;
-    if (self.barUnderColumn.active)
-        insets.right = 0; // the column's, the bar under it (updateColumnKeys)
+    if (self.barFullEdges.firstObject.active)
+        insets.left = insets.right = 0;
     CGFloat width = UIEdgeInsetsInsetRect(self.barView.bounds, insets).size.width -
                     self.bar.directionalLayoutMargins.leading - self.bar.directionalLayoutMargins.trailing;
     CGFloat fit = (width - self.bar.spacing * (views - 1)) / keys;
@@ -1762,7 +1791,12 @@ static const CGFloat kColumnKeysBottom = 24;
     // back in front, at times the status bar's region 264 or 217 points, then
     // 174 unsaid, and the meters as far under it till the keyboard moved; at
     // times 174 at once)
-    NSTimer *meters = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *_) {
+    NSTimer *meters = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+        // Floating tools have no fixed column to reposition.
+        if (!weakSelf || weakSelf.hasHinge) {
+            [timer invalidate];
+            return;
+        }
         if (weakSelf.view.window.windowScene.activationState == UISceneActivationStateForegroundActive)
             [weakSelf updateMonitorColumn];
     }];
@@ -2010,20 +2044,12 @@ static const CGFloat kColumnKeysBottom = 24;
         self.columnKeysGlass.hidden = glassHidden;
     if (floating && self.floatingTools.expanded)
         [self.floatingTools setNeedsLayout];
-    // The bar, the keyboard up, as wide as the keyboard under it, the column's
-    // room under its meters and keys empty there: its ten keys, kBarKeyGap
-    // apart, about as wide as the keyboard's ten letters and over them, where
-    // to the column's left they were some 80% of them. With the keyboard down
-    // the column's keys' room is at the bottom (columnKeysAtBottom), where the
-    // bar of an external keyboard's is: the bar keeps to the safe area.
-    // Narrower or wider, the bar's keys are sized again (resizeBar, from
-    // BarView's layoutSubviews).
-    BOOL underColumn = !floating && shown && up;
-    if (self.barUnderColumn.active != underColumn) {
-        NSLayoutConstraint *barOn = underColumn ? self.barUnderColumn : self.barTrailing;
-        NSLayoutConstraint *barOff = underColumn ? self.barTrailing : self.barUnderColumn;
-        barOff.active = NO;
-        barOn.active = YES;
+    // The software keyboard spans the window below the system indicators.
+    // With a hardware keyboard keep the accessory inside its safe area.
+    BOOL fullWidth = up && (self.hasHinge || (!floating && shown));
+    if (self.barFullEdges.firstObject.active != fullWidth) {
+        [NSLayoutConstraint deactivateConstraints:fullWidth ? self.barSafeEdges : self.barFullEdges];
+        [NSLayoutConstraint activateConstraints:fullWidth ? self.barFullEdges : self.barSafeEdges];
         [self.barView setNeedsLayout];
     }
     // Hidden, its room at the bottom still (a place of its own). Only what changes, as
@@ -2429,37 +2455,16 @@ static NSString *ShellQuoted(NSString *string) {
     }
 }
 
-// A phone that folds has the window leave a column right of the terminal for
-// its status bar, folded or not, its room under the status bar empty: the
-// safe area's right inset, wide, with little or none on the left (a phone on
-// its side leaves the same room on both sides, round its camera). The meters
-// there go right under what the system has in the column (its camera, the
-// status bar's time, Wi-Fi and battery, and the indicators it shows then), as
-// UIKit says where that ends (iOS 27.1): the occlusion regions at the column's
-// top (reservedRegionsOfKind:), and where a bar on the right edge as wide as
-// the column begins (layoutRegionForBarOnEdge:extent:), the lowest of them,
-// and 8 points under the status bar's frame where that is the column's. The
-// regions' frames have their margins in them: 8 more under them were 31
-// points under the status bar's dots folded (the column's region {{382, 0},
-// {84, 174}}, the dots ending at 151, the bar's insets' top 174 too). Not
-// under the dots: the room under them is the indicators' the status bar shows
-// there, which a status bar end measured from its screenshots (151 points
-// folded) had the meters cover. The status bar's frame alone says nothing: it
-// is the window's top, 2 points high, on that phone. With the status bar
-// hidden, or nothing said of where it ends, 8 points under the tab bar. Each
-// layout goes to the kernel log (dmesg), and the last is kept for
-// /proc/ish/defaults/meters_column, with all it was laid out by, to place them
-// by on the phone. Called as the safe area, the traits and the status bar
-// change, from updateViewConstraints, where UIKit notes the reserved regions
-// read and updates the constraints again as they change (an indicator come or
-// gone), and once a second in front, for a change it does not tell (the
-// Dynamic Island giving up the app's Live Activity); never from a layout
-// pass: a change it made laid out again, which called it again.
+// Folding phones use the terminal's full width and the same floating
+// tools as an iPad. Only use a fixed column when the window actually
+// leaves a wide asymmetric gutter. Position that column below the system
+// indicators, including any occlusion reported beyond the status bar.
+// Run during constraint updates, never from a layout pass.
 - (void)updateMonitorColumn {
     UIView *view = self.view;
     UIEdgeInsets insets = view.safeAreaInsets;
     CGSize size = view.bounds.size;
-    BOOL nativeColumn = insets.right >= 44 && insets.left < insets.right / 2;
+    BOOL nativeColumn = !self.hasHinge && insets.right >= 44 && insets.left < insets.right / 2;
     BOOL floating = !nativeColumn && !self.termView.softwareKeyboardVisible && !self.keyboardUp;
     [self useFloatingTools:floating];
     BOOL column = UserPreferences.shared.showMeters && (nativeColumn || (floating && self.floatingTools.expanded));
@@ -2473,7 +2478,7 @@ static NSString *ShellQuoted(NSString *string) {
     // where the meters begin
     CGFloat top = 0;
     NSMutableArray<NSString *> *by = [NSMutableArray array];
-    if (!statusHidden) {
+    if (nativeColumn && !statusHidden) {
         if (statusInColumn) {
             top = CGRectGetMaxY(status) + 8;
             [by addObject:[NSString stringWithFormat:@"the status bar's frame, to %.0f", CGRectGetMaxY(status)]];
@@ -2502,18 +2507,17 @@ static NSString *ShellQuoted(NSString *string) {
         }
 #endif
     }
-    if (top == 0) {
+    if (nativeColumn && top == 0) {
         top = MAX(insets.top, CGRectGetMaxY(self.tabBar.frame)) + 8;
         [by addObject:statusHidden ? @"the status bar hidden: under the tab bar"
                                    : @"nothing said of where the status bar ends: under the tab bar"];
     }
 
-    NSString *placement = @"none";
+    NSString *placement = floating ? @"floating handle" : @"none";
     if (column)
         placement = floating ? @"floating" : [NSString stringWithFormat:@"from %.0f", top];
-    NSString *layout = [NSString stringWithFormat:@"%@ (%@); safe area insets %@, view %@, status bar %@",
-                        placement,
-                        [by componentsJoinedByString:@"; "],
+    NSString *layout = [NSString stringWithFormat:@"%@%@; safe area insets %@, view %@, status bar %@",
+                        placement, nativeColumn ? [NSString stringWithFormat:@" (%@)", [by componentsJoinedByString:@"; "]] : @"",
                         NSStringFromUIEdgeInsets(insets), NSStringFromCGSize(size),
                         statusHidden ? @"hidden" : NSStringFromCGRect(status)];
     if (![layout isEqualToString:self.monitorColumnLayout]) {

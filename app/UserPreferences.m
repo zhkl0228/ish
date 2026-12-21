@@ -592,6 +592,11 @@ bool remove_user_default_impl(const char *name) {
 }
 
 // MARK: hideStatusBar
+- (void)useFoldableStatusBarDefault {
+    // Registration never replaces a choice made in Settings or the View menu.
+    [_defaults registerDefaults:@{kPreferenceHideStatusBarKey: @YES}];
+}
+
 - (BOOL)hideStatusBar {
     return [_defaults boolForKey:kPreferenceHideStatusBarKey];
 }

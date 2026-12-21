@@ -249,6 +249,8 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
 @property UIView *commandsBadge;
 @property UIView *bottomRule;
 @property NSLayoutConstraint *heightConstraint;
+@property NSArray<NSLayoutConstraint *> *stripConstraints;
+@property UILayoutGuide *stripGuide;
 @property BOOL hardwareKeyboard;
 @property UIColor *foreground;
 @property UIColor *background;
@@ -329,6 +331,7 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
         [_commandsButton addSubview:_commandsBadge];
 
         _scrollView = [TabScrollView new];
+        _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
         _scrollView.showsHorizontalScrollIndicator = NO;
         _scrollView.showsVerticalScrollIndicator = NO;
         _scrollView.alwaysBounceVertical = NO;
@@ -359,8 +362,8 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
 
         UILayoutGuide *content = _scrollView.contentLayoutGuide;
         UILayoutGuide *frameGuide = _scrollView.frameLayoutGuide;
-        // The strip color extends under the status bar; the controls sit below the safe area.
         _heightConstraint = [_scrollView.heightAnchor constraintEqualToConstant:kMinStripHeight];
+        [self alignStripToGuide:self.safeAreaLayoutGuide];
         [NSLayoutConstraint activateConstraints:@[
             _heightConstraint,
 
@@ -369,19 +372,15 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
             [_bottomRule.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
             [_bottomRule.heightAnchor constraintEqualToConstant:1 / UIScreen.mainScreen.scale],
 
-            [_scrollView.leadingAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.leadingAnchor],
-            [_scrollView.topAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.topAnchor],
-            [_scrollView.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
             [_scrollView.trailingAnchor constraintEqualToAnchor:_addTabButton.leadingAnchor],
 
             [_addTabButton.trailingAnchor constraintEqualToAnchor:_commandsButton.leadingAnchor],
             [_addTabButton.topAnchor constraintEqualToAnchor:_scrollView.topAnchor],
-            [_addTabButton.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+            [_addTabButton.bottomAnchor constraintEqualToAnchor:_scrollView.bottomAnchor],
             [_addTabButton.widthAnchor constraintEqualToConstant:kSlotWidth],
 
-            [_commandsButton.trailingAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.trailingAnchor],
             [_commandsButton.topAnchor constraintEqualToAnchor:_scrollView.topAnchor],
-            [_commandsButton.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+            [_commandsButton.bottomAnchor constraintEqualToAnchor:_scrollView.bottomAnchor],
             [_commandsButton.widthAnchor constraintEqualToConstant:kSlotWidth],
             [_commandsBadge.widthAnchor constraintEqualToConstant:8],
             [_commandsBadge.heightAnchor constraintEqualToConstant:8],
@@ -490,7 +489,16 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
             [existing removeObjectForKey:session.uuid];
         else
             item = [self makeItemForSession:session];
+        BOOL added = item.superview == nil;
         [self.stack addArrangedSubview:item];
+        if (added) {
+            // Truncate a long title inside the viewport when the Dynamic
+            // Island narrows the strip. Keep the tab's icon and both ends.
+            NSLayoutConstraint *fits = [item.widthAnchor constraintLessThanOrEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor
+                                                                                 constant:kTabSpacing - 2 * kStripInset];
+            fits.priority = UILayoutPriorityDefaultHigh;
+            fits.active = YES;
+        }
         [items addObject:item];
     }
     for (TabItemView *gone in existing.allValues)
@@ -633,9 +641,50 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
 
 #pragma mark Layout
 
+- (void)alignStripToGuide:(UILayoutGuide *)guide {
+    if (self.stripGuide == guide)
+        return;
+    if (self.stripConstraints)
+        [NSLayoutConstraint deactivateConstraints:self.stripConstraints];
+    self.stripGuide = guide;
+    NSLayoutYAxisAnchor *bottom = guide == self.safeAreaLayoutGuide
+        ? self.scrollView.bottomAnchor : self.superview.safeAreaLayoutGuide.topAnchor;
+    self.stripConstraints = @[
+        [self.scrollView.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor],
+        [self.scrollView.topAnchor constraintEqualToAnchor:guide.topAnchor],
+        [self.commandsButton.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor],
+        [self.bottomAnchor constraintEqualToAnchor:bottom],
+    ];
+    [NSLayoutConstraint activateConstraints:self.stripConstraints];
+}
+
+- (void)updateConstraints {
+#if defined(__IPHONE_27_1)
+    if (@available(iOS 27.1, *)) {
+        // Read the scene's edge: the terminal has opted out of vertical
+        // bars, so its own trait has already become unspecified.
+        UIView *host = self.superview;
+        UILayoutGuide *guide = self.safeAreaLayoutGuide;
+        if (self.window.windowScene.traitCollection.verticalBarEdge != UIVerticalBarEdgeUnspecified) {
+            CGFloat height = self.heightConstraint.constant;
+            UIViewLayoutRegion *bar = [UIViewLayoutRegion layoutRegionForBarOnEdge:UIRectEdgeTop extent:height];
+            UIEdgeInsets insets = [host edgeInsetsForLayoutRegion:bar];
+            CGFloat width = CGRectGetWidth(host.bounds) - insets.left - insets.right;
+            // Share the camera row only if both buttons and a tab fit.
+            if (insets.top + height <= host.safeAreaInsets.top &&
+                width >= 2 * kSlotWidth + kMinTabWidth + 2 * kStripInset)
+                guide = [host layoutGuideForLayoutRegion:bar];
+        }
+        [self alignStripToGuide:guide];
+    }
+#endif
+    [super updateConstraints];
+}
+
 - (void)updateMetrics {
     UIFont *font = TabFont();
     self.heightConstraint.constant = MAX(kMinStripHeight, ceil(font.lineHeight) + 2 * kCapsuleInset + 16);
+    [self setNeedsUpdateConstraints];
     for (TabItemView *item in self.stack.arrangedSubviews) {
         item.label.font = font;
         item.hintLabel.font = font;
@@ -650,7 +699,7 @@ static NSString *SymbolForProgram(NSString *_Nullable program) {
     [self placeIndicator];
     self.layingOut = NO;
     // A narrower window can push the selected tab out of view; bring it back.
-    CGFloat width = self.bounds.size.width;
+    CGFloat width = self.scrollView.bounds.size.width;
     if (width != self.lastLayoutWidth) {
         self.lastLayoutWidth = width;
         [self scrollSelectedTabIntoView];

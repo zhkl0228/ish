@@ -54,6 +54,7 @@ extern const int kDefaultFontSize;
 @property BOOL hideExtraKeysWithExternalKeyboard;
 @property BOOL overrideControlSpace;
 @property BOOL hideStatusBar;
+- (void)useFoldableStatusBarDefault;
 // The meters right of the terminal's last column (MonitorStripView)
 @property BOOL showMeters;
 // The column's two middle keys for the program in the foreground: vi's : and
