@@ -21,6 +21,20 @@ for user in /root /home/user; do
     git -C "$user/.codex/.tmp" init -q
     truncate -s 1M "$user/.cache/test" "$user/.codex/.tmp/test"
     echo keep > "$user/.codex/config.toml"
+    for skip in .gradle/caches .gradle/wrapper/dists .codex/packages/app-server-daemon .codex/plugins/cache; do
+        mkdir -p "$user/$skip"
+        git -C "$user/$skip" init -q
+        truncate -s 1M "$user/$skip/download"
+    done
+    logdb="$user/.codex/logs_2.sqlite"
+    truncate -s 1M "$logdb" "$logdb-wal" "$logdb-shm"
+    echo plugin > "$user/.codex/plugins/settings"
+    echo history > "$user/.codex/thread_history_1.sqlite"
+    echo settings > "$user/.gradle/gradle.properties"
+    mkdir -p "$user/archive.ipa"
+    echo keep > "$user/archive.ipa/notes"
+    truncate -s 1M "$user/skip.ipa" "$user/archive.ipa/An App.IpA"
+    echo keep > "$user/keep.ipa.txt"
 done
 echo config > /root/.m2/settings.xml
 echo user-config > /home/user/.m2/settings.xml
@@ -46,6 +60,13 @@ grep -q 'Verifying  100%' /tmp/verify.log
 tar -tzf "$file" > /tmp/list
 if grep -E '^(tmp|opt|root/multi/module/target|root/Documents|root/\.m2/repository|home/user/\.m2/repository)(/|$)' /tmp/list; then exit 1; fi
 if grep -E '^(root|home/user)/(\.cache|\.codex/\.tmp)(/|$)' /tmp/list; then exit 1; fi
+if grep -E '^(root|home/user)/(\.gradle/(caches|wrapper/dists)|\.codex/packages/app-server-daemon)(/|$)' /tmp/list; then exit 1; fi
+if grep -E '^(root|home/user)/\.codex/(plugins/cache(/|$)|logs_2\.sqlite(-wal|-shm)?$)' /tmp/list; then exit 1; fi
+if grep -i '\.ipa$' /tmp/list; then exit 1; fi
+for user in /root /home/user; do
+    rm "$user/.codex/plugins/settings" "$user/.codex/thread_history_1.sqlite"
+    rm "$user/.gradle/gradle.properties" "$user/archive.ipa/notes" "$user/keep.ipa.txt"
+done
 rm /root/.codex/config.toml /home/user/.codex/config.toml
 rm /root/.m2/settings.xml /home/user/.m2/settings.xml /root/project/.m2/repository/keep.jar
 rm /root/zword/samples/sample /root/project/target/keep
@@ -79,6 +100,13 @@ test "$(cat /root/project/.m2/repository/keep.jar)" = project
 test "$(cat /root/extra)" = later
 test "$(cat /root/Documents/shared)" = skip
 test -f /root/project/target/keep
+for user in /root /home/user; do
+    test "$(cat "$user/.codex/plugins/settings")" = plugin
+    test "$(cat "$user/.codex/thread_history_1.sqlite")" = history
+    test "$(cat "$user/.gradle/gradle.properties")" = settings
+    test "$(cat "$user/archive.ipa/notes")" = keep
+    test "$(cat "$user/keep.ipa.txt")" = keep
+done
 echo "Home backup round trip passed"
 GUEST
 

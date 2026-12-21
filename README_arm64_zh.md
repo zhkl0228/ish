@@ -211,9 +211,11 @@ fakefs_bind_mount("/host/path/to/data", "/mnt/data", /*read_only=*/true);
   `ish-install -u` 也会将已安装的 Zword 升级到随 App 验证过的版本。登录时只比较本地版本。
 - **手动换机备份**。先暂停向主目录写入的程序，再运行 `ish-backup`。它会生成一个未加密的
   `/root/Documents/iSH-Backups/ish-home-*.tar.gz`，包含 `/root` 和 `/home` 下的项目、
-  隐藏配置和密钥。跳过各用户主目录下的 `.cache`、`.codex/.tmp`、Maven 本地仓库
-  `.m2/repository` 和有 `pom.xml` 的模块下的
-  `target` 目录，保留 `~/.m2/settings.xml`。Git 跟踪的文件仍可从远端取回。
+  隐藏配置和密钥。跳过所有 `.ipa` 文件（扩展名不区分大小写）和有 `pom.xml` 的模块下的
+  `target` 目录。每个用户主目录下还会跳过 `.cache`、`.m2/repository`、`.gradle/caches`、
+  `.gradle/wrapper/dists`。在 `.codex` 下跳过 `.tmp`、`packages/app-server-daemon`、
+  `plugins/cache` 和运行日志库 `logs_2.sqlite` 及其 `-wal`、`-shm` 文件。
+  保留 Maven 和 Gradle 配置、插件配置、AI 会话和历史记录。Git 跟踪的文件仍可从远端取回。
   **Git 项目只备份配置信息**，包括仓库配置、当前分支、提交号和已初始化的子模块清单。
   不保存源码、对象库、其他本地分支和仅本地标签。项目和子模块中未跟踪的文件（包括
   被忽略的文件，例如 `.env`）不阻塞备份，也不会随备份恢复。

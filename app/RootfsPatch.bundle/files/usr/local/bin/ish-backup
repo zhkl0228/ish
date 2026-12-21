@@ -16,7 +16,9 @@ usage() {
     echo "Excludes /root/Documents, other mounts, /tmp and the system. Includes secrets."
     echo "Git projects: current pushed branch and config only. Untracked and ignored files are omitted."
     echo "Restore requires remote access. Maven target directories are skipped."
-    echo "Skips .cache, .codex/.tmp and .m2/repository in each home. Keeps Maven settings."
+    echo "Skips .cache, .m2/repository, .gradle/caches and .gradle/wrapper/dists in each home."
+    echo "Also skips .codex/.tmp, .codex/packages/app-server-daemon and all .ipa files (any case)."
+    echo "Skips Codex plugin cache and runtime logs. Keeps settings, sessions and history."
 }
 
 # iSH mounts can have the same device number as the root. Do not rely on
@@ -31,11 +33,17 @@ home_files() (
             /root/*|/home/*) set -- "$@" "${mount#/}" ;;
         esac
     done < /proc/mounts
-    # Only skip per-user caches in new backups. Older archives can still restore them.
+    # Apply exclusions only when creating a backup. Restore older archives in full.
     if [ "$mode" != restore ]; then
         for user in root home/*; do
             [ -d "$user" ] || continue
-            set -- "$@" "$user/.cache" "$user/.codex/.tmp" "$user/.m2/repository"
+            set -- "$@" "$user/.cache" "$user/.m2/repository" \
+                "$user/.gradle/caches" "$user/.gradle/wrapper/dists" \
+                "$user/.codex/.tmp" "$user/.codex/packages/app-server-daemon" \
+                "$user/.codex/plugins/cache"
+            # Exclude only the log database and its SQLite sidecars.
+            logdb="$user/.codex/logs_2.sqlite"
+            set -- "$@" "$logdb" "$logdb-wal" "$logdb-shm"
         done
     fi
 
@@ -54,8 +62,9 @@ home_files() (
         fi
     done
     if [ "$mode" = discover ]; then
-        find root home -xdev "$@" \( -name .git -prune -o \
-            -name target -type d -exec test -f '{}/../pom.xml' \; -prune \) -print0
+        find root home -xdev "$@" -name .git -prune -print0 -o \
+            \( -name target -type d -exec test -f '{}/../pom.xml' \; -prune -o \
+               -iname '*.ipa' -type f \) -fprint0 "$work/skip"
     elif [ "$mode" = scan ]; then
         find root home -xdev "$@" -printf '%y %s %n %D:%i %p\0'
     else
@@ -138,17 +147,13 @@ progress() {
 
 # Discover before creating the archive so every problem is reported together.
 prepare_projects() {
-    echo "Checking Git projects and Maven build directories ..." >&2
+    echo "Checking Git projects, Maven build directories and IPA files ..." >&2
     home_files discover > "$work/projects"
-    : > "$work/skip"
     count=0
     failed=0
     : > "$work/blocked"
     # shellcheck disable=SC3045
     while IFS= read -r -d '' path; do
-        case "$path" in
-            */target) printf '%s\0' "$path" >> "$work/skip"; continue ;;
-        esac
         repo=$(dirname "$path")
         if [ -f "/$path" ]; then
             # Initialized submodules are checked through their superproject.

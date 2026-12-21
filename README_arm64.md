@@ -228,9 +228,13 @@ Enables AI agents to share files between the host app and the Linux guest withou
   plus six random characters. Backup scans file sizes first, then shows estimated progress,
   bytes processed, speed and compressed size. It reaches 100% once the file is saved.
   Verification and restoration each show the percentage of compressed bytes read and the read speed.
-  The archive includes projects, hidden files and keys under `/root` and `/home`. It skips each
-  user's `~/.cache`, `~/.codex/.tmp`, `~/.m2/repository` and `target` directories beside a `pom.xml`,
-  keeping `~/.m2/settings.xml`. Git can still restore tracked files in these directories.
+  The archive includes projects, hidden files and keys under `/root` and `/home`. It skips all
+  `.ipa` files (case-insensitive) and `target` directories beside a `pom.xml`. In each home it
+  skips `.cache`, `.m2/repository`, `.gradle/caches` and `.gradle/wrapper/dists`. Under `.codex`
+  it skips `.tmp`, `packages/app-server-daemon`, `plugins/cache` and the runtime log database
+  `logs_2.sqlite` with its WAL and SHM files. It keeps Maven and Gradle settings, plugin
+  configuration, AI sessions and history.
+  Git can still restore tracked files from the remote.
   **Git projects are metadata only.** The archive keeps repository configuration, current branch,
   commit ID and initialized submodule paths. It omits source, objects, other local branches, local
   tags and untracked files, including ignored files such as `.env`. Untracked files in a project or
