@@ -2,14 +2,13 @@
 //  TabBarView.h
 //  iSH
 //
-//  A strip of shell tabs shown above the terminal: capsules as wide as what
-//  they show, the selected one on a fill that slides to it. A tab shows what
-//  runs in it and where (an icon for the program, its title), and what it did
-//  while not looked at: a dot for output, a check for a job that ended. A tab
-//  has no close button, so that a tap cannot end what runs in it: it closes
-//  from its menu (a long press), with Cmd-W, or when its shell exits. One that
-//  exited at once restarts with its arrow. Dragging a tab moves it along the
-//  strip.
+//  Numbered tabs distinguish sessions with the same title. A sliding
+//  outline and an inverted number mark the selected tab. A dot marks
+//  unseen output and a check marks a job that finished in another tab.
+//  Tabs have no close button. Each session can be closed
+//  from its menu (a long press), with Cmd-W, or when its shell exits.
+//  Tap the arrow to restart a session that exited immediately. Drag a tab
+//  to reorder it.
 //
 
 #import <UIKit/UIKit.h>

@@ -17,23 +17,24 @@ static const CGFloat kSlotWidth = 44;
 // above and below it (TabItemView's capsuleFrame), so that a finger that
 // misses the capsule still has the tab.
 static const CGFloat kStripInset = 8;
-static const CGFloat kTabSpacing = 4;
+static const CGFloat kTabSpacing = 6;
 static const CGFloat kCapsuleInset = 5;
+static const CGFloat kTabRadius = 10;
 // A tab's capsule is as wide as what it shows, within these
-static const CGFloat kMinTabWidth = 44;
+static const CGFloat kMinTabWidth = 54;
 static const CGFloat kMaxTabWidth = 220;
 // Inside a capsule: its ends, and the room between what it shows
-static const CGFloat kCapsulePadding = 12;
+static const CGFloat kCapsulePadding = 9;
 static const CGFloat kCapsuleSpacing = 6;
 // The restart button, and the room it has around its glyph
 static const CGFloat kActionSize = 22;
 static const CGFloat kActionRoom = 6;
 // The fill under the selected tab: how far toward the foreground
-static const CGFloat kSelectedFill = 0.14;
-static const CGFloat kHoverFill = 0.07;
+static const CGFloat kSelectedFill = 0.18;
+static const CGFloat kHoverFill = 0.12;
 
 static UIFont *TabFont(void) {
-    return [UIFontMetrics.defaultMetrics scaledFontForFont:[UIFont systemFontOfSize:14 weight:UIFontWeightMedium]];
+    return [UIFontMetrics.defaultMetrics scaledFontForFont:[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]];
 }
 
 // A symbol for the foreground program. Plain shell tabs use just the title.
@@ -79,8 +80,8 @@ static NSString *SymbolForProgram(NSString *program) {
 @property (readonly) UIView *dot;
 @property (readonly) UIImageView *check;
 @property (readonly) UIImageView *bell;
-// ⌘1…⌘9, with a hardware keyboard
-@property (readonly) UILabel *hintLabel;
+// Position in the strip, or the matching hardware keyboard shortcut.
+@property (readonly) UILabel *indexLabel;
 // Restart, once its shell exited
 @property (readonly) UIButton *actionButton;
 @property (readonly) NSLayoutConstraint *trailingConstraint;
@@ -102,6 +103,7 @@ static NSString *SymbolForProgram(NSString *program) {
     if (self = [super initWithFrame:frame]) {
         _capsule = [UIView new];
         _capsule.userInteractionEnabled = NO;
+        _capsule.layer.cornerRadius = kTabRadius;
         [self addSubview:_capsule];
 
         _icon = [UIImageView new];
@@ -137,20 +139,24 @@ static NSString *SymbolForProgram(NSString *program) {
             [UIImageSymbolConfiguration configurationWithPointSize:10 weight:UIImageSymbolWeightBold];
         _bell.contentMode = UIViewContentModeCenter;
 
-        _hintLabel = [UILabel new];
-        _hintLabel.font = TabFont();
-        _hintLabel.adjustsFontForContentSizeCategory = YES;
-        _hintLabel.isAccessibilityElement = NO;
+        _indexLabel = [UILabel new];
+        _indexLabel.font = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightBold];
+        _indexLabel.textAlignment = NSTextAlignmentCenter;
+        _indexLabel.layer.cornerRadius = 5;
+        _indexLabel.clipsToBounds = YES;
+        _indexLabel.isAccessibilityElement = NO;
 
         _actionButton = [UIButton buttonWithType:UIButtonTypeSystem];
         _actionButton.pointerInteractionEnabled = YES;
 
-        for (UIView *view in @[_icon, _dot, _check, _bell, _hintLabel, _actionButton]) {
+        [_indexLabel setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+        [_indexLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        for (UIView *view in @[_icon, _dot, _check, _bell, _actionButton]) {
             [view setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
             [view setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         }
 
-        UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[_icon, _label, _dot, _check, _bell, _hintLabel, _actionButton]];
+        UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[_indexLabel, _icon, _label, _dot, _check, _bell, _actionButton]];
         content.axis = UILayoutConstraintAxisHorizontal;
         content.alignment = UIStackViewAlignmentCenter;
         content.spacing = kCapsuleSpacing;
@@ -167,6 +173,8 @@ static NSString *SymbolForProgram(NSString *program) {
             [self.widthAnchor constraintLessThanOrEqualToConstant:kMaxTabWidth + kTabSpacing],
             [_spinner.centerXAnchor constraintEqualToAnchor:_icon.centerXAnchor],
             [_spinner.centerYAnchor constraintEqualToAnchor:_icon.centerYAnchor],
+            [_indexLabel.widthAnchor constraintGreaterThanOrEqualToConstant:18],
+            [_indexLabel.heightAnchor constraintEqualToConstant:18],
             [_dot.widthAnchor constraintEqualToConstant:6],
             [_dot.heightAnchor constraintEqualToConstant:6],
             [_actionButton.widthAnchor constraintEqualToConstant:kActionSize],
@@ -196,7 +204,6 @@ static NSString *SymbolForProgram(NSString *program) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     self.capsule.frame = self.capsuleFrame;
-    self.capsule.layer.cornerRadius = self.capsuleFrame.size.height / 2;
 }
 
 @end
@@ -249,6 +256,7 @@ static NSString *SymbolForProgram(NSString *program) {
 @property NSLayoutConstraint *heightConstraint;
 @property NSArray<NSLayoutConstraint *> *stripConstraints;
 @property UILayoutGuide *stripGuide;
+@property NSLayoutConstraint *sharedHeightConstraint;
 @property BOOL hardwareKeyboard;
 @property UIColor *foreground;
 @property UIColor *background;
@@ -355,6 +363,8 @@ static NSString *SymbolForProgram(NSString *program) {
         // Placed by frame under the selected tab (placeIndicator), behind the tabs
         _indicator = [UIView new];
         _indicator.userInteractionEnabled = NO;
+        _indicator.layer.cornerRadius = kTabRadius;
+        _indicator.layer.borderWidth = 1.5;
         _indicator.hidden = YES;
         [_scrollView insertSubview:_indicator belowSubview:_stack];
 
@@ -464,8 +474,7 @@ static NSString *SymbolForProgram(NSString *program) {
     TabItemView *item = self.stack.arrangedSubviews[index];
     [self updateItem:item forSession:session];
     item.icon.tintColor = item.agentStopped ? UIColor.systemGreenColor : item.label.textColor;
-    BOOL hints = self.hardwareKeyboard && self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular;
-    [self updateAccessoriesOfItem:item showingHint:hints && item.hintLabel.text != nil];
+    [self updateAccessoriesOfItem:item];
     [self setNeedsLayout];
 }
 
@@ -506,11 +515,6 @@ static NSString *SymbolForProgram(NSString *program) {
         item.index = i;
         item.tabSelected = i == selectedIndex;
         [self updateItem:item forSession:session];
-        // ⌘1 to ⌘8 the first eight, ⌘9 the last (TerminalViewController)
-        if (i < 8)
-            item.hintLabel.text = [NSString stringWithFormat:@"⌘%lu", (unsigned long) i + 1];
-        else
-            item.hintLabel.text = i == sessions.count - 1 ? @"⌘9" : nil;
         item.accessibilityIdentifier = [NSString stringWithFormat:@"tab %lu", (unsigned long) i + 1];
         item.accessibilityTraits = item.tabSelected ? UIAccessibilityTraitButton | UIAccessibilityTraitSelected : UIAccessibilityTraitButton;
         item.accessibilityCustomActions = @[
@@ -559,24 +563,28 @@ static NSString *SymbolForProgram(NSString *program) {
 }
 
 - (void)applyColors {
-    // The strip is the terminal's background, the selected tab on a fill of
-    // it nudged toward the foreground, which follows the theme's hue
+    // Leave the selected tab transparent over the sliding fill and outline.
+    UIColor *idleFill = [self.background ish_blendedWithColor:self.foreground fraction:0.055];
+    UIColor *outline = [self.foreground colorWithAlphaComponent:0.30];
+    UIColor *numberFill = [self.background ish_blendedWithColor:self.foreground fraction:0.15];
     UIColor *hoverFill = [self.background ish_blendedWithColor:self.foreground fraction:kHoverFill];
     UIColor *rule = [self.foreground colorWithAlphaComponent:0.12];
-    UIColor *dimText = [self.foreground colorWithAlphaComponent:0.6];
-    UIColor *exitedText = [self.foreground colorWithAlphaComponent:0.38];
-    UIColor *hintText = [self.foreground colorWithAlphaComponent:0.45];
+    UIColor *dimText = [self.foreground colorWithAlphaComponent:0.80];
+    UIColor *exitedText = [self.foreground colorWithAlphaComponent:0.55];
     self.backgroundColor = self.background;
     self.scrollView.backgroundColor = UIColor.clearColor;
     self.bottomRule.backgroundColor = rule;
     self.indicator.backgroundColor = self.selectedFill;
+    self.indicator.layer.borderColor = self.foreground.CGColor;
     self.addTabButton.tintColor = dimText;
     self.commandsButton.tintColor = dimText;
     BOOL showHints = self.hardwareKeyboard && self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular;
     [self.stack.arrangedSubviews enumerateObjectsUsingBlock:^(__kindof UIView *view, NSUInteger i, BOOL *stop) {
         TabItemView *item = view;
         BOOL active = !item.tabSelected && (item.hovered || item.highlighted);
-        item.capsule.backgroundColor = active ? hoverFill : UIColor.clearColor;
+        item.capsule.backgroundColor = item.tabSelected ? UIColor.clearColor : active ? hoverFill : idleFill;
+        item.capsule.layer.borderWidth = item.tabSelected ? 0 : 1;
+        item.capsule.layer.borderColor = outline.CGColor;
         UIColor *text = item.exited ? exitedText : item.tabSelected ? self.foreground : dimText;
         item.label.textColor = text;
         item.icon.tintColor = item.agentStopped ? UIColor.systemGreenColor : text;
@@ -584,9 +592,15 @@ static NSString *SymbolForProgram(NSString *program) {
         item.dot.backgroundColor = UIColor.systemBlueColor;
         item.check.tintColor = UIColor.systemGreenColor;
         item.bell.tintColor = UIColor.systemOrangeColor;
-        item.hintLabel.textColor = hintText;
+        // ⌘1…⌘8 select the first eight tabs and ⌘9 selects the last.
+        NSUInteger number = i + 1;
+        BOOL shortcut = showHints && (number <= 8 || number == self.sessions.count);
+        item.indexLabel.text = shortcut ? [NSString stringWithFormat:@" ⌘%lu ", (unsigned long)MIN(number, 9)]
+                                        : [NSString stringWithFormat:@" %lu ", (unsigned long)number];
+        item.indexLabel.textColor = item.tabSelected ? self.background : dimText;
+        item.indexLabel.backgroundColor = item.tabSelected ? self.foreground : numberFill;
         item.actionButton.tintColor = [self.foreground colorWithAlphaComponent:item.tabSelected ? 0.7 : 0.55];
-        [self updateAccessoriesOfItem:item showingHint:showHints && item.hintLabel.text != nil];
+        [self updateAccessoriesOfItem:item];
     }];
 }
 
@@ -614,19 +628,17 @@ static NSString *SymbolForProgram(NSString *program) {
 
 // What a tab shows at its end: the restart arrow once its shell exited; else,
 // not selected, what it did unseen, a bell before a job that ended before
-// output (TerminalSession's activity); else its ⌘ number with a keyboard
-- (void)updateAccessoriesOfItem:(TabItemView *)item showingHint:(BOOL)showHint {
+// output (TerminalSession's activity).
+- (void)updateAccessoriesOfItem:(TabItemView *)item {
     BOOL action = item.exited;
     BOOL unseen = !action && !item.tabSelected;
     BOOL bell = unseen && item.activity == TerminalSessionActivityBell;
     BOOL check = unseen && item.activity == TerminalSessionActivityFinished;
     BOOL dot = unseen && item.activity == TerminalSessionActivityOutput;
-    BOOL hint = !action && !bell && !check && !dot && showHint;
     item.actionButton.hidden = !action;
     item.bell.hidden = !bell;
     item.check.hidden = !check;
     item.dot.hidden = !dot;
-    item.hintLabel.hidden = !hint;
     if (action) {
         UIImageSymbolConfiguration *config =
             [UIImageSymbolConfiguration configurationWithPointSize:10 weight:UIImageSymbolWeightBold];
@@ -647,19 +659,47 @@ static NSString *SymbolForProgram(NSString *program) {
     if (self.stripConstraints)
         [NSLayoutConstraint deactivateConstraints:self.stripConstraints];
     self.stripGuide = guide;
-    // Center the shared row in the entire camera inset, keeping the terminal
-    // below it. Other devices place the tabs below the status bar as usual.
+    // Only the outer display shares the camera row. The inner display
+    // keeps the strip's own height, including after unfolding.
     BOOL shared = guide != self.safeAreaLayoutGuide;
-    NSLayoutYAxisAnchor *bottom = shared ? self.superview.safeAreaLayoutGuide.topAnchor : self.scrollView.bottomAnchor;
+    self.sharedHeightConstraint = shared ? [self.heightAnchor constraintEqualToConstant:self.superview.safeAreaInsets.top] : nil;
     self.stripConstraints = @[
         [self.scrollView.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor],
         shared ? [self.scrollView.centerYAnchor constraintEqualToAnchor:self.centerYAnchor]
                : [self.scrollView.topAnchor constraintEqualToAnchor:guide.topAnchor],
         [self.commandsButton.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor],
-        [self.bottomAnchor constraintEqualToAnchor:bottom],
+        shared ? self.sharedHeightConstraint : [self.bottomAnchor constraintEqualToAnchor:self.scrollView.bottomAnchor],
     ];
     [NSLayoutConstraint activateConstraints:self.stripConstraints];
 }
+
+#if defined(__IPHONE_27_1)
+- (CGFloat)cameraRowHeightInView:(UIView *)host barInsets:(UIEdgeInsets)insets API_AVAILABLE(ios(27.1)) {
+    CGFloat top = host.safeAreaInsets.top;
+    // With the status bar hidden, Duo reports both the reserved corner
+    // (84 x 82) and the camera inside it. Keep the whole corner clear
+    // horizontally, but allow the terminal to start below the camera.
+    if (!host.window.windowScene.statusBarManager.statusBarHidden || insets.right > 84 || top > 82)
+        return top;
+
+    CGRect corner = CGRectMake(CGRectGetMaxX(host.bounds) - insets.right, 0, insets.right, top);
+    CGFloat bottom = 0;
+    for (UIViewReservedRegion *region in [host reservedRegionsOfKind:[UIViewReservedRegionKind occlusionRegionKind]]) {
+        CGRect frame = region.frame;
+        if (CGRectEqualToRect(frame, corner) || CGRectGetMinY(frame) >= top)
+            continue;
+        if (!CGRectContainsRect(corner, frame))
+            return top;
+        bottom = MAX(bottom, CGRectGetMaxY(frame));
+    }
+    if (bottom == 0)
+        return top;
+    // The camera ends at 66.33 pt on the cover display. Round up and
+    // leave a point before the separator. Never shrink the touch targets.
+    CGFloat target = MAX(68, ceil(bottom) + 1);
+    return MIN(top, MAX(self.heightConstraint.constant, target));
+}
+#endif
 
 - (void)updateConstraints {
 #if defined(__IPHONE_27_1)
@@ -668,6 +708,7 @@ static NSString *SymbolForProgram(NSString *program) {
         // bars, so its own trait has already become unspecified.
         UIView *host = self.superview;
         UILayoutGuide *guide = self.safeAreaLayoutGuide;
+        CGFloat sharedHeight = 0;
         if (self.window.windowScene.traitCollection.verticalBarEdge != UIVerticalBarEdgeUnspecified) {
             CGFloat height = self.heightConstraint.constant;
             UIViewLayoutRegion *bar = [UIViewLayoutRegion layoutRegionForBarOnEdge:UIRectEdgeTop extent:height];
@@ -675,10 +716,14 @@ static NSString *SymbolForProgram(NSString *program) {
             CGFloat width = CGRectGetWidth(host.bounds) - insets.left - insets.right;
             // Share the camera row only if both buttons and a tab fit.
             if (insets.top + height <= host.safeAreaInsets.top &&
-                width >= 2 * kSlotWidth + kMinTabWidth + 2 * kStripInset)
+                width >= 2 * kSlotWidth + kMinTabWidth + 2 * kStripInset) {
                 guide = [host layoutGuideForLayoutRegion:bar];
+                sharedHeight = [self cameraRowHeightInView:host barInsets:insets];
+            }
         }
         [self alignStripToGuide:guide];
+        if (self.sharedHeightConstraint.constant != sharedHeight)
+            self.sharedHeightConstraint.constant = sharedHeight;
     }
 #endif
     [super updateConstraints];
@@ -690,7 +735,6 @@ static NSString *SymbolForProgram(NSString *program) {
     [self setNeedsUpdateConstraints];
     for (TabItemView *item in self.stack.arrangedSubviews) {
         item.label.font = font;
-        item.hintLabel.font = font;
     }
     [self setNeedsLayout];
 }
@@ -731,7 +775,6 @@ static NSString *SymbolForProgram(NSString *program) {
         !self.indicator.hidden && !UIAccessibilityIsReduceMotionEnabled();
     self.indicatorSlides = NO;
     self.indicator.hidden = NO;
-    self.indicator.layer.cornerRadius = frame.size.height / 2;
     if (CGRectEqualToRect(self.indicator.frame, frame))
         return;
     // Keep a fully visible selection in view as a job changes its title.
@@ -848,7 +891,7 @@ static NSString *SymbolForProgram(NSString *program) {
 // A tab lifted, for its menu or a drag: its capsule, on the selected tab's fill
 - (UIPreviewParameters *)capsuleParametersOfItem:(TabItemView *)item parameters:(UIPreviewParameters *)parameters {
     CGRect capsule = item.capsuleFrame;
-    parameters.visiblePath = [UIBezierPath bezierPathWithRoundedRect:capsule cornerRadius:capsule.size.height / 2];
+    parameters.visiblePath = [UIBezierPath bezierPathWithRoundedRect:capsule cornerRadius:kTabRadius];
     parameters.backgroundColor = self.selectedFill;
     return parameters;
 }
