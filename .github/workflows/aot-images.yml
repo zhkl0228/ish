@@ -27,7 +27,7 @@ on:
       # the root the images are recorded on, built again when it changes
       - 'tools/build-rootfs.sh'
   schedule:
-    # new versions of Codex, Kimi Code and Alpine's packages: 04:00 in China
+    # new versions of Zword, Codex, Kimi Code and Alpine's packages: 04:00 in China
     - cron: '0 20 * * *'
   workflow_dispatch:
     inputs:
@@ -96,6 +96,18 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
+      # The recording step builds iSH and fetches the root even on a cache hit.
+      # A failed Zword check must not discard a successful AOT publication.
+      - name: Test new Zword releases in iSH
+        id: zword
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/sai2fast/zword/releases/latest > "$RUNNER_TEMP/zword.json"
+          python3 benchmark/aojit/update_zword.py < "$RUNNER_TEMP/zword.json"
+
       - name: Commit to master
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,8 +117,15 @@ jobs:
             echo "nothing published"
             exit 0
           fi
-          # the app that links them is a new build: its number (its extensions'
-          # with it) one more, so that ci.yml publishes its ipa, ipa-<version>-<build>
+          pin=app/RootfsPatch.bundle/files/usr/local/share/ish-install/zword
+          zword=""
+          if ! git diff --quiet -- "$pin"; then
+            read -r zword _ < "$pin"
+            # publish_app_images may already have bumped this patch.
+            if git diff --quiet -- app/RootfsPatch.bundle/manifest.plist; then
+              (cd benchmark/aojit && python3 -c 'from publish_app_images import bump_patch_version; bump_patch_version()')
+            fi
+          fi
           build=$(($(sed -n 's/^CURRENT_PROJECT_VERSION = //p' app/AppARM64.xcconfig) + 1))
           # the app's and each extension's, whichever there are (the share
           # extension and the Live Activity's came after these were listed)
@@ -120,11 +139,22 @@ jobs:
           r = d['recorded']
           print('abi %s; ' % d['abi'] + ', '.join('%s %s' % i for i in sorted(r['npm'].items())) + '; ' +
                 ', '.join('%s %s' % i for i in sorted(r['apk'].items())))")
+          if git diff --quiet -- benchmark/aojit/app-images.lock.json; then
+            title="ish-install: update Zword to $zword"
+            branch="aot/zword-$zword"
+            body="Build $build pins Zword $zword after CLI and MCP checks in iSH. AOT images unchanged."
+          else
+            title="aot: the app's images, set $set"
+            branch="aot/$set"
+            body="Build $build links hk.gzmtx.cn/ish-aot/$set recorded on $summary."
+            if [ -n "$zword" ]; then
+              body="$body Also update Zword to $zword after CLI and MCP checks in iSH."
+            fi
+          fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -A -- $files
-          git commit -q -m "aot: the app's images, set $set" \
-              -m "Recorded on $summary (benchmark/aojit/ci_app_images.sh). The app's build $build links them."
+          git add -u -- $files
+          git commit -q -m "$title" -m "$body"
           # master may have moved in the hours the recording took. A commit onto
           # it as it is now, or else a pull request: nothing recorded is lost
           if git pull -q --rebase origin master && git push -q origin HEAD:master; then
@@ -133,7 +163,12 @@ jobs:
             exit 0
           fi
           git rebase --abort 2> /dev/null || true
-          git switch -c "aot/$set"
-          git push -q origin "aot/$set"
-          gh pr create --base master --head "aot/$set" --title "aot: the app's images, set $set" \
-              --body "Recorded on $summary, and published to hk.gzmtx.cn/ish-aot/$set. Not committed to master, which it could not go onto as it is now: merging makes the app's build $build link them and ish-install install those versions."
+          git switch -c "$branch"
+          git push -q origin "$branch"
+          gh pr create --base master --head "$branch" --title "$title" --body "$body"
+
+      - name: Report failed Zword check
+        if: steps.zword.outcome == 'failure'
+        run: |
+          echo "::error::Zword check failed. The previous version was kept."
+          exit 1

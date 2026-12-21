@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>96</integer>
+    <integer>97</integer>
     <key>files</key>
     <array>
         <dict>
@@ -201,6 +201,23 @@
             <key>mode</key>
             <integer>493</integer>
         </dict>
+        <!-- portable home directory backups through Finder or Files -->
+        <dict>
+            <key>src</key>
+            <string>files/usr/local/bin/ish-backup</string>
+            <key>dst</key>
+            <string>/usr/local/bin/ish-backup</string>
+            <key>mode</key>
+            <integer>493</integer>
+        </dict>
+        <dict>
+            <key>src</key>
+            <string>files/usr/libexec/ish-backup-git</string>
+            <key>dst</key>
+            <string>/usr/libexec/ish-backup-git</string>
+            <key>mode</key>
+            <integer>493</integer>
+        </dict>
         <!-- opens a URL once you allow it in the app (/proc/ish/open_url) -->
         <dict>
             <key>src</key>
@@ -314,6 +331,13 @@
             <string>files/usr/local/share/ish-install/versions</string>
             <key>dst</key>
             <string>/usr/local/share/ish-install/versions</string>
+        </dict>
+        <!-- Tested Zword release and SHA-256, independent of the AOT images. -->
+        <dict>
+            <key>src</key>
+            <string>files/usr/local/share/ish-install/zword</string>
+            <key>dst</key>
+            <string>/usr/local/share/ish-install/zword</string>
         </dict>
         <!-- the boot OpenRC would do, which init runs (user accounting:
              utmpd and the rest, for w and who) -->

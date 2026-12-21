@@ -1,0 +1,182 @@
+#!/bin/sh
+# One isolated process per project so the caller can collect all failures.
+set -eu
+export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0
+export GIT_ALLOW_PROTOCOL=ssh:https:http:git
+export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=10"
+
+fail() {
+    echo "$*" >&2
+    exit 1
+}
+
+check_tree() {
+    # Never hide tracked changes, even inside a build directory. Ignore
+    # untracked Maven output only when the containing module has a pom.xml.
+    git status --porcelain=v1 --untracked-files=no --ignore-submodules=none > "$meta/status"
+    set -- .
+    # shellcheck disable=SC3045
+    while IFS= read -r -d '' path; do
+        case "$path" in
+            "$repo"/*/target|"$repo"/target) set -- "$@" ":(exclude,literal)${path#"$repo"/}" ;;
+        esac
+    done < "${meta%/ish-git/*}/projects"
+    git ls-files --others --exclude-standard --directory --no-empty-directory -- "$@" >> "$meta/status"
+    if [ -s "$meta/status" ]; then
+        head -n 8 "$meta/status" >&2
+        fail "Uncommitted changes or untracked files"
+    fi
+    rm "$meta/status"
+    [ ! -d .git/worktrees ] || fail "Linked worktrees require a separate backup"
+    [ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ] &&
+        [ ! -f .git/MERGE_HEAD ] || fail "Unfinished Git operation"
+    if git rev-parse --verify --quiet refs/stash >/dev/null; then
+        fail "Stashed work is only available locally"
+    fi
+    branch=$(git symbolic-ref --quiet HEAD) || fail "Detached HEAD"
+    branch=${branch#refs/heads/}
+    commit=$(git rev-parse --verify HEAD) || fail "No committed HEAD"
+}
+
+save_project() {
+    case "$repo" in root|home) fail "Cannot omit a whole home tree" ;; esac
+    mkdir -p "$meta"
+    printf '%s\0' "$repo" > "$meta/path"
+    cd "/$repo"
+    check_tree
+    ref="refs/heads/$branch"
+    if remote=$(git config --local --get "branch.$branch.remote"); then
+        ref=$(git config --local --get "branch.$branch.merge") || fail "$branch has no upstream branch"
+        [ "$remote" != . ] || fail "$branch tracks a local branch"
+    else
+        # A push without -u may have published the branch on a fork.
+        # Tracking refs select a candidate, never prove that it is published.
+        remote=''
+        for candidate in $(git remote); do
+            if git show-ref --verify --quiet "refs/remotes/$candidate/$branch"; then
+                [ -z "$remote" ] || fail "Multiple possible remotes for $branch"
+                remote=$candidate
+            fi
+        done
+        [ -n "$remote" ] || fail "$branch has no upstream or matching published branch"
+    fi
+    url=$(git config --local --get "remote.$remote.url") || fail "Missing URL for $remote"
+    case "$url" in
+        file:*|/*|./*|../*) fail "$remote is a local repository" ;;
+        *:*) ;;
+        *) fail "$remote has no network URL" ;;
+    esac
+    if git config --local --get core.worktree >/dev/null; then
+        fail "Custom worktree location"
+    fi
+    timeout --foreground 25 git ls-remote --exit-code --refs -- "$remote" "$ref" "refs/heads/$branch" > "$meta/tips" ||
+        fail "Cannot verify $remote/$ref"
+    tip=$(awk -v ref="$ref" '$2 == ref { print $1 }' "$meta/tips")
+    same=$(awk -v ref="refs/heads/$branch" '$2 == ref { print $1 }' "$meta/tips")
+    rm "$meta/tips"
+    if [ "$commit" != "$tip" ]; then
+        if [ "$commit" = "$same" ]; then
+            ref="refs/heads/$branch"
+        elif [ -z "$tip" ]; then
+            fail "$remote/$ref is missing"
+        else
+            # If the remote moved forward, verify ancestry in a disposable
+            # clone so the source repository and its tracking refs stay intact.
+            if ! git cat-file -e "$tip^{commit}" 2>/dev/null; then
+                GIT_ALLOW_PROTOCOL='file' git clone -q --bare --shared . "$meta/probe"
+                timeout --foreground 60 git -C "$meta/probe" fetch --quiet --no-tags --no-recurse-submodules \
+                    --filter=tree:0 -- "$url" "$ref" || fail "Cannot check new upstream history"
+                git -C "$meta/probe" merge-base --is-ancestor "$commit" "$tip" ||
+                    fail "$branch is ahead of or diverged from $remote/$ref"
+                rm -rf "$meta/probe"
+            else
+                git merge-base --is-ancestor "$commit" "$tip" ||
+                    fail "$branch is ahead of or diverged from $remote/$ref"
+            fi
+        fi
+    fi
+    printf '%s\n' "$remote" > "$meta/remote"
+    printf '%s\n' "$ref" > "$meta/ref"
+    cp .git/config "$meta/config"
+    if [ -f .git/info/exclude ]; then cp .git/info/exclude "$meta/exclude"; fi
+    printf '%s\n' "$branch" > "$meta/branch"
+    printf '%s\n' "$commit" > "$meta/commit"
+    if [ -f .gitmodules ]; then
+        # A pushed gitlink alone does not publish the submodule commit.
+        export ISH_GIT_HELPER="$0" ISH_GIT_META="$meta"
+        git submodule --quiet foreach --recursive '
+            if git rev-parse --verify --quiet refs/stash >/dev/null; then
+                echo "Stashed work in $displaypath" >&2
+                exit 1
+            fi
+            "$ISH_GIT_HELPER" check-module "$ISH_GIT_META" "$sha1" ||
+                { echo "Unverified submodule: $displaypath" >&2; exit 1; }
+            printf "%s\0%s\0" "${displaypath%"$sm_path"}." "$sm_path"
+        ' > "$meta/submodules"
+    fi
+}
+
+restore_project() {
+    # shellcheck disable=SC3045
+    IFS= read -r -d '' repo < "$meta/path"
+    case "$repo" in
+        root/Documents|root/Documents/*) fail "Invalid project path: $repo" ;;
+        root/*|home/*) ;;
+        *) fail "Invalid project path: $repo" ;;
+    esac
+    [ "$(realpath -m "/$repo")" = "/$repo" ] || fail "Unsafe project path: $repo"
+    [ ! -e "/$repo" ] && [ ! -L "/$repo" ] || fail "Already exists, left untouched: /$repo"
+    echo "Restoring Git project /$repo" >&2
+    read -r branch < "$meta/branch"
+    read -r commit < "$meta/commit"
+    destination=/$(dirname "$repo")
+    mkdir -p "$destination"
+    stage=$(mktemp -d "$destination/.ish-git.XXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    cd "$stage"
+    git init -q --initial-branch="$branch"
+    cp "$meta/config" .git/config
+    if [ -f "$meta/exclude" ]; then cp "$meta/exclude" .git/info/exclude; fi
+    read -r remote < "$meta/remote"
+    read -r ref < "$meta/ref"
+    git pull --ff-only --no-rebase --no-recurse-submodules -- "$remote" "$ref"
+    git merge-base --is-ancestor "$commit" HEAD ||
+        fail "Upstream no longer contains the saved commit $commit"
+    if [ -f "$meta/submodules" ]; then
+        # shellcheck disable=SC3045
+        while IFS= read -r -d '' parent && IFS= read -r -d '' module; do
+            git -C "$parent" submodule update --init -- "$module"
+        done < "$meta/submodules"
+    fi
+    cd /
+    mv -T "$stage" "$repo"
+    trap - EXIT
+}
+
+check_module() {
+    # Submodules normally have a detached HEAD. Find an advertised ref
+    # containing the pinned commit, including older published revisions.
+    timeout --foreground 25 git ls-remote --heads --tags origin > "$meta/tips"
+    while read -r tip _; do
+        if [ "$tip" = "$1" ] || git merge-base --is-ancestor "$1" "$tip" 2>/dev/null; then
+            rm "$meta/tips"
+            return 0
+        fi
+    done < "$meta/tips"
+    fail "Cannot verify submodule commit $1 on origin"
+}
+
+meta=$2
+case $1 in
+    check-module) check_module "$3" ;;
+    save) repo=$3; save_project ;;
+    recheck)
+        # shellcheck disable=SC3045
+        IFS= read -r -d '' repo < "$meta/path"
+        cd "/$repo"
+        check_tree
+        [ "$commit" = "$(cat "$meta/commit")" ] && [ "$branch" = "$(cat "$meta/branch")" ] &&
+            cmp -s .git/config "$meta/config" || fail "Repository changed during backup"
+        ;;
+    restore) restore_project ;;
+esac

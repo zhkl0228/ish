@@ -1,0 +1,258 @@
+#!/bin/sh
+# Home-only migration between iSH installations. Requires the bundled GNU tar.
+set -eu
+# BusyBox ash supports pipefail. Do not publish an incomplete tar stream.
+# shellcheck disable=SC3040
+set -o pipefail
+umask 077
+unset TAR_OPTIONS GZIP
+dir=/root/Documents/iSH-Backups
+git_helper=/usr/libexec/ish-backup-git
+
+usage() {
+    echo "Usage: ish-backup                Save /root and /home under $dir"
+    echo "       ish-backup verify FILE    Check the compressed archive and its contents"
+    echo "       ish-backup FILE           Merge trusted home data, replacing matching files"
+    echo "Excludes /root/Documents, other mounts, /tmp and the system. Includes secrets."
+    echo "Git projects: current pushed branch and config only. Ignored files are omitted."
+    echo "Restore requires remote access. Maven target directories are skipped."
+    echo "Backups skip each home's .m2/repository and keep Maven settings."
+}
+
+# iSH mounts can have the same device number as the root. Do not rely on
+# --one-file-system alone, or descend into Finder's copy of our own archive.
+home_files() (
+    cd /
+    mode=$1
+    set -- root/Documents
+    while read -r _ mount _; do
+        case "$mount" in
+            /root|/home) echo "Cannot migrate a mounted home: $mount" >&2; exit 1 ;;
+            /root/*|/home/*) set -- "$@" "${mount#/}" ;;
+        esac
+    done < /proc/mounts
+    # Keep existing archives restorable. Skip Maven repositories only when
+    # measuring and creating new backups, leaving settings and projects alone.
+    if [ "$mode" != restore ]; then
+        set -- "$@" root/.m2/repository
+        for user in home/*; do
+            [ -d "$user" ] || continue
+            set -- "$@" "$user/.m2/repository"
+        done
+    fi
+
+    if [ "$mode" = scan ] || [ "$mode" = create ]; then
+        # shellcheck disable=SC3045
+        while IFS= read -r -d '' path; do set -- "$@" "$path"; done < "$work/skip"
+    fi
+
+    # Convert the same list of excluded paths to find or tar arguments.
+    for path do
+        shift
+        if [ "$mode" = scan ] || [ "$mode" = discover ]; then
+            set -- "$@" -path "$path" -prune -o
+        else
+            set -- "$@" "--exclude=$path"
+        fi
+    done
+    if [ "$mode" = discover ]; then
+        find root home -xdev "$@" \( -name .git -prune -o \
+            -name target -type d -exec test -f '{}/../pom.xml' \; -prune \) -print0
+    elif [ "$mode" = scan ]; then
+        find root home -xdev "$@" -printf '%y %s %n %D:%i %p\0'
+    else
+        case $mode in
+            create) set -- -cf - "$@" ;;
+            restore) set -- -xpf - --ignore-zeros "$@" ;;
+        esac
+        set -- "$@" root home
+        if [ -d "$work/ish-git" ]; then set -- "$@" -C "$work" ish-git; fi
+        tar --numeric-owner --one-file-system --anchored --no-wildcards \
+            --blocking-factor=128 "$@"
+    fi
+)
+
+# Estimate GNU tar records from metadata without reading file contents.
+# Count shared file data once, plus headers, block padding and long names.
+estimate_bytes() {
+    echo "Scanning /root and /home ..." >&2
+    home_files scan | LC_ALL=C awk '
+        BEGIN { RS = "\0" }
+        {
+            if (NR % 1024 == 0 && systime() != last) {
+                last = systime()
+                printf "\rScanning  %d entries", NR > "/dev/stderr"
+                fflush("/dev/stderr")
+            }
+            blocks++
+            if ($1 == "f" && ($3 == 1 || !seen[$4]++))
+                blocks += int(($2 + 511) / 512)
+            pathlen = length($0) - length($1 $2 $3 $4) - 4
+            if (pathlen > 100) blocks += 1 + int((pathlen + 512) / 512)
+        }
+        END {
+            printf "\rScanned   %d entries\n", NR > "/dev/stderr"
+            printf "%.0f\n", int((blocks + 2 + 127) / 128) * 65536
+        }'
+}
+
+# Count the tar stream before compression on creation and the compressed
+# archive on input. Only dd's status goes to awk.
+progress() {
+    erase=''
+    if [ -t 2 ]; then erase=$(printf '\033[K'); fi
+    {
+        LC_ALL=C dd bs=128K status=progress 2>&1 >&3 |
+            LC_ALL=C awk -l filefuncs -v stage="$1" -v total="$2" -v erase="$erase" -v output="${3-}" '
+                function size(n) {
+                    if (n < 1024) return n " B"
+                    if (n < 1048576) return sprintf("%.1f KiB", n / 1024)
+                    if (n < 1073741824) return sprintf("%.1f MiB", n / 1048576)
+                    return sprintf("%.2f GiB", n / 1073741824)
+                }
+                function show(n, speed,    pct, line) {
+                    pct = total ? int(100 * n / total) : 0
+                    if (output && pct >= 100) pct = 99
+                    line = stage "  " pct "%  " size(n) "  " speed
+                    if (compressed) line = line " -> " compressed
+                    printf "\r%s%s", erase, line
+                    fflush()
+                }
+                BEGIN {
+                    RS = "[\r\n]"
+                    if (output) print "Estimated input: " size(total)
+                    else print stage " " size(total) " of compressed data"
+                    show(0, "")
+                }
+                # dd starts each update with CR. Sample the file at that
+                # point, before awk waits for the next record separator.
+                {
+                    compressed = sample
+                    if (output && stat(output, info) == 0) sample = size(info["size"])
+                }
+                !NF || $2 == "records" { next }
+                $2 == "bytes" || $2 == "byte" { show($1, $(NF-1) " " $NF); next }
+                { print "\n" $0 }
+                END { print "" }
+            ' >&2
+    } 3>&1
+}
+
+# Discover before creating the archive so every problem is reported together.
+prepare_projects() {
+    echo "Checking Git projects and Maven build directories ..." >&2
+    home_files discover > "$work/projects"
+    : > "$work/skip"
+    count=0
+    failed=0
+    : > "$work/blocked"
+    # shellcheck disable=SC3045
+    while IFS= read -r -d '' path; do
+        case "$path" in
+            */target) printf '%s\0' "$path" >> "$work/skip"; continue ;;
+        esac
+        repo=$(dirname "$path")
+        if [ -f "/$path" ]; then
+            # Initialized submodules are checked through their superproject.
+            if parent=$(git -C "/$repo" rev-parse --show-superproject-working-tree) && [ -n "$parent" ]; then
+                continue
+            fi
+            echo "Linked worktree: /$repo" >> "$work/blocked"
+            failed=1
+            continue
+        fi
+        count=$((count + 1))
+        echo "Checking /$repo" >&2
+        if "$git_helper" save "$work/ish-git/$count" "$repo" </dev/null; then
+            printf '%s\0' "$repo" >> "$work/skip"
+        else
+            echo "Git backup blocked: /$repo" >> "$work/blocked"
+            failed=1
+        fi
+    done < "$work/projects"
+    if [ "$failed" != 0 ]; then
+        cat "$work/blocked" >&2
+        echo "Backup stopped. Resolve the listed Git issues first." >&2
+        exit 1
+    fi
+    if [ "$count" -gt 0 ]; then
+        echo "$count Git projects: metadata only. Restore needs network access. Ignored files are omitted." >&2
+    fi
+}
+
+process_projects() {
+    failed=0
+    for meta in "$work"/ish-git/*; do
+        [ -d "$meta" ] || continue
+        if ! "$git_helper" "$1" "$meta" </dev/null; then
+            echo "Git $1 failed: $(tr -d '\000' < "$meta/path")" >&2
+            failed=1
+        fi
+    done
+    [ "$failed" = 0 ]
+}
+
+create() {
+    prepare_projects
+    mkdir -p "$dir"
+    tmp=$(mktemp "$dir/.ish-home-XXXXXX")
+    file="$dir/ish-home-$(date +%Y%m%d-%H%M%S)-${tmp##*-}.tar.gz"
+    total=$(estimate_bytes)
+    home_files create | progress "Backing up" "$total" "$tmp" | gzip -1 > "$tmp"
+    process_projects recheck
+    mv "$tmp" "$file"
+    echo "Backing up  100%  $(stat -c %s "$file" | numfmt --to=iec-i --suffix=B --format=%.1f --round=nearest) compressed" >&2
+    echo "$file"
+}
+
+verify() {
+    archive_bytes=$(stat -Lc %s -- "$1")
+    # Read through the gzip trailer so that a CRC error or a truncated stream
+    # fails before restore writes any files. Quote newlines in member names.
+    progress "Verifying" "$archive_bytes" < "$1" | gzip -dc |
+        tar --list --ignore-zeros --quoting-style=escape --file=- |
+        awk -v marker="$work/has-git" '
+            $0 == "ish-git/" { print "yes" > marker }
+            $0 == "root/" { root = 1 }
+            $0 == "home/" { home = 1 }
+            index($0, "root/") != 1 && index($0, "home/") != 1 && index($0, "ish-git/") != 1 { bad = 1 }
+            index("/" $0 "/", "/../") || index($0 "/", "root/Documents/") == 1 { bad = 1 }
+            END {
+                if (bad || !root || !home) {
+                    print "Expected an iSH home backup" > "/dev/stderr"
+                    exit 1
+                }
+                print NR " entries"
+            }'
+    echo "Backup verified."
+}
+
+restore() {
+    [ -f "$1" ] || { echo "Backup file not found: $1" >&2; exit 1; }
+    echo "Only restore your own trusted backup. Stop programs writing to home directories."
+    printf 'Restore %s and replace matching files under /root and /home? [y/N] ' "$1"
+    read -r answer
+    case $answer in y|Y|yes) ;; *) echo "Cancelled."; exit 1 ;; esac
+    verify "$1"
+    if [ -f "$work/has-git" ]; then mkdir "$work/ish-git"; fi
+    progress "Restoring" "$archive_bytes" < "$1" | gzip -dc | home_files restore
+    process_projects restore
+    echo "Homes restored. Open a new shell and reinstall tools with ish-install."
+}
+
+work=$(mktemp -d /tmp/ish-backup.XXXXXX)
+tmp=''
+trap 'rm -rf "$work"; if [ -n "$tmp" ]; then rm -f "$tmp"; fi' EXIT
+trap 'exit 1' INT TERM HUP
+case $# in
+    0) create ;;
+    1)
+        case $1 in
+            -h|--help) usage ;;
+            *) restore "$1" ;;
+        esac ;;
+    2)
+        [ "$1" = verify ] || { usage >&2; exit 2; }
+        verify "$2" ;;
+    *) usage >&2; exit 2 ;;
+esac

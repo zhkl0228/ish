@@ -208,6 +208,26 @@ fakefs_bind_mount("/host/path/to/data", "/mnt/data", /*read_only=*/true);
   App 更新带来按新版本录制的 AOT 镜像后，每个登录 shell 都会列出版本对不上、镜像只能部分命中的程序，
   `ish-install -u` 把它们装成镜像的版本（Codex、Kimi Code 装回原位置，较旧的 apk 包升级；
   `--cn` 的镜像源还没同步到的那个，改从官方 npm 源或 Alpine 官方仓库装）
+  `ish-install -u` 也会将已安装的 Zword 升级到随 App 验证过的版本。登录时只比较本地版本。
+- **手动换机备份**。先暂停向主目录写入的程序，再运行 `ish-backup`。它会生成一个未加密的
+  `/root/Documents/iSH-Backups/ish-home-*.tar.gz`，包含 `/root` 和 `/home` 下的项目、
+  隐藏配置和密钥。跳过各用户的 Maven 本地仓库 `~/.m2/repository` 和有 `pom.xml` 的模块下的
+  `target` 目录，保留 `~/.m2/settings.xml`。Git 跟踪的文件仍可从远端取回。
+  **Git 项目只备份配置信息**，包括仓库配置、当前分支、提交号和已初始化的子模块清单。
+  不保存源码、对象库、其他本地分支、仅本地标签和被忽略的文件（例如 `.env`）。
+  备份时会联网核对当前分支的上游。如果当前提交已推送到远端同名分支，也可以用该分支恢复。
+  工具会列出有未提交改动、未跟踪文件、stash、未推送提交或无法核实的仓库。
+  有问题时停止，不生成新备份。恢复需要远端仍可访问，且仍包含原来的提交。
+  工具会在临时目录用 `git pull --ff-only` 拉取上游最新版本，并恢复已启用的子模块。
+  同名项目目录已存在时会报错并保留原目录。
+  共享目录 `/root/Documents`、其他挂载目录、系统安装目录和 `/tmp` 不在包内。
+  文件名如 `ish-home-20261220-210628-8z9RxQ.tar.gz`，使用开始备份时的本地日期、时间和 6 位随机字符。
+  备份先统计文件大小，再显示预计完成百分比、已处理数据量、速度和压缩包大小。保存成功后显示 100%。
+  校验和恢复时分别显示压缩包的读取百分比和速度。
+  通过 Finder 文件共享或“文件”App 将压缩包复制到电脑，妥善保管。新手机将文件复制到 iSH 的
+  Documents 目录，运行 `ish-backup /root/Documents/文件名.tar.gz`，确认后会先校验再合并。
+  同名文件会被替换，其他文件保留。打开新终端并用 `ish-install` 重装所需工具。
+  可单独运行 `ish-backup verify 文件路径` 检查备份。只恢复自己信任的备份。此操作不更改 iCloud 设置。
 - **设备备份**。对带版本记录的内置根文件系统，iSH 只保留 `/root`、`/home` 和文件系统元数据，
   将其他顶层项目标记为排除备份。旧安装留在 Application Support 中的内置系统也按此规则处理。
   “文件”App 生成的本地副本单独排除，主目录中的原件照常保留。
@@ -416,6 +436,7 @@ x86 minirootfs 缺 bind-tools/解析器配置，非模拟器 bug。
 | **包管理器** | apk、pip、npm、npx、uv |
 | **语言** | Python 3.14、Node.js 24、Go、Java（OpenJDK 25）、Perl、Ruby、Lua |
 | **AI 智能体** | Claude Code、Kimi Code、Codex、Antigravity CLI（`ish-install claude kimi codex agy`） |
+| **二进制分析** | Zword 命令行工具和本地 MCP 服务（`ish-install zword` 同时安装 `zword` 和 `zword-mcp`） |
 | **开发工具** | git、curl、wget、ssh、vim、nano |
 | **构建工具** | gcc、g++、cmake、make、meson |
 | **数据工具** | sqlite3、jq、yt-dlp、ffmpeg（通过 native offload） |

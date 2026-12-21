@@ -221,6 +221,29 @@ Enables AI agents to share files between the host app and the Linux guest withou
   serve only in part, and `ish-install -u` installs their versions (Codex and Kimi Code
   where they are, an older apk package upgraded; one a mirror of `--cn` has not yet, from the
   official npm registry or Alpine repositories)
+  `ish-install -u` also upgrades installed copies of Zword to the release tested with the app.
+- **Manual migration**. Stop writers and run `ish-backup`. Copy the resulting unencrypted
+  `/root/Documents/iSH-Backups/ish-home-*.tar.gz` to a computer using Finder or Files.
+  Names such as `ish-home-20261220-210628-8z9RxQ.tar.gz` use the local start date and time
+  plus six random characters. Backup scans file sizes first, then shows estimated progress,
+  bytes processed, speed and compressed size. It reaches 100% once the file is saved.
+  Verification and restoration each show the percentage of compressed bytes read and the read speed.
+  The archive includes projects, hidden files and keys under `/root` and `/home`. It skips each
+  user's Maven repository (`~/.m2/repository`) and `target` directories beside a `pom.xml`,
+  keeping `~/.m2/settings.xml`. Git can still restore tracked files in these directories.
+  **Git projects are metadata only.** The archive keeps repository configuration, current branch,
+  commit ID and initialized submodule paths. It omits source, objects, other local branches, local
+  tags and ignored files such as `.env`. Backup checks the live upstream of each current branch.
+  A same-name remote branch pointing to the saved commit can also serve as the restore source.
+  Uncommitted changes, untracked files, stashes, unpushed commits or unverifiable projects stop
+  the backup with a list of problems. Restore needs network access and the original commit to
+  remain in upstream history. It runs `git pull --ff-only` in a temporary directory, restores
+  initialized submodules and reports existing project directories without overwriting them. Shared
+  `/root/Documents`, other mounts, system packages and `/tmp` are excluded. On the new phone
+  copy the archive into iSH's Documents and run `ish-backup /root/Documents/FILE.tar.gz`.
+  After confirmation it verifies the archive and merges both homes, replacing matching files.
+  Start a new shell and reinstall tools with `ish-install`. Use `ish-backup verify FILE` for a
+  separate integrity check. Only restore trusted backups. iCloud backup settings are unchanged.
 - **RootfsPatch.bundle**: Versioned overlay system for incremental rootfs updates
 - **Polyfills**: WebAssembly polyfill for undici/llhttp, fetch polyfill for HTTP downloads
 - No environment variables injected: a program sees the environment it was started with
@@ -447,6 +470,7 @@ built the x86 backend (`benchmark/run.sh` now tests ARM64 only). Full report:
 | **Package managers** | apk, pip, npm, npx, uv |
 | **Languages** | Python 3.14, Node.js 24, Go, Java (OpenJDK 25), Perl, Ruby, Lua |
 | **AI agents** | Claude Code, Kimi Code, Codex, Antigravity CLI (`ish-install claude kimi codex agy`) |
+| **Binary analysis** | Zword CLI and local MCP server (`ish-install zword` installs `zword` and `zword-mcp`) |
 | **Dev tools** | git, curl, wget, ssh, vim, nano |
 | **Build tools** | gcc, g++, cmake, make, meson |
 | **Data tools** | sqlite3, jq, yt-dlp, ffmpeg (via native offload) |
