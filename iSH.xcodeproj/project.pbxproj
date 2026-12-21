@@ -1826,6 +1826,8 @@
 			);
 			inputPaths = (
 				"$(SRCROOT)/$(ROOTFS_FILE)",
+				"$(SRCROOT)/benchmark/aojit/app-images.lock.json",
+				"$(SRCROOT)/app/fetch-aot.py",
 			);
 			name = "Copy Root";
 			outputFileListPaths = (
@@ -1836,7 +1838,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ ! -f \"$SRCROOT/$ROOTFS_FILE\" ]; then\n    echo \"error: $ROOTFS_FILE is missing. Build it with: tools/build-rootfs.sh <arm64 meson build dir> $ROOTFS_FILE\" >&2\n    exit 1\nfi\ncp \"$SRCROOT/$ROOTFS_FILE\" \"$BUILT_PRODUCTS_DIR/$CONTENTS_FOLDER_PATH/root.tar.gz\"\n# The app offers to reset the default filesystem when this changes (Roots.m).\nshasum -a 256 \"$BUILT_PRODUCTS_DIR/$CONTENTS_FOLDER_PATH/root.tar.gz\" | cut -d \" \" -f 1 > \"$BUILT_PRODUCTS_DIR/$CONTENTS_FOLDER_PATH/root.version\"\n";
+			shellScript = "set -e\ncp \"$SRCROOT/$ROOTFS_FILE\" \"$BUILT_PRODUCTS_DIR/$CONTENTS_FOLDER_PATH/root.tar.gz\"\n# The app offers to reset the default filesystem when this changes (Roots.m).\nhash=$(shasum -a 256 \"$BUILT_PRODUCTS_DIR/$CONTENTS_FOLDER_PATH/root.tar.gz\")\necho \"${hash%% *}\" > \"$BUILT_PRODUCTS_DIR/$CONTENTS_FOLDER_PATH/root.version\"\n";
 			showEnvVarsInLog = 0;
 		};
 		AA000012AF96D90D00FFB7A4 /* Generate APK Repositories File */ = {

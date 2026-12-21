@@ -4,13 +4,9 @@
 Run by the app's Build Meson (ARM64) phase, before the app links: the set
 benchmark/aojit/app-images.lock.json names (publish_app_images.py), its objects
 into build/aot/<set>/ (app/AOTImages.xcconfig links them from there), and the
-root into deps/rootfs/arm64-root.tar.gz if there is none. Every file is checked
-against the lock's sha256: a file that does not match fails the build, whatever
-the server gave.
-
-A root that is there already and is not the lock's (one made with
-tools/build-rootfs.sh) is kept and the build warned: the images of its modules
-that differ (musl, by build-id) then serve only what did not change.
+root into deps/rootfs/arm64-root.tar.gz. A cached root must match the lock
+even when switching sets in an existing checkout. Verify the download before
+replacing the cached file and fail the build if it cannot be verified.
 
 Python 3.9 (Xcode's), the standard library only.
 """
@@ -51,7 +47,9 @@ def download(url, path, sha, xz):
     cut it: through a proxy, two of eleven at once ended with HTTP/2's PROTOCOL_ERROR
     (curl's 92), which --retry alone does not retry."""
     print('fetch-aot: %s' % url)
-    tmp = path + '.part'
+    # Unlike image objects, the root shares its cache path across sets.
+    # Resume a partial root download only for the same content.
+    tmp = path + '.part' if xz else path + '.' + sha + '.part'
     fetched = tmp + '.xz' if xz else tmp
     got = subprocess.run(['curl', '-fsSL', '--retry', '5', '--retry-all-errors', '-C', '-', '-o', fetched, url],
                          capture_output=True, text=True)
@@ -128,16 +126,14 @@ def main():
             shutil.rmtree(os.path.join(CACHE, other), ignore_errors=True)
 
     rootfs = lock['rootfs']
-    if not os.path.exists(ROOTFS):
+    if (not os.path.exists(ROOTFS) or os.path.getsize(ROOTFS) != rootfs['size'] or
+            sha256_file(ROOTFS).hexdigest() != rootfs['sha256']):
+        print('fetch-aot: fetching the locked root for set %s' % set_name)
         os.makedirs(os.path.dirname(ROOTFS), exist_ok=True)
         try:
             download(base + rootfs['file'], ROOTFS, rootfs['sha256'], xz=False)
         except FetchError as e:
             fail(str(e))
-    elif os.path.getsize(ROOTFS) != rootfs['size'] or sha256_file(ROOTFS).hexdigest() != rootfs['sha256']:
-        print('warning: fetch-aot: deps/rootfs/arm64-root.tar.gz is not the root the AOT images were '
-              'recorded on (set %s): the images of its modules that differ serve only the blocks that '
-              'did not change. Remove it to have that root fetched.' % set_name, file=sys.stderr)
     print('fetch-aot: set %s, %d images' % (set_name, len(lock['images'])))
 
 

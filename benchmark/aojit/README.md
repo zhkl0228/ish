@@ -94,8 +94,13 @@ The app links a published set of them, with nothing to do but build: `app-images
 the set (the root the app ships, `deps/rootfs/arm64-root.tar.gz`, and the images recorded on it,
 with each file's sha256, the abi and the versions they were recorded on), `app/AOTImages.xcconfig`
 links its objects, and `app/fetch-aot.py`, in the app's Build Meson (ARM64) phase, fetches them
-from `https://hk.gzmtx.cn/ish-aot/<set>/` into `build/aot/<set>/` (and the root, if there is none),
-checking every sha256. The generated `app/RootfsPatch.bundle/files/usr/local/share/ish-install/versions`
+from `https://hk.gzmtx.cn/ish-aot/<set>/` into `build/aot/<set>/`. Each build checks the cached
+root against the size and SHA-256 in the lock. If the root is missing or differs, the build
+downloads and verifies the locked root before replacing the cache. A download or verification
+failure stops the build. Keep custom roots outside this cache and set `ROOTFS_FILE` to their
+repository-relative path when testing them in Xcode.
+
+The generated `app/RootfsPatch.bundle/files/usr/local/share/ish-install/versions`
 pins Codex and Kimi Code to the recorded versions and lists the apk packages served by images.
 The login shell runs `ish-install --outdated` to report mismatched npm tools and older apk packages.
 `ish-install -u` reinstalls the pinned tools in place (Codex under `/opt/codex`) and upgrades the
