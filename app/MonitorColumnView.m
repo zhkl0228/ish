@@ -430,15 +430,6 @@ static UIColor *GaugeColor(double fraction) {
         self.shownRowsHeight.constant = height;
 }
 
-- (CGRect)metersFrame {
-    CGRect frame = CGRectNull;
-    for (UIView *row in self.rows) {
-        if (!row.hidden)
-            frame = CGRectUnion(frame, row.frame);
-    }
-    return frame;
-}
-
 - (NSLayoutXAxisAnchor *)metersCenterXAnchor {
     return self.meters.centerXAnchor;
 }

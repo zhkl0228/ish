@@ -157,6 +157,7 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 @property MonitorSampler *monitorSampler;
 @property MonitorStripView *monitorStrip;
 @property MonitorColumnView *monitorColumn;
+@property (nonatomic, weak) MonitorDetailViewController *meterDetails;
 // The column's meters under the status bar (top: updateMonitorColumn), and
 // above the keyboard and the keys over it (the paste key's row), or the home
 // indicator (aboveKeys: applyBottomPad)
@@ -477,11 +478,8 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
             return TerminalKeyboardTapAgentPrompt;
         return mouseCaptured || profile == ColumnKeyProfileTop ? TerminalKeyboardTapAnywhere : TerminalKeyboardTapInputLine;
     };
-    self.termView.marginTapped = self.monitorStrip.activated = ^{
-        [weakSelf showMeterDetailsFrom:weakSelf.monitorStrip];
-    };
-    column.activated = ^{
-        [weakSelf showMeterDetailsFrom:weakSelf.monitorColumn];
+    self.termView.marginTapped = self.monitorStrip.activated = column.activated = ^{
+        [weakSelf showMeterDetails];
     };
     [self applyShowMeters];
 
@@ -1232,8 +1230,7 @@ static CGFloat terminalKeyboardPad(CGRect bounds, CGRect keyboard, CGRect keys, 
     [self updateSymbolKey];
     BOOL compactMeters = [self compactMetersForKeyboard];
     self.monitorColumn.keyboardUp = compactMeters;
-    if ([self.presentedViewController isKindOfClass:MonitorDetailViewController.class])
-        ((MonitorDetailViewController *) self.presentedViewController).keyboardUp = compactMeters;
+    self.meterDetails.keyboardUp = compactMeters;
     [self updateMonitorColumn];
     // Nothing to move: no layout, which would lay out the keyboard's window
     if (![self applyBottomPad])
@@ -2553,13 +2550,13 @@ static NSString *ShellQuoted(NSString *string) {
     return self.keyboardUp && self.traitCollection.userInterfaceIdiom != UIUserInterfaceIdiomPad;
 }
 
-// In a popover pointing at the meters it was asked from, as they read
-- (void)showMeterDetailsFrom:(MonitorView *)meters {
-    MonitorDetailViewController *details = [[MonitorDetailViewController alloc] initWithSampler:self.monitorSampler
-                                                                                     sourceView:meters
-                                                                                     sourceRect:meters.metersFrame];
+- (void)showMeterDetails {
+    if (self.meterDetails)
+        return;
+    MonitorDetailViewController *details = [[MonitorDetailViewController alloc] initWithSampler:self.monitorSampler];
     details.keyboardUp = [self compactMetersForKeyboard];
-    [self presentViewController:details animated:YES completion:nil];
+    self.meterDetails = details;
+    [details showInViewController:self];
 }
 
 - (void)showProcessUsage:(id)sender {

@@ -50,8 +50,6 @@ extern const double kMonitorMemoryBrake;
 // The theme's foreground, which the meters are drawn in, as the tab strip is
 @property (nonatomic) UIColor *foregroundColor;
 @property (readonly) MonitorSampler *sampler;
-// Where the meters are, in its own points: what their details point at
-@property (readonly) CGRect metersFrame;
 // Its details asked for: VoiceOver's activation of it, and a tap
 @property (copy, nullable) void (^activated)(void);
 

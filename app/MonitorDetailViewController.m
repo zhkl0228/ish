@@ -13,6 +13,7 @@
 
 static const CGFloat kWidth = 264;
 static const CGFloat kInset = 16;
+static const CGFloat kEdgeGap = 6;
 
 static NSString *Percent(double fraction) {
     return [NSString stringWithFormat:@"%d%%", (int) round(fraction * 100)];
@@ -72,7 +73,7 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
     }
 }
 
-@interface MonitorDetailViewController () <UIPopoverPresentationControllerDelegate>
+@interface MonitorDetailViewController ()
 
 @property MonitorSampler *sampler;
 @property UIStackView *stack;
@@ -109,45 +110,63 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
 
 @implementation MonitorDetailViewController
 
-- (instancetype)initWithSampler:(MonitorSampler *)sampler sourceView:(UIView *)view sourceRect:(CGRect)rect {
+- (instancetype)initWithSampler:(MonitorSampler *)sampler {
     if (self = [super initWithNibName:nil bundle:nil]) {
         _sampler = sampler;
-        self.modalPresentationStyle = UIModalPresentationPopover;
-        // In the app's appearance, as Settings are (AboutNavigationController),
-        // the popover's background too, which is not this view's
-        UIUserInterfaceStyle style = UserPreferences.shared.userInterfaceStyle;
-        self.overrideUserInterfaceStyle = style;
-        UITraitCollection *traits = [UITraitCollection traitCollectionWithTraits:^(id<UIMutableTraits> mutable) {
-            mutable.userInterfaceStyle = style;
-            mutable.userInterfaceLevel = UIUserInterfaceLevelElevated;
-        }];
-        UIPopoverPresentationController *popover = self.popoverPresentationController;
-        popover.sourceView = view;
-        // An anchor in the status column confines the popover below its
-        // indicators. Keep the arrow level with the meters but just inside
-        // the safe area so UIKit can recenter as the process rows appear.
-        UIWindow *window = view.window;
-        CGRect safe = [view convertRect:window.safeAreaLayoutGuide.layoutFrame fromView:window];
-        if (window && CGRectGetMaxX(rect) > CGRectGetMaxX(safe)) {
-            rect.origin.x = MIN(CGRectGetMinX(rect), CGRectGetMaxX(safe) - 1);
-            rect.size.width = 0;
-        }
-        popover.sourceRect = rect;
-        popover.permittedArrowDirections = UIPopoverArrowDirectionRight;
-        popover.backgroundColor = [UIColor.systemBackgroundColor resolvedColorWithTraitCollection:traits];
-        popover.delegate = self;
+        self.overrideUserInterfaceStyle = UserPreferences.shared.userInterfaceStyle;
     }
     return self;
 }
 
-// A popover on a phone too, not a sheet over the terminal
-- (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller
-                                                               traitCollection:(UITraitCollection *)traitCollection {
-    return UIModalPresentationNone;
+// Presenting even a transparent full-screen controller hides the terminal's
+// keyboard. A child shares its window without changing the first responder.
+- (void)showInViewController:(UIViewController *)parent {
+    [parent addChildViewController:self];
+    self.view.frame = parent.view.bounds;
+    self.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.view.alpha = 0;
+    [parent.view addSubview:self.view];
+    [self didMoveToParentViewController:parent];
+    [UIView animateWithDuration:0.15 animations:^{
+        self.view.alpha = 1;
+    }];
+}
+
+- (void)closeDetails {
+    [self willMoveToParentViewController:nil];
+    [UIView animateWithDuration:0.15 animations:^{
+        self.view.alpha = 0;
+    } completion:^(BOOL finished) {
+        [self.view removeFromSuperview];
+        [self removeFromParentViewController];
+    }];
+}
+
+- (BOOL)accessibilityPerformEscape {
+    [self closeDetails];
+    return YES;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.view.backgroundColor = UIColor.clearColor;
+    self.view.accessibilityViewIsModal = YES;
+    UIControl *outside = [[UIControl alloc] initWithFrame:self.view.bounds];
+    outside.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [outside addTarget:self action:@selector(closeDetails) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:outside];
+
+    UIView *panel = [UIView new];
+    panel.translatesAutoresizingMaskIntoConstraints = NO;
+    panel.traitOverrides.userInterfaceLevel = UIUserInterfaceLevelElevated;
+    panel.backgroundColor = UIColor.systemBackgroundColor;
+    panel.layer.cornerRadius = 18;
+    panel.layer.cornerCurve = kCACornerCurveContinuous;
+    panel.layer.shadowOpacity = 0.24;
+    panel.layer.shadowRadius = 12;
+    panel.layer.shadowOffset = CGSizeMake(0, 3);
+    [self.view addSubview:panel];
+
     UIStackView *stack = [UIStackView new];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 4;
@@ -155,16 +174,36 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
     UIScrollView *scroll = [UIScrollView new];
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-    [self.view addSubview:scroll];
+    scroll.layer.cornerRadius = panel.layer.cornerRadius;
+    scroll.layer.cornerCurve = panel.layer.cornerCurve;
+    [panel addSubview:scroll];
     [scroll addSubview:stack];
     self.stack = stack;
+    // Center in the space above the keyboard. Keep the physical right edge
+    // fixed as the process rows appear and the window changes size.
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    UILayoutGuide *room = [UILayoutGuide new];
+    [self.view addLayoutGuide:room];
     UILayoutGuide *content = scroll.contentLayoutGuide;
+    NSLayoutConstraint *width = [panel.widthAnchor constraintEqualToConstant:kWidth];
+    width.priority = UILayoutPriorityRequired - 1;
+    // When space runs out, scroll instead of compressing the rows.
+    NSLayoutConstraint *height = [panel.heightAnchor constraintEqualToAnchor:content.heightAnchor];
+    height.priority = UILayoutPriorityDefaultHigh - 1;
     [NSLayoutConstraint activateConstraints:@[
-        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [room.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [room.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
+        [room.leftAnchor constraintEqualToAnchor:safe.leftAnchor],
+        [room.rightAnchor constraintEqualToAnchor:safe.rightAnchor],
+        [panel.rightAnchor constraintEqualToAnchor:room.rightAnchor constant:-kEdgeGap],
+        [panel.leftAnchor constraintGreaterThanOrEqualToAnchor:room.leftAnchor constant:kEdgeGap],
+        [panel.centerYAnchor constraintEqualToAnchor:room.centerYAnchor],
+        [panel.topAnchor constraintGreaterThanOrEqualToAnchor:room.topAnchor constant:kEdgeGap],
+        width, height,
+        [scroll.topAnchor constraintEqualToAnchor:panel.topAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor],
         [stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:kInset],
         [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:kInset],
         [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-kInset],
@@ -337,7 +376,6 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
 - (void)samplerDidCountProcesses:(NSNotification *)notification {
     [UIView animateWithDuration:0.3 animations:^{
         [self showProcesses];
-        [self updateSize];
         [self.view layoutIfNeeded];
     }];
 }
@@ -450,8 +488,6 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
                                                                               @"Meter details: the share of the code compiled that AOT images made native code, the JIT not enabled"),
                                   nativeShare];
     }
-
-    [self updateSize];
 }
 
 - (void)setKeyboardUp:(BOOL)keyboardUp {
@@ -468,7 +504,6 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
     [super viewWillAppear:animated];
     self.lastTraffic = nil;
     [self updateCPUSplit:self.sampler.reading];
-    [self updateSize];
     self.sampler.wantsProcesses = !self.keyboardUp;
 }
 
@@ -533,16 +568,6 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
         [weakSelf showReading:weakSelf.sampler.reading];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
-}
-
-// As high as what it shows: the brake's line, or the heat's, may take two
-- (void)updateSize {
-    CGSize fitted = [self.stack systemLayoutSizeFittingSize:CGSizeMake(kWidth - 2 * kInset, UILayoutFittingCompressedSize.height)
-                              withHorizontalFittingPriority:UILayoutPriorityRequired
-                                    verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
-    CGSize size = CGSizeMake(kWidth, ceil(fitted.height) + 2 * kInset);
-    if (!CGSizeEqualToSize(size, self.preferredContentSize))
-        self.preferredContentSize = size;
 }
 
 @end

@@ -2,15 +2,9 @@
 //  MonitorDetailViewController.h
 //  iSH
 //
-//  The meters' details, in a popover pointing at them (a popover on a phone
-//  too, the terminal in sight): the CPUs, all and each, user and system, and
-//  the device's load, and with the keyboard down the three processes taking
-//  the most of them, each with a key ending it; the app's memory of its
-//  limit, and whether the kernel
-//  refuses the guest's new memory; the JIT's code region, while it
-//  translates; the heat and what it does. As the
-//  sampler reads. Nothing in it turns the meters off: Settings and the View
-//  menu do (UserPreferences' showMeters).
+//  Live CPU, memory, JIT and thermal readings in a floating panel on
+//  the right of the terminal. With the keyboard down the panel also
+//  lists the busiest processes and lets the user end them.
 //
 
 #import <UIKit/UIKit.h>
@@ -20,11 +14,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface MonitorDetailViewController : UIViewController
 
-- (instancetype)initWithSampler:(MonitorSampler *)sampler sourceView:(UIView *)view sourceRect:(CGRect)rect;
+- (instancetype)initWithSampler:(MonitorSampler *)sampler;
+- (void)showInViewController:(UIViewController *)parent;
 
 // The on-screen keyboard up (the terminal's view controller says so as it
 // moves): the CPUs and the memory only, the JIT and the heat left out, as the
-// column has them then, where the popover has not the room for all
+// column has them then, where the panel has limited height
 @property (nonatomic) BOOL keyboardUp;
 
 @end

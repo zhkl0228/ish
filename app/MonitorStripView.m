@@ -118,10 +118,6 @@ NSString *MonitorDetailsHint(void) {
 - (void)applyColors {
 }
 
-- (CGRect)metersFrame {
-    return self.bounds;
-}
-
 - (BOOL)accessibilityActivate {
     self.activated();
     return YES;
@@ -188,7 +184,6 @@ NSString *MonitorDetailsHint(void) {
 
 @interface MonitorStripView ()
 
-@property UIStackView *stack;
 @property UIImageView *cpuIcon;
 @property UILabel *cpuLabel;
 @property MeterBar *cpuBar;
@@ -215,7 +210,6 @@ NSString *MonitorDetailsHint(void) {
         stack.spacing = 3;
         stack.translatesAutoresizingMaskIntoConstraints = NO;
         [self addSubview:stack];
-        self.stack = stack;
 
         self.cpuIcon = [self addIcon:@"cpu" to:stack];
         self.cpuLabel = [self addLabelTo:stack];
@@ -279,10 +273,6 @@ NSString *MonitorDetailsHint(void) {
         height,
     ]];
     return bar;
-}
-
-- (CGRect)metersFrame {
-    return self.stack.frame;
 }
 
 // As the last reading has them (none before the first: nominal, empty)
