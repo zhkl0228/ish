@@ -14,9 +14,9 @@ usage() {
     echo "       ish-backup verify FILE    Check the compressed archive and its contents"
     echo "       ish-backup FILE           Merge trusted home data, replacing matching files"
     echo "Excludes /root/Documents, other mounts, /tmp and the system. Includes secrets."
-    echo "Git projects: current pushed branch and config only. Ignored files are omitted."
+    echo "Git projects: current pushed branch and config only. Untracked and ignored files are omitted."
     echo "Restore requires remote access. Maven target directories are skipped."
-    echo "Backups skip each home's .m2/repository and keep Maven settings."
+    echo "Skips .cache, .codex/.tmp and .m2/repository in each home. Keeps Maven settings."
 }
 
 # iSH mounts can have the same device number as the root. Do not rely on
@@ -31,13 +31,11 @@ home_files() (
             /root/*|/home/*) set -- "$@" "${mount#/}" ;;
         esac
     done < /proc/mounts
-    # Keep existing archives restorable. Skip Maven repositories only when
-    # measuring and creating new backups, leaving settings and projects alone.
+    # Only skip per-user caches in new backups. Older archives can still restore them.
     if [ "$mode" != restore ]; then
-        set -- "$@" root/.m2/repository
-        for user in home/*; do
+        for user in root home/*; do
             [ -d "$user" ] || continue
-            set -- "$@" "$user/.m2/repository"
+            set -- "$@" "$user/.cache" "$user/.codex/.tmp" "$user/.m2/repository"
         done
     fi
 
@@ -176,7 +174,7 @@ prepare_projects() {
         exit 1
     fi
     if [ "$count" -gt 0 ]; then
-        echo "$count Git projects: metadata only. Restore needs network access. Ignored files are omitted." >&2
+        echo "$count Git projects: metadata only. Restore needs network access. Untracked and ignored files are omitted." >&2
     fi
 }
 

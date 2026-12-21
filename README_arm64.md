@@ -229,13 +229,14 @@ Enables AI agents to share files between the host app and the Linux guest withou
   bytes processed, speed and compressed size. It reaches 100% once the file is saved.
   Verification and restoration each show the percentage of compressed bytes read and the read speed.
   The archive includes projects, hidden files and keys under `/root` and `/home`. It skips each
-  user's Maven repository (`~/.m2/repository`) and `target` directories beside a `pom.xml`,
+  user's `~/.cache`, `~/.codex/.tmp`, `~/.m2/repository` and `target` directories beside a `pom.xml`,
   keeping `~/.m2/settings.xml`. Git can still restore tracked files in these directories.
   **Git projects are metadata only.** The archive keeps repository configuration, current branch,
   commit ID and initialized submodule paths. It omits source, objects, other local branches, local
-  tags and ignored files such as `.env`. Backup checks the live upstream of each current branch.
+  tags and untracked files, including ignored files such as `.env`. Untracked files in a project or
+  submodule do not block backup. Backup checks the live upstream of each current branch.
   A same-name remote branch pointing to the saved commit can also serve as the restore source.
-  Uncommitted changes, untracked files, stashes, unpushed commits or unverifiable projects stop
+  Tracked edits, staged changes, stashes, unpushed commits or unverifiable projects stop
   the backup with a list of problems. Restore needs network access and the original commit to
   remain in upstream history. It runs `git pull --ff-only` in a temporary directory, restores
   initialized submodules and reports existing project directories without overwriting them. Shared

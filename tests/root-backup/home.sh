@@ -15,6 +15,13 @@ guest -s <<'GUEST'
 mkdir -p /root/zword/samples /root/Documents /root/.config /home/user/tmp /opt/example
 mkdir -p /root/.m2/repository /home/user/.m2/repository /root/project/.m2/repository
 truncate -s 1M /root/.m2/repository/skip.jar /home/user/.m2/repository/skip.jar
+for user in /root /home/user; do
+    mkdir -p "$user/.cache" "$user/.codex/.tmp"
+    git -C "$user/.cache" init -q
+    git -C "$user/.codex/.tmp" init -q
+    truncate -s 1M "$user/.cache/test" "$user/.codex/.tmp/test"
+    echo keep > "$user/.codex/config.toml"
+done
 echo config > /root/.m2/settings.xml
 echo user-config > /home/user/.m2/settings.xml
 echo project > /root/project/.m2/repository/keep.jar
@@ -38,6 +45,8 @@ ish-backup verify "$file" 2>/tmp/verify.log
 grep -q 'Verifying  100%' /tmp/verify.log
 tar -tzf "$file" > /tmp/list
 if grep -E '^(tmp|opt|root/multi/module/target|root/Documents|root/\.m2/repository|home/user/\.m2/repository)(/|$)' /tmp/list; then exit 1; fi
+if grep -E '^(root|home/user)/(\.cache|\.codex/\.tmp)(/|$)' /tmp/list; then exit 1; fi
+rm /root/.codex/config.toml /home/user/.codex/config.toml
 rm /root/.m2/settings.xml /home/user/.m2/settings.xml /root/project/.m2/repository/keep.jar
 rm /root/zword/samples/sample /root/project/target/keep
 echo changed > /root/.config/example
@@ -62,6 +71,8 @@ test /root/link -ef /root/.config/example
 test "$(readlink /home/user/symlink)" = /tmp
 test "$(cat "/home/user/tmp/a file")" = user
 test "$(cat /root/zword/samples/sample)" = original
+test "$(cat /root/.codex/config.toml)" = keep
+test "$(cat /home/user/.codex/config.toml)" = keep
 test "$(cat /root/.m2/settings.xml)" = config
 test "$(cat /home/user/.m2/settings.xml)" = user-config
 test "$(cat /root/project/.m2/repository/keep.jar)" = project
@@ -127,6 +138,12 @@ ish-backup >/tmp/no-upstream
 git config branch.main.remote origin
 git config branch.main.merge refs/heads/other
 echo private > secret
+echo local > untracked.txt
+echo local > lib/untracked.txt
+echo changed > lib/source
+if ish-backup >/tmp/result 2>/tmp/error; then exit 1; fi
+grep -q 'Git backup blocked: /root/git demo' /tmp/error
+git -C lib restore source
 mkdir target
 echo built > target/untracked.jar
 file=$(ish-backup)
@@ -188,6 +205,8 @@ test "$(cat lib/source)" = hello
 test "$(git config user.name)" = 'Local Setting'
 test "$(git branch --show-current)" = main
 test ! -f secret
+test ! -e untracked.txt
+test ! -e lib/untracked.txt
 test ! -e target
 test -z "$(git status --porcelain)"
 echo local > source
