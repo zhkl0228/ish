@@ -67,6 +67,28 @@
         }
       }
     },
+    "Battery %d%%" : {
+      "comment" : "Battery read aloud",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电量 %d%%"
+          }
+        }
+      }
+    },
+    "Battery %d%%, charging" : {
+      "comment" : "Battery read aloud",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电量 %d%%，正在充电"
+          }
+        }
+      }
+    },
     "Braked: the guest's new memory is refused (ENOMEM)" : {
       "comment" : "Meter details: the kernel's memory governor refuses new memory",
       "localizations" : {
@@ -107,6 +129,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "大写锁定"
+          }
+        }
+      }
+    },
+    "Cellular" : {
+      "comment" : "Network read aloud",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "蜂窝网络"
           }
         }
       }
@@ -415,6 +448,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "内存 %1$d%%，温度%2$@"
+          }
+        }
+      }
+    },
+    "Network available" : {
+      "comment" : "Network read aloud",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网络可用"
+          }
+        }
+      }
+    },
+    "No network" : {
+      "comment" : "Network read aloud",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无网络"
           }
         }
       }

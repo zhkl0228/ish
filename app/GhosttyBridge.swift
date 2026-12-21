@@ -6,6 +6,7 @@ import UIKit
 // shortcuts. Ghostty owns touch selection, links and pixel scrolling.
 private final class GhosttyView: UITerminalView {
     var requestKeyboard: ((CGFloat) -> Void)?
+    var touchDown: (() -> Void)?
     private var tapY: CGFloat = 0
     private(set) var tappedCursor = false
     private(set) var capturedTap = false
@@ -48,6 +49,7 @@ private final class GhosttyView: UITerminalView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        touchDown?()
         if let touch = touches.first {
             let point = touch.location(in: self)
             tapY = point.y
@@ -213,6 +215,17 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     private var cursorCheckPending = false
     public var findResults: ((Int, Int) -> Void)?
     public var scrollChanged: ((Bool) -> Void)?
+    public var codexScrollGroup: (() -> Int32)?
+    private struct CodexDrag {
+        let group: Int32
+        let rowHeight: CGFloat
+        let rowPixels: CGFloat
+        var y: CGFloat
+        var extra: CGFloat = 0
+        var lastStep = CACurrentMediaTime()
+    }
+    private var codexDrag: CodexDrag?
+    private var codexGlide: Task<Void, Never>?
     public private(set) var farFromBottom = false
     public var cellSize: CGSize { cursorRect.size }
     public var mouseCaptured: Bool { terminal.isMouseCaptured }
@@ -237,8 +250,89 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
         terminal.configuration = TerminalSurfaceOptions(backend: .inMemory(session), scrollBehavior: .restsAnywhere)
         terminal.controller = controller
         _ = transfers
+        terminal.touchDown = { [weak self] in self?.stopCodexScroll() }
+        // Observe Ghostty's direct touch pan. Its wheel, pointer and UIKit
+        // history recognizers have separate input paths.
+        for case let pan as UIPanGestureRecognizer in terminal.gestureRecognizers ?? []
+            where pan.delegate === terminal && pan.allowedTouchTypes == [NSNumber(value: UITouch.TouchType.direct.rawValue)] {
+            pan.addTarget(self, action: #selector(codexPan(_:)))
+        }
         for gesture in terminal.gestureRecognizers ?? [] where gesture is UIPinchGestureRecognizer {
             gesture.isEnabled = false
+        }
+    }
+
+    private func stopCodexScroll() {
+        codexDrag = nil
+        codexGlide?.cancel()
+        codexGlide = nil
+    }
+
+    // Ghostty already sends the displacement, but waits for a whole row and
+    // disables momentum when a TUI captures the mouse. Let Ghostty encode
+    // each extra notch using the active mouse mode and pointer position.
+    private func codexStep(_ drag: CodexDrag, direction: CGFloat) -> Bool {
+        guard visible, terminal.window?.windowScene?.activationState == .foregroundActive,
+              let surface = terminal.surface, surface.isMouseCaptured,
+              codexScrollGroup?() == drag.group else { return false }
+        surface.sendMouseScroll(x: 0, y: Double(direction > 0 ? drag.rowPixels : -drag.rowPixels))
+        return true
+    }
+
+    @objc private func codexPan(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began:
+            stopCodexScroll()
+            guard pan.numberOfTouches == 1, mouseCaptured,
+                  let group = codexScrollGroup?(), group != 0 else { return }
+            let velocity = pan.velocity(in: terminal)
+            guard abs(velocity.y) > abs(velocity.x),
+                  !terminal.canPerformAction(#selector(UIResponderStandardEditActions.copy(_:)), withSender: nil)
+            else { return }
+            // The in-memory session suppresses pixel-only resize reports.
+            // Sample the actual cell once per gesture.
+            let height = cellSize.height
+            guard height > 0 else { return }
+            let point = pan.location(in: terminal)
+            let drag = CodexDrag(group: group, rowHeight: height,
+                                 rowPixels: (height * terminal.traitCollection.displayScale).rounded(), y: point.y)
+            terminal.surface?.sendMousePos(x: Double(point.x), y: Double(point.y))
+            if codexStep(drag, direction: velocity.y) { codexDrag = drag }
+        case .changed:
+            guard var drag = codexDrag else { return }
+            guard pan.numberOfTouches == 1 else { stopCodexScroll(); return }
+            // Ghostty resets translation. Accumulate the extra distance from
+            // locations and send at most one extra notch every 16 ms.
+            let y = pan.location(in: terminal).y
+            let delta = y - drag.y
+            drag.y = y
+            let speed = abs(pan.velocity(in: terminal).y)
+            if delta * drag.extra < 0 || speed < 300 { drag.extra = 0 }
+            drag.extra += delta * min(1, max(0, (speed - 300) / 1800))
+            let now = CACurrentMediaTime()
+            if abs(drag.extra) >= drag.rowHeight, now - drag.lastStep >= 0.016 {
+                guard codexStep(drag, direction: drag.extra) else { stopCodexScroll(); return }
+                drag.extra = 0
+                drag.lastStep = now
+            }
+            codexDrag = drag
+        case .ended:
+            guard let drag = codexDrag else { return }
+            codexDrag = nil
+            let velocity = pan.velocity(in: terminal)
+            guard abs(velocity.y) > abs(velocity.x) else { return }
+            let steps = min(16, Int((abs(velocity.y) - 350) / 65))
+            guard steps >= 3 else { return }
+            // Decelerate over at most 376 ms without queuing a burst of redraws.
+            codexGlide = Task { @MainActor [weak self] in
+                for i in 0..<steps {
+                    do { try await Task.sleep(for: .milliseconds(16 + i)) }
+                    catch { return }
+                    guard !Task.isCancelled, self?.codexStep(drag, direction: velocity.y) == true else { return }
+                }
+            }
+        default:
+            stopCodexScroll()
         }
     }
 
@@ -314,6 +408,7 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     }
 
     public func terminalDidDetachSurface() {
+        stopCodexScroll()
         outputReady = false
         initialGrid = (0, 0)
         frameObservers.removeAll()
@@ -336,7 +431,7 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     }
 
     public func setVisible(_ visible: Bool) {
-        if visible { backgroundWindow = nil }
+        if visible { backgroundWindow = nil } else { stopCodexScroll() }
         self.visible = visible
         terminal.setSurfaceVisible(visible)
         updateOutputRate()

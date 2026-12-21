@@ -49,6 +49,29 @@ static NSString *power_report;
 static nw_path_monitor_t path_monitor;
 static NSArray *power_observers;
 
+NSNotificationName const DeviceStatusDidChangeNotification = @"DeviceStatusDidChange";
+static DeviceStatusReading deviceReading = { .batteryPercent = -1 };
+
+DeviceStatusReading DeviceStatusCurrent(void) {
+    return deviceReading;
+}
+
+static DeviceNetwork NetworkForPath(nw_path_t path) {
+    switch (nw_path_get_status(path)) {
+    case nw_path_status_invalid: return DeviceNetworkUnknown;
+    case nw_path_status_unsatisfied: return DeviceNetworkOffline;
+    // An on-demand connection can still establish a route.
+    case nw_path_status_satisfiable:
+    case nw_path_status_satisfied:
+        if (nw_path_uses_interface_type(path, nw_interface_type_wifi))
+            return DeviceNetworkWiFi;
+        if (nw_path_uses_interface_type(path, nw_interface_type_cellular))
+            return DeviceNetworkCellular;
+        return DeviceNetworkOther;
+    }
+    return DeviceNetworkUnknown;
+}
+
 static const char *PathStatusName(nw_path_status_t status) {
     switch (status) {
     case nw_path_status_invalid: return "invalid";
@@ -95,12 +118,22 @@ static const char *BatteryStateName(UIDeviceBatteryState state) {
 // The main thread's
 static void UpdatePower(void) {
     UIDevice *device = UIDevice.currentDevice;
+    float level = device.batteryLevel;
+    UIDeviceBatteryState state = device.batteryState;
     NSString *report = [NSString stringWithFormat:@"battery: %.0f%%\nstate: %s\nlow power mode: %s\n",
-                        device.batteryLevel * 100, BatteryStateName(device.batteryState),
+                        level * 100, BatteryStateName(state),
                         NSProcessInfo.processInfo.lowPowerModeEnabled ? "on" : "off"];
     lock(&status_lock);
     power_report = report;
     unlock(&status_lock);
+
+    NSInteger percent = level < 0 ? -1 : lroundf(level * 100);
+    BOOL charging = state == UIDeviceBatteryStateCharging;
+    if (deviceReading.batteryPercent != percent || deviceReading.charging != charging) {
+        deviceReading.batteryPercent = percent;
+        deviceReading.charging = charging;
+        [NSNotificationCenter.defaultCenter postNotificationName:DeviceStatusDidChangeNotification object:nil];
+    }
 }
 
 void DeviceStatusStart(void) {
@@ -111,6 +144,11 @@ void DeviceStatusStart(void) {
         lock(&status_lock);
         network_report = report;
         unlock(&status_lock);
+        DeviceNetwork network = NetworkForPath(path);
+        if (deviceReading.network != network) {
+            deviceReading.network = network;
+            [NSNotificationCenter.defaultCenter postNotificationName:DeviceStatusDidChangeNotification object:nil];
+        }
     });
     nw_path_monitor_start(path_monitor);
 

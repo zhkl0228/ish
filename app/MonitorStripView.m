@@ -4,6 +4,7 @@
 //
 
 #import "MonitorStripView.h"
+#import "DeviceStatus.h"
 
 const double kMonitorMemoryBrake = 0.9;
 static const double kMemoryWarning = 0.75;
@@ -191,11 +192,15 @@ NSString *MonitorDetailsHint(void) {
 @property UILabel *memoryLabel;
 @property MeterBar *memoryBar;
 @property UIImageView *heatIcon;
+@property UIImageView *batteryIcon;
+@property UILabel *batteryLabel;
+@property UIImageView *networkIcon;
 
 @end
 
 @implementation MonitorStripView {
     UIStackView *_meters;
+    DeviceStatusReading _device;
 }
 
 - (instancetype)initWithSampler:(MonitorSampler *)sampler {
@@ -220,8 +225,13 @@ NSString *MonitorDetailsHint(void) {
         self.memoryLabel = [self addLabelTo:stack];
         self.memoryBar = [self addBarTo:stack];
         self.heatIcon = [self addIcon:@"thermometer.medium" to:stack];
+        self.batteryIcon = [self addStatusIconTo:stack height:8];
+        self.batteryLabel = [self addLabelTo:stack];
+        self.networkIcon = [self addStatusIconTo:stack height:11];
         [stack setCustomSpacing:10 afterView:self.cpuBar];
         [stack setCustomSpacing:10 afterView:self.memoryBar];
+        [stack setCustomSpacing:9 afterView:self.heatIcon];
+        [stack setCustomSpacing:8 afterView:self.batteryLabel];
 
         // 3 points from the last column, 2 from the screen's edge: 13 points
         // across where the terminal leaves the least (TerminalView's
@@ -237,17 +247,94 @@ NSString *MonitorDetailsHint(void) {
             bottom,
             [self.cpuLabel.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor],
             [self.memoryLabel.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor],
+            [self.batteryLabel.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor],
+            [self.cpuBar.heightAnchor constraintEqualToAnchor:self.memoryBar.heightAnchor],
         ]];
         [self applyColors];
     }
     return self;
 }
 
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center removeObserver:self name:DeviceStatusDidChangeNotification object:nil];
+    if (self.window) {
+        [center addObserver:self selector:@selector(deviceStatusChanged:) name:DeviceStatusDidChangeNotification object:nil];
+        [self deviceStatusChanged:nil];
+    }
+}
+
+- (void)deviceStatusChanged:(NSNotification *)notification {
+    _device = DeviceStatusCurrent();
+    NSMutableArray<NSString *> *spoken = [NSMutableArray array];
+    if (_device.batteryPercent >= 0) {
+        int level = (int)_device.batteryPercent;
+        NSString *symbol = _device.charging ? @"battery.100.bolt" :
+            [NSString stringWithFormat:@"battery.%d", ((level + 12) / 25) * 25];
+        self.batteryIcon.image = [UIImage systemImageNamed:symbol];
+        self.batteryLabel.text = [NSString stringWithFormat:@"%d", level];
+        NSString *format = _device.charging ? NSLocalizedString(@"Battery %d%%, charging", @"Battery read aloud") :
+                                              NSLocalizedString(@"Battery %d%%", @"Battery read aloud");
+        [spoken addObject:[NSString stringWithFormat:format, level]];
+    }
+    NSString *symbol = nil;
+    switch (_device.network) {
+        case DeviceNetworkWiFi:
+            symbol = @"wifi";
+            [spoken addObject:@"Wi-Fi"];
+            break;
+        case DeviceNetworkCellular:
+            symbol = @"antenna.radiowaves.left.and.right";
+            [spoken addObject:NSLocalizedString(@"Cellular", @"Network read aloud")];
+            break;
+        case DeviceNetworkOffline:
+            symbol = @"wifi.slash";
+            [spoken addObject:NSLocalizedString(@"No network", @"Network read aloud")];
+            break;
+        case DeviceNetworkOther:
+            symbol = @"network";
+            [spoken addObject:NSLocalizedString(@"Network available", @"Network read aloud")];
+            break;
+        case DeviceNetworkUnknown:
+            break;
+    }
+    self.networkIcon.image = symbol ? [UIImage systemImageNamed:symbol] : nil;
+    self.accessibilityValue = [spoken componentsJoinedByString:@", "];
+    [self applyDeviceColors];
+    [self setNeedsLayout];
+}
+
+- (void)applyDeviceColors {
+    UIColor *normal = [self.foregroundColor colorWithAlphaComponent:0.75];
+    BOOL low = _device.batteryPercent <= 20 && !_device.charging;
+    self.batteryIcon.tintColor = self.batteryLabel.textColor = low ? UIColor.systemRedColor : normal;
+    self.networkIcon.tintColor = _device.network == DeviceNetworkOffline ? UIColor.systemOrangeColor : normal;
+}
+
 - (void)layoutSubviews {
+    // With the bars at their 8 pt minimum, the full stack needs 168 pt.
+    // Keep the original meters above the keyboard in short landscape windows.
+    BOOL shortWindow = CGRectGetHeight(self.bounds) < 170;
+    self.batteryIcon.hidden = self.batteryLabel.hidden = shortWindow || _device.batteryPercent < 0;
+    self.networkIcon.hidden = shortWindow || _device.network == DeviceNetworkUnknown;
     [super layoutSubviews];
     // Only the top of the full-height tap target contains visible meters.
     if (self.metersDidLayout)
         self.metersDidLayout(CGSizeMake(CGRectGetWidth(self.bounds), CGRectGetMaxY(_meters.frame)));
+}
+
+- (UIImageView *)addStatusIconTo:(UIStackView *)stack height:(CGFloat)height {
+    UIImageView *icon = [UIImageView new];
+    icon.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:10 weight:UIImageSymbolWeightSemibold];
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    [stack addArrangedSubview:icon];
+    [icon.widthAnchor constraintEqualToConstant:13].active = YES;
+    // A hidden arranged view must be able to collapse to zero.
+    NSLayoutConstraint *size = [icon.heightAnchor constraintEqualToConstant:height];
+    size.priority = UILayoutPriorityRequired - 1;
+    size.active = YES;
+    return icon;
 }
 
 - (UIImageView *)addIcon:(NSString *)symbol to:(UIStackView *)stack {
@@ -276,10 +363,13 @@ NSString *MonitorDetailsHint(void) {
     [stack addArrangedSubview:bar];
     NSLayoutConstraint *height = [bar.heightAnchor constraintEqualToConstant:48];
     height.priority = UILayoutPriorityDefaultLow;
+    // About 36 pt per bar with the cover display's keyboard up.
+    NSLayoutConstraint *compact = [bar.heightAnchor constraintLessThanOrEqualToAnchor:self.heightAnchor multiplier:0.14];
+    compact.priority = UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
         [bar.widthAnchor constraintEqualToConstant:4],
         [bar.heightAnchor constraintGreaterThanOrEqualToConstant:8],
-        height,
+        height, compact,
     ]];
     return bar;
 }
@@ -297,6 +387,7 @@ NSString *MonitorDetailsHint(void) {
     self.heatIcon.hidden = self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad &&
                            reading.thermalState == NSProcessInfoThermalStateNominal;
     self.heatIcon.tintColor = MonitorThermalColor(reading.thermalState, [foreground colorWithAlphaComponent:0.35]);
+    [self applyDeviceColors];
 }
 
 - (void)showReading:(MonitorReading *)reading {

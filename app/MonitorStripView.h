@@ -5,8 +5,9 @@
 //  Meters in what the terminal leaves right of its last column (TerminalView's
 //  marginView): the CPU and the memory as the guest's top and free count them
 //  (the device's CPUs; the app's memory against what iOS lets it have before
-//  ending it), and how hot the device runs (MonitorSampler). Read while its
-//  window's scene is in the foreground; touches go through it to the terminal,
+//  ending it), and how hot the device runs (MonitorSampler). Battery and
+//  network indicators follow DeviceStatus notifications. The sampler runs
+//  in the foreground. Touches go through to the terminal,
 //  whose tap on it shows their details (MonitorDetailViewController).
 //
 

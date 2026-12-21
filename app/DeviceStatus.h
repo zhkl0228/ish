@@ -3,6 +3,26 @@
 //  iSH
 //
 
+#import <Foundation/Foundation.h>
+
+typedef NS_ENUM(NSInteger, DeviceNetwork) {
+    DeviceNetworkUnknown,
+    DeviceNetworkOffline,
+    DeviceNetworkWiFi,
+    DeviceNetworkCellular,
+    DeviceNetworkOther,
+};
+
+typedef struct {
+    NSInteger batteryPercent; // -1 when unavailable
+    BOOL charging;
+    DeviceNetwork network;
+} DeviceStatusReading;
+
+// Read and delivered on the main thread, using the same monitors as /proc.
+extern NSNotificationName const DeviceStatusDidChangeNotification;
+DeviceStatusReading DeviceStatusCurrent(void);
+
 // Starts keeping what /proc/ish/network and /proc/ish/power say, as iOS says
 // it changes: on the main thread, as the app starts
 void DeviceStatusStart(void);

@@ -62,6 +62,7 @@ private final class FixtureController: UIViewController {
     private let fixture = TTYFixture()
     private lazy var terminal = fixture.bridge as! GhosttyBridge
     private let status = UILabel()
+    private let codexScroll = ProcessInfo.processInfo.arguments.contains("--codex-scroll")
     private let mouseTest = ProcessInfo.processInfo.arguments.contains("--mouse-test")
     private let agentPrompt = ProcessInfo.processInfo.arguments.contains("--agent-prompt")
     private let input = UITextField()
@@ -110,7 +111,19 @@ private final class FixtureController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         let text = (0..<4000).map { "output \($0) 中文\r\n" }.joined()
-        let mouse = mouseTest ? "\u{1b}[?1000h\u{1b}[?1006h" : ""
+        #if !ISH_TERMINAL_BASELINE
+        if codexScroll {
+            terminal.setVisible(true)
+            terminal.codexScrollGroup = { 42 }
+            var notches = 0
+            terminal.input = { [weak self] data in
+                // Each SGR wheel report ends in M, even when reads coalesce.
+                notches += data.count { $0 == 0x4d }
+                self?.status.accessibilityValue = String(notches)
+            }
+        }
+        #endif
+        let mouse = mouseTest || codexScroll ? "\u{1b}[?1000h\u{1b}[?1006h" : ""
         fixture.writeOutput(Data((text + mouse + "$ \u{1b}]0;Ready\u{7}").utf8))
     }
 }

@@ -31,6 +31,28 @@ final class GestureTests: XCTestCase {
 
     #if !ISH_TERMINAL_BASELINE
     @MainActor
+    func testCodexFlickScrollsFartherThanSlowDrag() async throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--gesture-test", "--codex-scroll"]
+        app.launch()
+        let counter = app.staticTexts["Ready"]
+        XCTAssertTrue(counter.waitForExistence(timeout: 10))
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        func drag(speed: CGFloat) async throws -> Int {
+            start.press(forDuration: 0.04, thenDragTo: end, withVelocity: XCUIGestureVelocity(rawValue: speed),
+                        thenHoldForDuration: 0)
+            // Include the entire deceleration after lift.
+            try await Task.sleep(for: .milliseconds(450))
+            return try XCTUnwrap((counter.value as? String).flatMap(Int.init))
+        }
+        let slow = try await drag(speed: 300)
+        let fast = try await drag(speed: 2200) - slow
+        XCTAssertGreaterThan(slow, 0)
+        XCTAssertGreaterThan(fast, slow)
+    }
+
+    @MainActor
     func testMouseClickAwayFromCursorKeepsKeyboard() {
         checkKeyboardStaysOpen("--mouse-test")
     }
