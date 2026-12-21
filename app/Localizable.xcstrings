@@ -606,13 +606,24 @@
         }
       }
     },
-    "User %1$@ · System %2$@" : {
-      "comment" : "Meter details: the CPUs' user and system shares",
+    "User %1$@ · Sys %2$@ ↑%3$@ ↓%4$@" : {
+      "comment" : "CPU shares and device upload and download rates in bytes per second",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用户 %1$@ · 系统 %2$@"
+            "value" : "用户 %1$@ · 系统 %2$@ ↑%3$@ ↓%4$@"
+          }
+        }
+      }
+    },
+    "User %1$@, system %2$@, device upload %3$@, download %4$@" : {
+      "comment" : "CPU shares and device transfer rates read aloud",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用户 %1$@，系统 %2$@，设备上传 %3$@，下载 %4$@"
           }
         }
       }

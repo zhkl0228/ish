@@ -7,6 +7,9 @@
 #import "MonitorStripView.h"
 #import "UserPreferences.h"
 #include "fs/proc/ish.h"
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <sys/socket.h>
 
 static const CGFloat kWidth = 264;
 static const CGFloat kInset = 16;
@@ -17,6 +20,39 @@ static NSString *Percent(double fraction) {
 
 static NSString *Bytes(uint64_t bytes) {
     return [NSByteCountFormatter stringFromByteCount:(long long) bytes countStyle:NSByteCountFormatterCountStyleMemory];
+}
+
+// One AF_LINK record per physical interface. VPN and loopback traffic
+// must not be added to the bytes already counted on Wi-Fi or cellular.
+static NSDictionary<NSString *, NSData *> *DeviceTraffic(void) {
+    struct ifaddrs *interfaces;
+    if (getifaddrs(&interfaces) != 0)
+        return nil;
+    NSMutableDictionary *traffic = [NSMutableDictionary dictionary];
+    for (struct ifaddrs *i = interfaces; i; i = i->ifa_next) {
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_LINK || !i->ifa_data || !(i->ifa_flags & IFF_UP))
+            continue;
+        NSString *name = @(i->ifa_name);
+        if ([name hasPrefix:@"en"] || [name hasPrefix:@"pdp_ip"])
+            traffic[name] = [NSData dataWithBytes:i->ifa_data length:sizeof(struct if_data)];
+    }
+    freeifaddrs(interfaces);
+    return traffic;
+}
+
+static NSString *Rate(double bytesPerSecond, BOOL compact) {
+    static NSString *const shortUnits[] = {@"B", @"K", @"M", @"G"};
+    static NSString *const units[] = {@" B/s", @" KB/s", @" MB/s", @" GB/s"};
+    // Promote before rounding to keep the number within three characters.
+    unsigned unit = 0;
+    while (bytesPerSecond >= 999.5 && unit < 3) {
+        bytesPerSecond /= 1000;
+        unit++;
+    }
+    NSString *suffix = compact ? shortUnits[unit] : units[unit];
+    if (unit && bytesPerSecond < 10)
+        return [NSString stringWithFormat:@"%.2g%@", bytesPerSecond, suffix];
+    return [NSString stringWithFormat:@"%.0f%@", bytesPerSecond, suffix];
 }
 
 // A process as the details tell it from another that took its pid
@@ -42,6 +78,8 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
 @property UIStackView *stack;
 @property UILabel *cpuValue;
 @property UILabel *cpuSplit;
+@property NSDictionary<NSString *, NSData *> *lastTraffic;
+@property CFTimeInterval lastTrafficTime;
 @property UIStackView *cores;
 @property UILabel *load;
 // The three processes taking the most of the CPUs, each a row of its name,
@@ -137,6 +175,8 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
     // The CPUs: all of them, user and system, each one, the device's load
     self.cpuValue = [self addHeading:@"CPU"];
     self.cpuSplit = [self addDetail];
+    self.cpuSplit.numberOfLines = 1;
+    self.cpuSplit.allowsDefaultTighteningForTruncation = YES;
     UIStackView *cores = [UIStackView new];
     cores.spacing = 4;
     cores.translatesAutoresizingMaskIntoConstraints = NO;
@@ -302,7 +342,40 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
     }];
 }
 
+// Sample only while the details are visible. Match each interface across
+// readings so a newly active connection starts with its own baseline.
+- (void)updateCPUSplit:(MonitorReading *)reading {
+    NSDictionary<NSString *, NSData *> *traffic = DeviceTraffic();
+    CFTimeInterval now = CACurrentMediaTime();
+    CFTimeInterval elapsed = now - self.lastTrafficTime;
+    uint64_t sent = 0, received = 0;
+    for (NSString *name in traffic) {
+        const struct if_data *before = self.lastTraffic[name].bytes;
+        const struct if_data *after = traffic[name].bytes;
+        if (!before || timercmp(&before->ifi_lastchange, &after->ifi_lastchange, !=))
+            continue;
+        // Darwin's per-interface byte counters wrap at 32 bits.
+        sent += (uint32_t) (after->ifi_obytes - before->ifi_obytes);
+        received += (uint32_t) (after->ifi_ibytes - before->ifi_ibytes);
+    }
+    BOOL measured = reading.counted && traffic && self.lastTraffic && elapsed > 0;
+    double upload = measured ? sent / elapsed : 0;
+    double download = measured ? received / elapsed : 0;
+    NSString *user = reading.counted ? Percent(reading.cpuUser) : @"–";
+    NSString *system = reading.counted ? Percent(reading.cpuSystem) : @"–";
+    NSString *line = NSLocalizedString(@"User %1$@ · Sys %2$@ ↑%3$@ ↓%4$@", @"CPU shares and device upload and download rates in bytes per second");
+    self.cpuSplit.text = [NSString stringWithFormat:line, user, system,
+                          measured ? Rate(upload, YES) : @"–", measured ? Rate(download, YES) : @"–"];
+    NSString *spoken = NSLocalizedString(@"User %1$@, system %2$@, device upload %3$@, download %4$@", @"CPU shares and device transfer rates read aloud");
+    self.cpuSplit.accessibilityLabel = [NSString stringWithFormat:spoken, user, system,
+                                        measured ? Rate(upload, NO) : @"–", measured ? Rate(download, NO) : @"–"];
+    self.lastTraffic = traffic;
+    self.lastTrafficTime = now;
+}
+
 - (void)samplerDidRead:(NSNotification *)notification {
+    if (self.view.window)
+        [self updateCPUSplit:self.sampler.reading];
     [UIView animateWithDuration:0.3 animations:^{
         [self showReading:self.sampler.reading];
         [self.view layoutIfNeeded];
@@ -312,11 +385,8 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
 - (void)showReading:(MonitorReading *)reading {
     // The CPUs as they were until counted again (the first reading after the
     // scene comes back)
-    if (reading.counted) {
+    if (reading.counted)
         self.cpuValue.text = Percent(reading.cpuBusy);
-        self.cpuSplit.text = [NSString stringWithFormat:NSLocalizedString(@"User %1$@ · System %2$@", @"Meter details: the CPUs' user and system shares"),
-                              Percent(reading.cpuUser), Percent(reading.cpuSystem)];
-    }
     NSArray<NSNumber *> *coreBusy = reading.coreBusy;
     if (coreBusy.count != 0 && self.cores.arrangedSubviews.count != coreBusy.count) {
         for (UIView *bar in self.cores.arrangedSubviews)
@@ -396,6 +466,9 @@ static NSString *ThermalMeaning(NSProcessInfoThermalState state) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    self.lastTraffic = nil;
+    [self updateCPUSplit:self.sampler.reading];
+    [self updateSize];
     self.sampler.wantsProcesses = !self.keyboardUp;
 }
 
