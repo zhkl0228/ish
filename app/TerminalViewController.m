@@ -210,11 +210,9 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // the column has not the room for them under the CPU and the memory
 // (updateColumnKeys): an agent's /, vi's :, a pager's b, space and q
 @property NSArray<UIView *> *columnKeysGivingWay;
-// The letter pad (FlickPadView), to type with the keyboard down: shown and
-// put away by the column's first key (padKey: pressPadKey:), on its glass
-// left of the column's keys (padGlass). Put away as the keyboard comes up,
-// or the column goes; while shown, a tap brings the keyboard up nowhere
-// (TerminalView's keyboardWithheld).
+// The letter pad opens with the floating tools or from the column's first
+// key. It closes when the keyboard comes up or the column goes away.
+// While shown, it keeps taps from raising the keyboard (keyboardWithheld).
 @property BarButton *padKey;
 @property BarButton *columnPasteKey;
 @property FlickPadView *pad;
@@ -1772,6 +1770,8 @@ static const CGFloat kColumnKeysBottom = 24;
         weakSelf.floatingTools.meterSize = size;
     };
     floating.didToggle = ^{
+        FloatingToolsView *tools = weakSelf.floatingTools;
+        weakSelf.padShown = tools.expanded && tools.opensWithPad;
         [weakSelf updateMonitorColumn];
         [weakSelf updateColumnProfile];
     };
@@ -1911,6 +1911,8 @@ static const CGFloat kColumnKeysBottom = 24;
 
 - (void)pressPadKey:(id)sender {
     self.padShown = !self.padShown;
+    if (!self.floatingTools.hidden)
+        self.floatingTools.opensWithPad = self.padShown;
     [self updateColumnKeys];
 }
 
@@ -1924,7 +1926,9 @@ static const CGFloat kColumnKeysBottom = 24;
     self.termView.keyboardWithheld = padShown;
     [self.pad reset];
     self.padTop = NAN;
-    if (padShown)
+    // Floating tools place the pad in didMoveTools after laying out the panel.
+    // Its old frame could make the pad dodge a cursor nowhere near the keys.
+    if (padShown && self.floatingTools.hidden)
         [self placePad:NO];
     self.padGlass.hidden = !padShown;
 }

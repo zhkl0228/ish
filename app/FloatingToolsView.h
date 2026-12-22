@@ -8,6 +8,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithPanelWidth:(CGFloat)width;
 @property (readonly) UIStackView *contentStack;
 @property (nonatomic, getter=isExpanded) BOOL expanded;
+// The user's choice for the next expansion, independent of automatic dismissal.
+@property (nonatomic) BOOL opensWithPad;
 @property (readonly) BOOL onLeft;
 // Space occupied by the meters in the upper right of the terminal.
 @property (nonatomic) CGSize meterSize;

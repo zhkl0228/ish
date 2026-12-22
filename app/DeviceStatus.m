@@ -72,6 +72,23 @@ static DeviceNetwork NetworkForPath(nw_path_t path) {
     return DeviceNetworkUnknown;
 }
 
+// iOS keeps virtual interfaces around even with the VPN off. Only consider
+// tunnels on the current path. Split routes may not appear on this path.
+static BOOL PathUsesVPN(nw_path_t path) {
+    if (nw_path_get_status(path) != nw_path_status_satisfied ||
+            !nw_path_uses_interface_type(path, nw_interface_type_other))
+        return NO;
+    __block BOOL tunnel = NO;
+    nw_path_enumerate_interfaces(path, ^bool(nw_interface_t interface) {
+        if (nw_interface_get_type(interface) == nw_interface_type_other) {
+            const char *name = nw_interface_get_name(interface);
+            tunnel = !strncmp(name, "utun", 4) || !strncmp(name, "ipsec", 5) || !strncmp(name, "ppp", 3);
+        }
+        return !tunnel;
+    });
+    return tunnel;
+}
+
 static const char *PathStatusName(nw_path_status_t status) {
     switch (status) {
     case nw_path_status_invalid: return "invalid";
@@ -145,8 +162,10 @@ void DeviceStatusStart(void) {
         network_report = report;
         unlock(&status_lock);
         DeviceNetwork network = NetworkForPath(path);
-        if (deviceReading.network != network) {
+        BOOL usesVPN = PathUsesVPN(path);
+        if (deviceReading.network != network || deviceReading.usesVPN != usesVPN) {
             deviceReading.network = network;
+            deviceReading.usesVPN = usesVPN;
             [NSNotificationCenter.defaultCenter postNotificationName:DeviceStatusDidChangeNotification object:nil];
         }
     });

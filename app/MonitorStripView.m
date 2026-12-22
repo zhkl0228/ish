@@ -195,6 +195,7 @@ NSString *MonitorDetailsHint(void) {
 @property UIImageView *batteryIcon;
 @property UILabel *batteryLabel;
 @property UIImageView *networkIcon;
+@property UILabel *vpnLabel;
 
 @end
 
@@ -228,6 +229,9 @@ NSString *MonitorDetailsHint(void) {
         self.batteryIcon = [self addStatusIconTo:stack height:8];
         self.batteryLabel = [self addLabelTo:stack];
         self.networkIcon = [self addStatusIconTo:stack height:11];
+        self.vpnLabel = [self addLabelTo:stack];
+        self.vpnLabel.font = [UIFont systemFontOfSize:8 weight:UIFontWeightBold width:UIFontWidthCondensed];
+        self.vpnLabel.text = @"VPN";
         [stack setCustomSpacing:10 afterView:self.cpuBar];
         [stack setCustomSpacing:10 afterView:self.memoryBar];
         [stack setCustomSpacing:9 afterView:self.heatIcon];
@@ -248,6 +252,7 @@ NSString *MonitorDetailsHint(void) {
             [self.cpuLabel.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor],
             [self.memoryLabel.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor],
             [self.batteryLabel.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor],
+            [self.vpnLabel.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor],
             [self.cpuBar.heightAnchor constraintEqualToAnchor:self.memoryBar.heightAnchor],
         ]];
         [self applyColors];
@@ -300,6 +305,8 @@ NSString *MonitorDetailsHint(void) {
             break;
     }
     self.networkIcon.image = symbol ? [UIImage systemImageNamed:symbol] : nil;
+    if (_device.usesVPN)
+        [spoken addObject:@"VPN"];
     self.accessibilityValue = [spoken componentsJoinedByString:@", "];
     [self applyDeviceColors];
     [self setNeedsLayout];
@@ -310,14 +317,17 @@ NSString *MonitorDetailsHint(void) {
     BOOL low = _device.batteryPercent <= 20 && !_device.charging;
     self.batteryIcon.tintColor = self.batteryLabel.textColor = low ? UIColor.systemRedColor : normal;
     self.networkIcon.tintColor = _device.network == DeviceNetworkOffline ? UIColor.systemOrangeColor : normal;
+    self.vpnLabel.textColor = self.foregroundColor;
 }
 
 - (void)layoutSubviews {
-    // With the bars at their 8 pt minimum, the full stack needs 168 pt.
+    // With the bars at their 8 pt minimum, the stack needs 168 pt plus
+    // one small label and its spacing when a VPN is in use.
     // Keep the original meters above the keyboard in short landscape windows.
-    BOOL shortWindow = CGRectGetHeight(self.bounds) < 170;
+    BOOL shortWindow = CGRectGetHeight(self.bounds) < (_device.usesVPN ? 184 : 170);
     self.batteryIcon.hidden = self.batteryLabel.hidden = shortWindow || _device.batteryPercent < 0;
     self.networkIcon.hidden = shortWindow || _device.network == DeviceNetworkUnknown;
+    self.vpnLabel.hidden = shortWindow || !_device.usesVPN;
     [super layoutSubviews];
     // Only the top of the full-height tap target contains visible meters.
     if (self.metersDidLayout)

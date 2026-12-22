@@ -4,6 +4,7 @@
 @end
 
 static NSString *const kPositionKey = @"FloatingTerminalToolsPosition";
+static NSString *const kOpensWithPadKey = @"FloatingTerminalToolsOpensWithPad";
 static const CGFloat kHandleSize = 44;
 
 @implementation FloatingToolsView {
@@ -41,9 +42,10 @@ static const CGFloat kHandleSize = 44;
         style.background.backgroundInsets = NSDirectionalEdgeInsetsMake(6, 6, 6, 6);
         style.baseForegroundColor = UIColor.labelColor;
         style.baseBackgroundColor = UIColor.secondarySystemBackgroundColor;
-        style.image = [UIImage systemImageNamed:@"slider.horizontal.3"];
         _handle.configuration = style;
-        _handle.accessibilityLabel = NSLocalizedString(@"Terminal Tools", @"Floating terminal tools handle");
+        NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:kOpensWithPadKey];
+        _opensWithPad = saved == nil || saved.boolValue;
+        [self updateHandleImage];
         _handle.accessibilityHint = NSLocalizedString(@"Drag to move to either edge.", @"Floating terminal tools handle");
         _handle.accessibilityValue = NSLocalizedString(@"Collapsed", @"Floating terminal tools");
         [_handle addTarget:self action:@selector(toggleTools) forControlEvents:UIControlEventPrimaryActionTriggered];
@@ -56,6 +58,21 @@ static const CGFloat kHandleSize = 44;
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
     return hit == self ? nil : hit;
+}
+
+- (void)updateHandleImage {
+    UIButtonConfiguration *style = _handle.configuration;
+    style.image = [UIImage systemImageNamed:self.opensWithPad ? @"square.grid.3x3" : @"slider.horizontal.3"];
+    _handle.configuration = style;
+    _handle.accessibilityLabel = self.opensWithPad
+        ? NSLocalizedString(@"Terminal Tools and Letter Pad", @"Floating terminal tools handle with the letter pad")
+        : NSLocalizedString(@"Terminal Tools", @"Floating terminal tools handle");
+}
+
+- (void)setOpensWithPad:(BOOL)opensWithPad {
+    _opensWithPad = opensWithPad;
+    [NSUserDefaults.standardUserDefaults setBool:opensWithPad forKey:kOpensWithPadKey];
+    [self updateHandleImage];
 }
 
 - (void)toggleTools {

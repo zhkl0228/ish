@@ -17,6 +17,7 @@ typedef struct {
     NSInteger batteryPercent; // -1 when unavailable
     BOOL charging;
     DeviceNetwork network;
+    BOOL usesVPN; // A tunnel on the monitored path, independent of the physical link.
 } DeviceStatusReading;
 
 // Read and delivered on the main thread, using the same monitors as /proc.
