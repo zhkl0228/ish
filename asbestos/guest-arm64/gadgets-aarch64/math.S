@@ -11964,97 +11964,130 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
     stp x9, xzr, [x10]
     gret
 
-/*
- * FCMP/FCMPE - Floating-point compare (scalar)
- *
- * Code stream: [gadget addr][rn | rm<<8 | type<<16]
- * type: 0=single (32-bit), 1=double (64-bit)
- */
+// Base Armv8 FCVTL/FCVTN honor AHP, but integer conversions always
+// use IEEE halves. FZ16 is applied explicitly on the half side.
+.macro ieee_half_begin
+    ldr w12, [_cpu, #CPU_fpcr]
+    tbz w12, #26, 1f
+    bic w9, w12, #(1 << 26)
+    msr fpcr, x9
+1:
+.endm
+
+.macro ieee_half_end
+    tbz w12, #26, 1f
+    msr fpcr, x12
+1:
+.endm
+
+// Remove subnormal magnitudes, retaining signs. v3 holds the removed bits.
+.macro flush_half src
+    mov v3.16b, \src\().16b
+    bic v3.8h, #0x80, lsl #8
+    movi v4.8h, #4, lsl #8
+    cmhi v4.8h, v4.8h, v3.8h
+    and v3.16b, v3.16b, v4.16b
+    bic \src\().16b, \src\().16b, v3.16b
+.endm
+
+// Dispatch on the guest condition, restoring NZCV after computing the
+// entry address. AL and NV both hold for conditional FP instructions.
+.macro fp_condition cond, yes, no
+    adr x16, 1f
+    add x16, x16, \cond, lsl #3
+    load_flags
+    br x16
+1:
+.irp cc, eq,ne,cs,cc,mi,pl,vs,vc,hi,ls,ge,lt,gt,le
+    b.\cc \yes
+    b \no
+.endr
+    b \yes
+    nop
+    b \yes
+.endm
+
+// FCCMP/E: rn | rm<<8 | type<<16 | cond<<20 | nzcv<<24 | e<<28.
+// A false condition must not touch FPSR even for signaling NaNs.
+.gadget fccmp_scalar
+    ldr x8, [_pc], #8
+    ubfx x9, x8, #20, #4
+    fp_condition x9, .Lfccmp_taken, .Lfccmp_imm
+.Lfccmp_imm:
+    ubfx w9, w8, #24, #4
+    lsl w9, w9, #28
+    str w9, [_cpu, #CPU_nzcv]
+    gret
+.Lfccmp_taken:
+    lsr w15, w8, #28
+    b .Lfcmp_reg
+
+// FCMP/E: rn | rm<<8 | type<<16 | e<<24. The zero form ignores Rm.
+.gadget fcmp_zero_scalar
+    ldr x8, [_pc], #8
+    lsr w15, w8, #24
+    movi v2.2d, #0
+    b .Lfcmp_compare
 .gadget fcmp_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rn (fp reg)
-    ubfx x10, x8, #8, #5    // rm (fp reg)
-    ubfx x11, x8, #16, #2   // type
-
-    // Load Rn
-    add x12, _cpu, #CPU_fp
-    lsl x13, x9, #4
-    add x12, x12, x13
-
-    cbz x11, .Lfcmp_rn_single
-    ldr d0, [x12]
-    b .Lfcmp_load_rm
-.Lfcmp_rn_single:
-    ldr s0, [x12]
-
-.Lfcmp_load_rm:
-    // Load Rm
-    add x14, _cpu, #CPU_fp
-    lsl x15, x10, #4
-    add x14, x14, x15
-
-    cbz x11, .Lfcmp_rm_single
-    ldr d1, [x14]
-    b .Lfcmp_do
-.Lfcmp_rm_single:
-    ldr s1, [x14]
-
-.Lfcmp_do:
-    // bit 24: FCMPE
-    cbz x11, .Lfcmp_do_single
-    tbnz x8, #24, 1f
-    fcmp d0, d1
+    ldr x8, [_pc], #8
+    lsr w15, w8, #24
+.Lfcmp_reg:
+    add x13, _cpu, #CPU_fp
+    ubfx x10, x8, #8, #5
+    ldr q2, [x13, x10, lsl #4]
+.Lfcmp_compare:
+    add x13, _cpu, #CPU_fp
+    and x9, x8, #31
+    ldr q1, [x13, x9, lsl #4]
+    tbnz x8, #17, .Lfcmp_half
+    tbz x8, #16, .Lfcmp_single
+    tbnz w15, #0, 1f
+    fcmp d1, d2
     b .Lfcmp_store
-1:  fcmpe d0, d1
+1:  fcmpe d1, d2
     b .Lfcmp_store
-.Lfcmp_do_single:
-    tbnz x8, #24, 2f
-    fcmp s0, s1
+.Lfcmp_half:
+    // Widen only the two active lanes. Quieting a signaling NaN raises
+    // IOC, matching FCMP. FCMPE also raises IOC for a quiet NaN.
+    mov h1, v1.h[0]
+    mov v1.h[1], v2.h[0]
+    ieee_half_begin
+    tbz w12, #19, 2f
+    flush_half v1
+2:  fcvtl v1.4s, v1.4h
+    ieee_half_end
+    mov s2, v1.s[1]
+.Lfcmp_single:
+    tbnz w15, #0, 1f
+    fcmp s1, s2
     b .Lfcmp_store
-2:  fcmpe s0, s1
-
+1:  fcmpe s1, s2
 .Lfcmp_store:
-    mrs x17, nzcv
-    str w17, [_cpu, #CPU_nzcv]
+    store_flags
     gret
 
-/*
- * FCMP/FCMPE - Floating-point compare with zero (scalar)
- *
- * Code stream: [gadget addr][rn | type<<16]
- * type: 0=single (32-bit), 1=double (64-bit)
- */
-.gadget fcmp_zero_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rn (fp reg)
-    ubfx x11, x8, #16, #2   // type
-
-    add x12, _cpu, #CPU_fp
-    lsl x13, x9, #4
-    add x12, x12, x13
-
-    // bit 24: FCMPE
-    cbz x11, .Lfcmp_zero_single
-    ldr d0, [x12]
-    tbnz x8, #24, 1f
-    fcmp d0, #0.0
-    b .Lfcmp_zero_store
-1:  fcmpe d0, #0.0
-    b .Lfcmp_zero_store
-.Lfcmp_zero_single:
-    ldr s0, [x12]
-    tbnz x8, #24, 2f
-    fcmp s0, #0.0
-    b .Lfcmp_zero_store
-2:  fcmpe s0, #0.0
-
-.Lfcmp_zero_store:
-    mrs x17, nzcv
-    str w17, [_cpu, #CPU_nzcv]
+// FCSEL: [rd | rn<<8 | rm<<16 | type<<24][cond]. Copy raw bits;
+// no rounding, NaN quieting or flushing applies to the selected lane.
+.gadget fcsel_scalar
+    ldp x8, x9, [_pc], #16
+    fp_condition x9, .Lfcsel_true, .Lfcsel_false
+.Lfcsel_true:
+    ubfx x10, x8, #8, #5
+    b .Lfcsel_load
+.Lfcsel_false:
+    ubfx x10, x8, #16, #5
+.Lfcsel_load:
+    add x13, _cpu, #CPU_fp
+    add x10, x13, x10, lsl #4
+    and x9, x8, #31
+    tbnz x8, #25, 1f
+    tbz x8, #24, 2f
+    ldr d0, [x10]
+    b 3f
+1:  ldr h0, [x10]
+    b 3f
+2:  ldr s0, [x10]
+3:  str q0, [x13, x9, lsl #4]
     gret
 
 /*
@@ -12527,308 +12560,6 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
     str xzr, [x17, #4]
     str xzr, [x17, #8]
     gret
-/*
- * FCCMP - Floating-point conditional compare
- * Code stream: [gadget addr][rn | rm<<8 | ftype<<16 | cond<<20 | nzcv<<24]
- * If cond is true: compare Vn vs Vm and set NZCV from result
- * If cond is false: set NZCV to immediate nzcv value
- */
-.gadget fccmp_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-    and x9, x8, #0x1f       // rn
-    ubfx x10, x8, #8, #5    // rm
-    ubfx x12, x8, #16, #4   // ftype
-    ubfx x17, x8, #20, #4   // cond
-    ubfx x20, x8, #24, #4   // nzcv (immediate)
-
-    // Read current NZCV flags from memory (not hardware, which may be
-    // clobbered by TLB lookups in intervening load/store gadgets)
-    ldr w21, [_cpu, #CPU_nzcv]
-
-    // Check if condition is true
-    // We need to test the condition. Use a conditional branch trick:
-    // Branch over the "set immediate" path if condition is met
-    // Encode condition check using csel
-    cmp x17, #0
-    b.eq .Lfccmp_check_eq
-    cmp x17, #1
-    b.eq .Lfccmp_check_ne
-    cmp x17, #2
-    b.eq .Lfccmp_check_cs
-    cmp x17, #3
-    b.eq .Lfccmp_check_cc
-    cmp x17, #4
-    b.eq .Lfccmp_check_mi
-    cmp x17, #5
-    b.eq .Lfccmp_check_pl
-    cmp x17, #8
-    b.eq .Lfccmp_check_hi
-    cmp x17, #9
-    b.eq .Lfccmp_check_ls
-    cmp x17, #10
-    b.eq .Lfccmp_check_ge
-    cmp x17, #11
-    b.eq .Lfccmp_check_lt
-    cmp x17, #12
-    b.eq .Lfccmp_check_gt
-    cmp x17, #13
-    b.eq .Lfccmp_check_le
-    cmp x17, #14
-    b.eq .Lfccmp_check_al
-    // VS(6), VC(7) and AL(14)/NV(15)
-    cmp x17, #6
-    b.eq .Lfccmp_check_vs
-    cmp x17, #7
-    b.eq .Lfccmp_check_vc
-    b .Lfccmp_check_al       // default: always
-
-    // Each check: restore NZCV, test condition, branch
-.Lfccmp_check_eq:
-    msr nzcv, x21
-    b.eq .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_ne:
-    msr nzcv, x21
-    b.ne .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_cs:
-    msr nzcv, x21
-    b.cs .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_cc:
-    msr nzcv, x21
-    b.cc .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_mi:
-    msr nzcv, x21
-    b.mi .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_pl:
-    msr nzcv, x21
-    b.pl .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_vs:
-    msr nzcv, x21
-    b.vs .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_vc:
-    msr nzcv, x21
-    b.vc .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_hi:
-    msr nzcv, x21
-    b.hi .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_ls:
-    msr nzcv, x21
-    b.ls .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_ge:
-    msr nzcv, x21
-    b.ge .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_lt:
-    msr nzcv, x21
-    b.lt .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_gt:
-    msr nzcv, x21
-    b.gt .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_le:
-    msr nzcv, x21
-    b.le .Lfccmp_do_compare
-    b .Lfccmp_set_imm
-.Lfccmp_check_al:
-    b .Lfccmp_do_compare
-
-.Lfccmp_set_imm:
-    // Condition was false: set NZCV from immediate
-    lsl x20, x20, #28       // shift nzcv into position
-    str w20, [_cpu, #CPU_nzcv]
-    gret
-
-.Lfccmp_do_compare:
-    // Condition was true: do the actual FP compare
-    add x13, _cpu, #CPU_fp
-    lsl x14, x9, #4
-    add x14, x13, x14       // &Vn
-    lsl x15, x10, #4
-    add x15, x13, x15       // &Vm
-
-    // bit 28: FCCMPE
-    cbz x12, .Lfccmp_single
-    ldr d0, [x14]
-    ldr d1, [x15]
-    tbnz x8, #28, 1f
-    fcmp d0, d1
-    store_flags
-    gret
-1:  fcmpe d0, d1
-    store_flags
-    gret
-.Lfccmp_single:
-    ldr s0, [x14]
-    ldr s1, [x15]
-    tbnz x8, #28, 2f
-    fcmp s0, s1
-    store_flags
-    gret
-2:  fcmpe s0, s1
-    store_flags
-    gret
-
-/*
- * FCSEL - Floating-point conditional select
- * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | ftype<<24][cond]
- * Rd = cond ? Rn : Rm
- */
-.gadget fcsel_scalar
-    ldr x8, [_pc]
-    ldr x20, [_pc, #8]      // cond (save in x20, callee-saved won't be clobbered)
-    add _pc, _pc, #16
-    and x9, x8, #0x1f       // rd
-    ubfx x10, x8, #8, #5    // rn
-    ubfx x11, x8, #16, #5   // rm
-    ubfx x12, x8, #24, #4   // ftype
-
-    add x13, _cpu, #CPU_fp
-    lsl x14, x10, #4
-    add x14, x13, x14       // &Vn
-    lsl x15, x11, #4
-    add x15, x13, x15       // &Vm
-    lsl x16, x9, #4
-    add x16, x13, x16       // &Vd
-
-    // Load both operands
-    cbz x12, .Lfcsel_single
-    ldr d0, [x14]           // Vn (double)
-    ldr d1, [x15]           // Vm (double)
-    b .Lfcsel_select
-.Lfcsel_single:
-    ldr s0, [x14]           // Vn (single)
-    ldr s1, [x15]           // Vm (single)
-
-.Lfcsel_select:
-    // Load guest NZCV from memory (not hardware, which may be clobbered by
-    // TLB lookups in intervening load/store gadgets).
-    // The dispatch uses cmp which also clobbers hardware flags, so we restore
-    // guest NZCV from x17 at each condition label before testing.
-    ldr w17, [_cpu, #CPU_nzcv]
-
-    cmp x20, #0
-    b.eq .Lfcsel_eq
-    cmp x20, #1
-    b.eq .Lfcsel_ne
-    cmp x20, #10
-    b.eq .Lfcsel_ge
-    cmp x20, #11
-    b.eq .Lfcsel_lt
-    cmp x20, #12
-    b.eq .Lfcsel_gt
-    cmp x20, #13
-    b.eq .Lfcsel_le
-    cmp x20, #2
-    b.eq .Lfcsel_cs
-    cmp x20, #3
-    b.eq .Lfcsel_cc
-    cmp x20, #4
-    b.eq .Lfcsel_mi
-    cmp x20, #5
-    b.eq .Lfcsel_pl
-    cmp x20, #6
-    b.eq .Lfcsel_vs
-    cmp x20, #7
-    b.eq .Lfcsel_vc
-    cmp x20, #8
-    b.eq .Lfcsel_hi
-    cmp x20, #9
-    b.eq .Lfcsel_ls
-    b .Lfcsel_true           // AL/NV: always true
-
-    // Each label: restore guest NZCV, test condition, branch to true/false
-.Lfcsel_eq:
-    msr nzcv, x17
-    b.eq .Lfcsel_true
-    b .Lfcsel_false
-.Lfcsel_ne:
-    msr nzcv, x17
-    b.ne .Lfcsel_true
-    b .Lfcsel_false
-.Lfcsel_cs:
-    msr nzcv, x17
-    b.cs .Lfcsel_true
-    b .Lfcsel_false
-.Lfcsel_cc:
-    msr nzcv, x17
-    b.cc .Lfcsel_true
-    b .Lfcsel_false
-.Lfcsel_mi:
-    msr nzcv, x17
-    b.mi .Lfcsel_true
-    b .Lfcsel_false
-.Lfcsel_pl:
-    msr nzcv, x17
-    b.pl .Lfcsel_true
-    b .Lfcsel_false
-.Lfcsel_vs:
-    msr nzcv, x17
-    b.vs .Lfcsel_true
-    b .Lfcsel_false
-.Lfcsel_vc:
-    msr nzcv, x17
-    b.vc .Lfcsel_true
-    b .Lfcsel_false
-.Lfcsel_hi:
-    msr nzcv, x17
-    b.hi .Lfcsel_true
-    b .Lfcsel_false
-.Lfcsel_ls:
-    msr nzcv, x17
-    b.ls .Lfcsel_true
-    b .Lfcsel_false
-.Lfcsel_ge:
-    msr nzcv, x17
-    b.ge .Lfcsel_true
-    b .Lfcsel_false
-.Lfcsel_lt:
-    msr nzcv, x17
-    b.lt .Lfcsel_true
-    b .Lfcsel_false
-.Lfcsel_gt:
-    msr nzcv, x17
-    b.gt .Lfcsel_true
-    b .Lfcsel_false
-.Lfcsel_le:
-    msr nzcv, x17
-    b.le .Lfcsel_true
-    b .Lfcsel_false
-
-.Lfcsel_true:
-    // Condition met: Rd = Rn (d0/s0)
-    cbz x12, .Lfcsel_store_s_true
-    str d0, [x16]
-    str xzr, [x16, #8]
-    gret
-.Lfcsel_store_s_true:
-    str s0, [x16]
-    str xzr, [x16, #4]
-    str xzr, [x16, #8]
-    gret
-
-.Lfcsel_false:
-    // Condition not met: Rd = Rm (d1/s1)
-    cbz x12, .Lfcsel_store_s_false
-    str d1, [x16]
-    str xzr, [x16, #8]
-    gret
-.Lfcsel_store_s_false:
-    str s1, [x16]
-    str xzr, [x16, #4]
-    str xzr, [x16, #8]
-    gret
-
 /*
  * FP data-processing (1 source) - generic dispatcher
  * Code stream: [gadget addr][rd | rn<<8 | ftype<<16 | opcode<<20]
@@ -15780,32 +15511,6 @@ simd_inputs int16_to_half, 0, 0
     umov w15, v1.h[0]
     b .Lint_to_half
 
-// Base Armv8 FCVTL/FCVTN honor AHP, but integer conversions always
-// use IEEE halves. FZ16 is applied explicitly on the half side.
-.macro ieee_half_begin
-    ldr w12, [_cpu, #CPU_fpcr]
-    tbz w12, #26, 1f
-    bic w9, w12, #(1 << 26)
-    msr fpcr, x9
-1:
-.endm
-
-.macro ieee_half_end
-    tbz w12, #26, 1f
-    msr fpcr, x12
-1:
-.endm
-
-// Remove subnormal magnitudes, retaining signs. v3 holds the removed bits.
-.macro flush_half src
-    mov v3.16b, \src\().16b
-    bic v3.8h, #0x80, lsl #8
-    movi v4.8h, #4, lsl #8
-    cmhi v4.8h, v4.8h, v3.8h
-    and v3.16b, v3.16b, v4.16b
-    bic \src\().16b, \src\().16b, v3.16b
-.endm
-
 // All 16-bit integers and their scaled values are exact in FP32.
 // Only the final narrowing rounds. Clear inactive lanes before any
 // conversion so they cannot contribute exception flags.
@@ -15895,6 +15600,55 @@ simd_inputs half_to_int16, 0, 0
 9:  mrs x10, fpsr
     orr x9, x9, x10, lsr #27
     msr fpsr, x9
+    simd_end
+
+// FCMEQ, FCMGE, FCMGT, FACGE and FACGT on H, 4H and 8H. FCMLE
+// and FCMLT against zero use reversed operands. Clear inactive lanes
+// before widening to avoid raising invalid on unrelated NaNs.
+simd_inputs half_compare, 0, 0
+    tbnz x11, #5, 1f
+    ubfx x10, x8, #16, #5
+    ldr q2, [x13, x10, lsl #4]
+    b 2f
+1:  movi v2.2d, #0
+2:  tbnz x11, #4, 3f
+    tbnz x11, #3, 4f
+    mov d1, v1.d[0]
+    mov d2, v2.d[0]
+    b 4f
+3:  mov h1, v1.h[0]
+    mov h2, v2.h[0]
+4:  ieee_half_begin
+    tbz w12, #19, 5f
+    flush_half v1
+    flush_half v2
+5:  fcvtl2 v3.4s, v1.8h
+    fcvtl2 v4.4s, v2.8h
+    fcvtl v1.4s, v1.4h
+    fcvtl v2.4s, v2.4h
+    ieee_half_end
+    and x9, x11, #7
+    adr x10, 6f
+    add x9, x9, x9, lsl #1
+    add x10, x10, x9, lsl #2
+    br x10
+6:
+.irp op, fcmeq,fcmge,fcmgt,facge,facgt
+    \op v1.4s, v1.4s, v2.4s
+    \op v3.4s, v3.4s, v4.4s
+    b 7f
+.endr
+.irp op, fcmge,fcmgt
+    \op v1.4s, v2.4s, v1.4s
+    \op v3.4s, v4.4s, v3.4s
+    b 7f
+.endr
+7:  xtn v0.4h, v1.4s
+    tbnz x11, #4, 8f
+    tbz x11, #3, 9f
+    xtn2 v0.8h, v3.4s
+    b 9f
+8:  mov h0, v0.h[0]
     simd_end
 
 // Vector FABS/FNEG change only the sign bit, including on signaling NaNs.

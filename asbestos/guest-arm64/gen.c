@@ -5823,15 +5823,12 @@ skip_three_different:
         }
     }
 
-    // FCMP/FCMPE (scalar)
-    // Register form: 000 11110 type 1 Rm 00 1000 Rn 0 opc 000 (bit 3 = 0)
-    // Zero form:     000 11110 type 1 Rm 00 1000 Rn 1 opc 000 (bit 3 = 1)
-    // Mask 0xff20fc17 checks fixed bits including bit 4 (part of opc)
-    // Bit 3 distinguishes register (0) from zero (1) comparison
+    // FCMP/FCMPE H/S/D. Bit 3 selects zero instead of Rm, bit 4
+    // selects signaling comparison. Bits 2:0 must be zero.
     if ((insn & 0xff20fc00) == 0x1e202000) {
         uint32_t type = (insn >> 22) & 3;
         uint32_t rn = (insn >> 5) & 0x1f;
-        if (type > 1) {
+        if (type == 2 || (insn & 7)) {
             gen_interrupt(state, INT_UNDEFINED);
             return 0;
         }
@@ -5862,7 +5859,7 @@ skip_three_different:
         uint32_t cond = (insn >> 12) & 0xf;
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t nzcv = insn & 0xf;
-        if (ftype > 1) {
+        if (ftype == 2) {
             gen_interrupt(state, INT_UNDEFINED);
             return 0;
         }
@@ -5883,7 +5880,7 @@ skip_three_different:
         uint32_t cond = (insn >> 12) & 0xf;
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t rd = insn & 0x1f;
-        if (ftype > 1) {
+        if (ftype == 2) {
             gen_interrupt(state, INT_UNDEFINED);
             return 0;
         }

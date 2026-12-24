@@ -58,6 +58,28 @@ static inline struct simd_native_op simd_half_decode(uint32_t x) {
         extern void gadget_simd_half_sign(void);
         return (struct simd_native_op){gadget_simd_half_sign, q | (u << 1), 0, false, SIMD_FP16};
     }
+    // Compare slots: operation, register form (4H, 8H, H), zero operand.
+    unsigned form = (x & (1u << 28)) ? 2 : q;
+#define HALF_CMP(op, mask) do { \
+        extern void gadget_simd_half_compare(void); \
+        unsigned slot = (op) | (form << 3) | ((mask) ? 0 : 32); \
+        return (struct simd_native_op){gadget_simd_half_compare, slot, mask, false, SIMD_FP16}; \
+    } while (0)
+    switch (x & 0xafe0fc00) {
+        case 0x0e402400: HALF_CMP(0, 31); // FCMEQ
+        case 0x2e402400: HALF_CMP(1, 31); // FCMGE
+        case 0x2ec02400: HALF_CMP(2, 31); // FCMGT
+        case 0x2e402c00: HALF_CMP(3, 31); // FACGE
+        case 0x2ec02c00: HALF_CMP(4, 31); // FACGT
+    }
+    switch (x & 0xaffffc00) {
+        case 0x0ef8d800: HALF_CMP(0, 0); // FCMEQ
+        case 0x2ef8c800: HALF_CMP(1, 0); // FCMGE
+        case 0x0ef8c800: HALF_CMP(2, 0); // FCMGT
+        case 0x2ef8d800: HALF_CMP(5, 0); // FCMLE
+        case 0x0ef8e800: HALF_CMP(6, 0); // FCMLT
+    }
+#undef HALF_CMP
     unsigned half = x & 0x8ffffc00;
     unsigned fixed = x & 0x8ff0fc00;
     if (half == 0x0e79d800 || fixed == 0x0f10e400) { // SCVTF/UCVTF H, .4H or .8H
@@ -70,7 +92,6 @@ static inline struct simd_native_op simd_half_decode(uint32_t x) {
     }
     // FCVT to 16-bit integers. Low four bits select the conversion
     // pair, followed by the register form (4H, 8H, H) and scale.
-    unsigned form = (x & (1u << 28)) ? 2 : q;
     unsigned cvt;
     switch (half) {
         case 0x0e79a800: cvt = 0; break; // nearest, ties to even

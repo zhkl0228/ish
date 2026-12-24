@@ -40,7 +40,7 @@ static void on_ill(int sig) {
                      "str " #dst ", [%2]\n\t"                                      \
                      "mrs %0, fpsr"                                                \
                      : "=r"(fpsr) : "r"(input), "r"(output)                        \
-                     : "x9", "v0", "v1", "v30", "v31", "memory");                  \
+                     : "x9", "v0", "v1", "v30", "v31", "cc", "memory");                  \
     if (fpsr == (uint64_t)(flags) && output[0] == (lo) && output[1] == (hi)) {      \
         passed++;                                                                  \
     } else {                                                                       \
@@ -195,6 +195,48 @@ static void check_simd_half_conversions(void) {
     CHECK(".inst 0x0ef9a820", q0, 0, 0, 0x7c010001, 0, 0, 0, IOC);
     CHECK("fcvt h0, d1", q0, 0, 0, 0x40f0000000000000, 0, 0x7c00, 0, 0);
     __asm__ volatile("msr fpcr, %0" : : "r"(saved));
+}
+
+static void check_half_comparisons(void) {
+    // Compare H1 with H0 or zero, then read back the four condition flags.
+#define FLAGS(insn, a, b, nzcv, fpsr) \
+    CHECK(insn "\n\tmrs x9, nzcv\n\tlsr x9, x9, #28\n\tfmov d0, x9", \
+          q0, a, ~0ULL, b, ~0ULL, nzcv, 0, fpsr)
+    FLAGS(".inst 0x1ee02020", 0x3c00, 0xbc00, 8, 0); // fcmp h1, h0
+    FLAGS(".inst 0x1ee02028", 0, 0x8000, 6, 0);      // fcmp h1, #0.0
+    FLAGS(".inst 0x1ee02028", 0, 1, 2, 0);
+    FLAGS(".inst 0x1ee02020", 0x7e01, 0, 3, 0);
+    FLAGS(".inst 0x1ee02020", 0, 0x7c01, 3, IOC);
+    FLAGS(".inst 0x1ee02030", 0x7e01, 0, 3, IOC);    // fcmpe h1, h0
+    // FCCMPE supplies its immediate without raising IOC on the untaken path.
+    FLAGS("msr nzcv, xzr\n\t.inst 0x1ee00435", 0, 0x7c01, 5, 0);
+    FLAGS("cmp xzr, xzr\n\t.inst 0x1ee00435", 0, 0x7e01, 3, IOC);
+    FLAGS("msr nzcv, xzr\n\t.inst 0x1ee0f424", 0, 0x3c00, 2, 0); // fccmp nv
+    CHECK("cmp xzr, xzr\n\t.inst 0x1ee00c20", q0, 0, ~0ULL, 0x7c01, ~0ULL, 0x7c01, 0, 0);
+    CHECK("msr nzcv, xzr\n\t.inst 0x1ee00c20", q0, 0x8000, ~0ULL, 0x7c01, ~0ULL, 0x8000, 0, 0);
+
+    // Inactive lanes must neither raise IOC nor leave true mask bits.
+    CHECK(".inst 0x5e402420", q0, 0x7c018000, ~0ULL, 0, ~0ULL, 0xffff, 0, 0);
+    CHECK(".inst 0x7ec02c20", q0, 0x3c00, ~0ULL, 0xc000, ~0ULL, 0xffff, 0, 0); // facgt
+    CHECK(".inst 0x0e402420", q0, 0x3c00bc007e010000, ~0ULL, 0x3c003c007e018000, 0x7c01,
+          0xffff00000000ffff, 0, 0);
+    CHECK(".inst 0x0ef8e820", q0, ~0ULL, ~0ULL, 0x800180000000bc00, ~0ULL, 0xffff00000000ffff, 0, 0);
+    CHECK(".inst 0x6ef8d820", q0, 0, 0, 0x7e003c0080000000, 0xbc0000018001fc00,
+          0x00000000ffffffff, 0xffff0000ffffffff, IOC);
+    CHECK(".inst 0x6e402c20", q0, 0x3c00bc0000004000, 0x7c003c00c0004000,
+          0xbc003c0080003c00, 0x3c0040004000c000, 0xffffffffffff0000, 0x0000ffffffffffff, 0);
+
+    uint64_t saved;
+    __asm__ volatile("mrs %0, fpcr\n\tmsr fpcr, %1" : "=&r"(saved) : "r"((1ULL << 26) | (1ULL << 19)));
+    FLAGS(".inst 0x1ee02028", 0, 1, 6, 0);
+    FLAGS(".inst 0x1ee02020", 0, 0x7e01, 3, 0);
+    CHECK(".inst 0x0ef8d820", q0, 0, 0, 0x0400800100010000, 0, 0x0000ffffffffffff, 0, 0);
+    CHECK(".inst 0x1ee0fc20", q0, 0, ~0ULL, 0x8001, ~0ULL, 0x8001, 0, 0); // fcsel nv
+    __asm__ volatile("msr fpcr, %0" : : "r"(saved));
+#undef FLAGS
+    CHECK(".inst 0x1e222021", q0, 0, 0, 0, 0, 0, 0, -1); // reserved FCMP low bits
+    CHECK(".inst 0x1e602024", q0, 0, 0, 0, 0, 0, 0, -1);
+    CHECK(".inst 0x1ea02020", q0, 0, 0, 0, 0, 0, 0, -1); // reserved type
 }
 
 static void check_indexed_multiply(void) {
@@ -369,6 +411,7 @@ int main(void) {
     check_scalar_conversions();
     check_half_conversions();
     check_simd_half_conversions();
+    check_half_comparisons();
     check_indexed_multiply();
 
     CHECK("fcvtns s0, s1", q0, 0, ~0ULL, 0x40200000, 0, 2, 0, IXC);

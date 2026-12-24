@@ -1848,16 +1848,19 @@ static bool emit_fp(struct em *e, uint32_t x) {
         return false;   // emit_simd handles S/D FMOV.
     }
     bool one_source = (x & 0xFF207C00u) == 0x1E204000u;
-    if ((x & 0xFF000000u) != 0x1E000000u || (type > 1 && !one_source))
+    if ((x & 0xFF000000u) != 0x1E000000u || type == 2)
+        return false;
+    // FCVT from H is baseline. Half comparisons and FCSEL require FP16.
+    if (type == 3 && !one_source && (e->record || !(simd_features & SIMD_FP16)))
         return false;
     bool rflags = false, wflags = false, src_m = true, dst = true;
     if ((x & 0xFF200C00u) == 0x1E200800u) {                                   // 2 source
-        if (((x >> 12) & 15) > 8) return false;                                // fmul .. fnmul
+        if (type == 3 || ((x >> 12) & 15) > 8) return false;                   // fmul .. fnmul
     } else if (one_source) {
         unsigned op = (x >> 15) & 63;
         if (!fp_one_source_valid(type, op)) return false;
         src_m = false;
-    } else if ((x & 0xFF201FE0u) == 0x1E201000u) {                            // fmov (immediate)
+    } else if (type <= 1 && (x & 0xFF201FE0u) == 0x1E201000u) {               // fmov (immediate)
         int vd = vdst(e, rd);
         put(e, (x & ~0x1Fu) | (uint32_t) vd);
         vdone(e, rd);

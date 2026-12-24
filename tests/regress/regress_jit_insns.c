@@ -158,6 +158,21 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("FP16 conversions", 1, 0, 0, ".inst 0x7e79d820")              /* ucvtf h0, h1 */             \
     X("FP16 conversions", 1, 0, 0, ".inst 0x5f10e420")              /* scvtf h0, h1, #16 */        \
     X("FP16 conversions", 1, 0, 0, ".inst 0x7f1fe420")              /* ucvtf h0, h1, #1 */         \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x1ee22020")              /* fcmp h1, h2 */              \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x1ee02038")              /* fcmpe h1, #0.0 */           \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x1ee2042f")              /* fccmp eq */                 \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x1ee2143e")              /* fccmpe ne */                \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x1ee20c20")              /* fcsel eq */                 \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x1ee0fc20")              /* fcsel nv */                 \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x5e402420")              /* fcmeq h0, h1, h0 */         \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x7e422420")              /* fcmge h0, h1, h2 */         \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x7ec02c20")              /* facgt h0, h1, h0 */         \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x0e402420")              /* fcmeq v0.4h */              \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x2ec22420")              /* fcmgt v0.4h */              \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x6e402c20")              /* facge v0.8h */              \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x0ef8e820")              /* fcmlt v0.4h, #0 */          \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x6ef8d820")              /* fcmle v0.8h, #0 */          \
+    X("FP16 comparisons", 1, 0, 0, ".inst 0x5ef8d820")              /* fcmeq h0, h1, #0 */         \
     X("FP16 SIMD", 1, 0, 0, ".inst 0x5e79a820")                     /* fcvtns h0, h1 */            \
     X("FP16 SIMD", 1, 0, 0, ".inst 0x7e79c820")                     /* fcvtau h0, h1 */            \
     X("FP16 SIMD", 1, 0, 0, ".inst 0x5e79b820")                     /* fcvtms h0, h1 */            \
