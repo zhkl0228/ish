@@ -37,6 +37,7 @@
 #include "asbestos/guest-arm64/jit.h"
 #include "asbestos/guest-arm64/aot.h"
 #include "asbestos/guest-arm64/fpcr.h"
+#include "simd-native.h"
 #include "asbestos/asbestos.h"
 #include "asbestos/frame.h"
 #include "emu/arch/arm64/decode.h"
@@ -1645,7 +1646,18 @@ static bool emit_simd_more(struct em *e, uint32_t x) {
     int rd = x & 31, rn = (x >> 5) & 31, rm = (x >> 16) & 31;
     uint32_t imm5 = (x >> 16) & 31;
     bool m = false, d_in = false;
-    if ((x & 0xFFFFFC00u) == 0x5EF1B800u) {                                   // addp dd, vn.2d
+    struct simd_native_op native = simd_native_decode(x);
+    if (native.gadget) {
+        d_in = native.reads_rd;
+        if (native.rm_mask == 15) {
+            // H lanes use bit 20 for the index. Copy Rm into v2 outside
+            // the register cache so a high host register cannot change it.
+            vcopy(e, 2, rm & 15);
+            x = (x & ~0x000f0000u) | (2u << 16);
+        } else {
+            m = native.rm_mask != 0;
+        }
+    } else if ((x & 0xFFFFFC00u) == 0x5EF1B800u) {                                   // addp dd, vn.2d
     } else if (((x & 0x9F20FC00u) == 0x0E201000u || (x & 0x9F20FC00u) == 0x0E203000u) &&
                ((x >> 22) & 3) != 3) {                                         // saddw/uaddw(2), ssubw/usubw(2)
         m = true;

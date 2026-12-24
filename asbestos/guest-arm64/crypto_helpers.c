@@ -1124,44 +1124,6 @@ void sli_imm_helper(uint8_t *rd, uint8_t *rn, int shift, int esize, int Q) {
 }
 
 /*
- * Saturating shift left by immediate: SQSHL, UQSHL, SQSHLU (vector and scalar).
- * op: 0 = SQSHL (signed in, signed saturate), 1 = UQSHL (unsigned in,
- * unsigned saturate), 2 = SQSHLU (signed in, unsigned saturate).
- * esize: 0=B 1=H 2=S 3=D; shift: 0 .. element bits - 1.
- * Vector: Q selects 8 or 16 bytes, and Q=0 clears bits 127:64.
- * Scalar: one element; the rest of the 128-bit register is cleared.
- * FPSR.QC is not modelled, as for the other saturating instructions.
- */
-void sat_shl_imm_helper(uint8_t *rd, uint8_t *rn, int op, int shift, int esize, int Q, int scalar) {
-    int bits = 8 << esize;
-    int count = scalar ? 1 : (Q ? 16 : 8) >> esize;
-    __int128 smax = ((__int128) 1 << (bits - 1)) - 1;
-    __int128 smin = -((__int128) 1 << (bits - 1));
-    __int128 umax = ((__int128) 1 << bits) - 1;
-    uint8_t out[16] = {0};
-    for (int i = 0; i < count; i++) {
-        uint64_t raw = 0;
-        memcpy(&raw, rn + i * (bits / 8), bits / 8);
-        __int128 v;
-        if (op == 1) {
-            v = (__int128) raw;
-        } else {
-            // sign-extend the element
-            v = (__int128) (int64_t) (raw << (64 - bits)) >> (64 - bits);
-        }
-        v *= (__int128) 1 << shift;
-        if (op == 0)
-            v = v > smax ? smax : v < smin ? smin : v;
-        else
-            v = v > umax ? umax : v < 0 ? 0 : v;
-        uint64_t res = (uint64_t) v;
-        memcpy(out + i * (bits / 8), &res, bits / 8);
-    }
-    // out starts zeroed, so this also clears what a Q=0 or scalar write must.
-    memcpy(rd, out, 16);
-}
-
-/*
  * Permute instruction helpers (UZP1, UZP2, TRN1, TRN2, ZIP1, ZIP2)
  * These interleave/deinterleave elements from two source vectors.
  *

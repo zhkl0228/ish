@@ -235,6 +235,26 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("SIMD", 1, 0, 0, "uqadd h3, h4, h5")                                                        \
     X("SIMD", 1, 0, 0, "sqsub s6, s7, s0")                                                        \
     X("SIMD", 1, 0, 0, "uqsub d1, d2, d3")                                                        \
+    X("SIMD", 1, 0, 0, "sqabs b0, b0")                                                            \
+    X("SIMD", 1, 0, 0, "sqneg h1, h2")                                                            \
+    X("SIMD", 1, 0, 0, "suqadd v3.16b, v4.16b")                                                   \
+    X("SIMD", 1, 0, 0, "usqadd d5, d6")                                                           \
+    X("SIMD", 1, 0, 0, "sqshl v7.8b, v0.8b, #1")                                                  \
+    X("SIMD", 1, 0, 0, "uqshl d1, d1, #63")                                                       \
+    X("SIMD", 1, 0, 0, "sqshlu s2, s3, #0")                                                       \
+    X("SIMD", 1, 0, 0, "sqrshl h4, h5, h6")                                                       \
+    X("SIMD", 1, 0, 0, "sqrshrun b7, h0, #8")                                                     \
+    X("SIMD", 1, 0, 0, "uqxtn s1, d2")                                                            \
+    X("SIMD", 1, 0, 0, "ursra d3, d4, #64")                                                       \
+    X("SIMD", 1, 0, 0, "sri d5, d6, #17")                                                         \
+    X("SIMD", 1, 0, 0, "sli d7, d7, #31")                                                         \
+    X("SIMD", 1, 0, 0, "sqdmull2 v0.4s, v0.8h, v1.8h")                                            \
+    X("SIMD", 1, 0, 0, "sqdmlal v2.2d, v3.2s, v2.2s")                                             \
+    X("SIMD", 1, 0, 0, "sqdmlsl d4, s5, s6")                                                      \
+    X("SIMD", 1, 0, 0, "sqdmlal s7, h7, v7.h[7]")                                                 \
+    X("SIMD", 1, 0, 0, "sqrdmulh h0, h1, v2.h[4]")                                                \
+    X("SIMD", 1, 0, 0, "sqdmull d3, s4, v5.s[3]")                                                 \
+    X("SIMD", 1, 0, 0, "urecpe v6.4s, v7.4s")                                                     \
     X("SIMD", 1, 0, 0, "aese v0.16b, v1.16b")                                                     \
     X("SIMD", 1, 0, 0, "aesmc v2.16b, v3.16b")                                                    \
     X("GPR destinations", 1, 0, 0, "movk x12, #0xabcd, lsl #32")                                   \
@@ -286,6 +306,14 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("SIMD floating point", 1, 0, 0, "fmin v3.2d, v4.2d, v5.2d")                                 \
     X("SIMD floating point", 1, 0, 0, "fmaxnm v6.2d, v7.2d, v0.2d")                               \
     X("SIMD floating point", 1, 0, 0, "fminnm v1.4s, v2.4s, v3.4s")                               \
+    X("SIMD floating point", 1, 0, 0, "fmaxnmp v0.2s, v0.2s, v1.2s")                              \
+    X("SIMD floating point", 1, 0, 0, "fminnmp v2.2d, v3.2d, v4.2d")                              \
+    X("SIMD floating point", 1, 0, 0, "fcvtns s5, s6")                                            \
+    X("SIMD floating point", 1, 0, 0, "fcvtau d7, d0")                                            \
+    X("SIMD floating point", 1, 0, 0, "frecpx s1, s2")                                            \
+    X("SIMD floating point", 1, 0, 0, "frsqrte d3, d4")                                           \
+    X("SIMD floating point", 1, 0, 0, "fmulx s5, s6, s7")                                         \
+    X("SIMD floating point", 1, 0, 0, "facgt d0, d1, d2")                                         \
     X("SIMD floating point", 1, 0, 0, "faddp v4.4s, v5.4s, v6.4s")                                \
     X("SIMD floating point", 1, 0, 0, "fabd v7.2d, v0.2d, v1.2d")                                 \
     X("SIMD floating point", 1, 0, 0, "fmaxp v2.2d, v3.2d, v4.2d")                                \

@@ -278,7 +278,7 @@ else
     fi
 
     echo
-    section "Vector fixed-point conversions and scalar FP comparisons"
+    section "AdvSIMD saturation, shifts, conversions and comparisons"
     if "$CC_GUEST" -static -O0 -Wall -o "$GUEST_ROOT/tmp/regress_simd_fixed_cmp" \
             tests/regress/regress_simd_fixed_cmp.c; then
         out=$("$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_simd_fixed_cmp 2>&1)

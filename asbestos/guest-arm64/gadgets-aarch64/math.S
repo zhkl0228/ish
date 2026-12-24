@@ -16123,31 +16123,206 @@ make_widening_accum umlsl, umlsl
     gret
 
 /*
- * Saturating shift left by immediate: SQSHL, UQSHL, SQSHLU (vector and scalar)
- * Code stream: [gadget addr][rd | rn<<8 | shift<<16 | esize<<24 | Q<<28 | op<<32 | scalar<<36]
- * op: 0=SQSHL 1=UQSHL 2=SQSHLU. See sat_shl_imm_helper.
+ * AdvSIMD variants selected by simd_native_decode. Each slot is a native
+ * instruction and a branch to the store. Read all inputs before writing
+ * the result, including the old destination of accumulating operations.
+ * Code stream: [gadget addr][rd | rn<<5 | rm<<16 | slot<<32]
  */
-.gadget sat_shl_imm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rd
-    ubfx x10, x8, #8, #5    // rn
+.macro simd_begin name, rm=0, accum=0
+.gadget simd_\name
+    ldr x8, [_pc], #8
     add x13, _cpu, #CPU_fp
-    add x14, x13, x9, lsl #4    // &Vd
-    add x15, x13, x10, lsl #4   // &Vn
+    and x9, x8, #31
+    add x14, x13, x9, lsl #4
+    ubfx x10, x8, #5, #5
+    ldr q1, [x13, x10, lsl #4]
+.if \rm
+    ubfx x11, x8, #16, #5
+    ldr q2, [x13, x11, lsl #4]
+.endif
+.if \accum
+    ldr q0, [x14]
+.endif
+    lsr x11, x8, #32
+    adr x12, 8f
+    add x12, x12, x11, lsl #3
+    br x12
+8:
+.endm
 
-    save_c
-    mov x0, x14
-    mov x1, x15
-    ubfx x2, x8, #32, #2    // op
-    ubfx x3, x8, #16, #8    // shift
-    ubfx x4, x8, #24, #4    // esize
-    ubfx x5, x8, #28, #1    // Q
-    ubfx x6, x8, #36, #1    // scalar
-    bl NAME(sat_shl_imm_helper)
-    restore_c
+.macro simd_end
+9:
+    str q0, [x14]
     gret
+.endm
+
+.macro simd_unary_slot name, t
+    \name \t\()0, \t\()1
+.endm
+
+.macro simd_unary name, accum, types:vararg
+    simd_begin \name, 0, \accum
+    .irp t, \types
+    simd_unary_slot \name, \t
+    b 9f
+    .endr
+    simd_end
+.endm
+
+simd_unary sqabs, 0, b,h,s,d
+simd_unary sqneg, 0, b,h,s,d
+simd_unary suqadd, 1, b,h,s,d
+simd_unary usqadd, 1, b,h,s,d
+.irp op, frecpe,frsqrte,frecpx,fcvtns,fcvtnu,fcvtas,fcvtau,fcvtps,fcvtpu,fcvtms,fcvtmu
+    simd_unary \op, 0, s,d
+.endr
+
+.irp op, sqxtn,uqxtn,sqxtun
+    simd_begin \op
+    \op b0, h1
+    b 9f
+    \op h0, s1
+    b 9f
+    \op s0, d1
+    simd_end
+.endr
+
+.irp op, suqadd,usqadd
+    simd_begin \op\()_vec, 0, 1
+    .irp t, 8b,4h,2s,16b,8h,4s,2d
+    \op v0.\t, v1.\t
+    b 9f
+    .endr
+    simd_end
+.endr
+
+.irp op, urecpe,ursqrte
+    simd_begin \op
+    \op v0.2s, v1.2s
+    b 9f
+    \op v0.4s, v1.4s
+    simd_end
+.endr
+
+.macro simd_binary_slot name, t
+    \name \t\()0, \t\()1, \t\()2
+.endm
+
+.macro simd_binary name, types:vararg
+    simd_begin \name, 1
+    .irp t, \types
+    simd_binary_slot \name, \t
+    b 9f
+    .endr
+    simd_end
+.endm
+
+.irp op, sqshl,uqshl,sqrshl,uqrshl
+    simd_binary \op, b,h,s,d
+.endr
+.irp op, fmulx,frecps,frsqrts,facge,facgt
+    simd_binary \op, s,d
+.endr
+.irp op, cmtst,srshl,urshl
+    simd_binary \op, d
+.endr
+.irp op, fmaxnmp,fminnmp
+    simd_begin \op, 1
+    .irp t, 2s,4s,2d
+    \op v0.\t, v1.\t, v2.\t
+    b 9f
+    .endr
+    simd_end
+.endr
+
+.macro simd_long name, accum
+    simd_begin \name, 1, \accum
+    \name s0, h1, h2
+    b 9f
+    \name d0, s1, s2
+    simd_end
+    simd_begin \name\()_vec, 1, \accum
+    \name v0.4s, v1.4h, v2.4h
+    b 9f
+    \name v0.2d, v1.2s, v2.2s
+    b 9f
+    \name\()2 v0.4s, v1.8h, v2.8h
+    b 9f
+    \name\()2 v0.2d, v1.4s, v2.4s
+    simd_end
+.endm
+
+simd_long sqdmull, 0
+simd_long sqdmlal, 1
+simd_long sqdmlsl, 1
+simd_binary sqdmulh, h,s
+simd_binary sqrdmulh, h,s
+
+.macro simd_indexed name, hd, sd, accum
+    simd_begin \name\()_elem, 1, \accum
+    .irp lane, 0,1,2,3,4,5,6,7
+    \name \hd, h1, v2.h[\lane]
+    b 9f
+    .endr
+    .irp lane, 0,1,2,3
+    \name \sd, s1, v2.s[\lane]
+    b 9f
+    .endr
+    simd_end
+.endm
+
+simd_indexed sqdmulh, h0, s0, 0
+simd_indexed sqrdmulh, h0, s0, 0
+simd_indexed sqdmull, s0, d0, 0
+simd_indexed sqdmlal, s0, d0, 1
+simd_indexed sqdmlsl, s0, d0, 1
+
+// In encoding order, right shifts run from width to 1, left from 0 to width-1.
+.macro simd_shifts name, dst, src, width, left=0
+    .set .Lshift, 0
+    .rept \width
+.if \left
+    \name \dst, \src, #.Lshift
+.else
+    \name \dst, \src, #(\width - .Lshift)
+.endif
+    b 9f
+    .set .Lshift, .Lshift + 1
+    .endr
+.endm
+
+.irp op, sqshrn,uqshrn,sqshrun,sqrshrn,uqrshrn,sqrshrun
+    simd_begin \op
+    simd_shifts \op, b0, h1, 8
+    simd_shifts \op, h0, s1, 16
+    simd_shifts \op, s0, d1, 32
+    simd_end
+.endr
+.irp op, srshr,urshr,srsra,ursra,sri
+    simd_begin \op, 0, 1
+    simd_shifts \op, d0, d1, 64
+    simd_end
+.endr
+    simd_begin sli, 0, 1
+    simd_shifts sli, d0, d1, 64, 1
+    simd_end
+
+// Use the exact lane count so inactive lanes cannot set FPSR.QC.
+.irp op, sqshl,uqshl,sqshlu
+    simd_begin \op\()_imm
+    simd_shifts \op, v0.8b, v1.8b, 8, 1
+    simd_shifts \op, v0.4h, v1.4h, 16, 1
+    simd_shifts \op, v0.2s, v1.2s, 32, 1
+    simd_shifts \op, v0.16b, v1.16b, 8, 1
+    simd_shifts \op, v0.8h, v1.8h, 16, 1
+    simd_shifts \op, v0.4s, v1.4s, 32, 1
+    simd_shifts \op, v0.2d, v1.2d, 64, 1
+    simd_shifts \op, b0, b1, 8, 1
+    simd_shifts \op, h0, h1, 16, 1
+    simd_shifts \op, s0, s1, 32, 1
+    simd_shifts \op, d0, d1, 64, 1
+    simd_end
+.endr
 
 /*
  * Vector fixed-point conversions. Use the host instructions for rounding,

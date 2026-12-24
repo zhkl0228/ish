@@ -1,0 +1,168 @@
+#ifndef ISH_ARM64_SIMD_NATIVE_H
+#define ISH_ARM64_SIMD_NATIVE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+// These AdvSIMD operations run as a single host instruction in both backends.
+// The gadget selects a preassembled variant by slot. The JIT keeps the same
+// size, lane and immediate bits and replaces only the register fields.
+struct simd_native_op {
+    void (*gadget)(void);
+    uint16_t slot;
+    uint8_t rm_mask;  // 0 for two registers, 15 for indexed H, 31 otherwise
+    bool reads_rd;
+};
+
+static inline struct simd_native_op simd_native_decode(uint32_t x) {
+    const struct simd_native_op none = {0};
+    // AdvSIMD vector (0 Q U 0111x) or scalar (0 1 U 1111x).
+    if ((x & 0x8e000000) != 0x0e000000 || (x & 0x50000000) == 0x10000000)
+        return none;
+
+#define SIMD_OP(name, index, mask, accum) do { \
+        extern void gadget_simd_##name(void); \
+        return (struct simd_native_op){gadget_simd_##name, index, mask, accum}; \
+    } while (0)
+
+    unsigned size = (x >> 22) & 3, q = (x >> 30) & 1;
+    // Scalar two-register miscellaneous. Narrowing has no D destination.
+    switch (x & 0xff3ffc00) {
+        case 0x5e207800: SIMD_OP(sqabs, size, 0, false);
+        case 0x7e207800: SIMD_OP(sqneg, size, 0, false);
+        case 0x5e203800: SIMD_OP(suqadd, size, 0, true);
+        case 0x7e203800: SIMD_OP(usqadd, size, 0, true);
+    }
+    if (size < 3) {
+        switch (x & 0xff3ffc00) {
+            case 0x5e214800: SIMD_OP(sqxtn, size, 0, false);
+            case 0x7e214800: SIMD_OP(uqxtn, size, 0, false);
+            case 0x7e212800: SIMD_OP(sqxtun, size, 0, false);
+        }
+    }
+
+    // Integer estimates use S elements. Mixed saturating adds have no .1d.
+    switch (x & 0xbffffc00) {
+        case 0x0ea1c800: SIMD_OP(urecpe, q, 0, false);
+        case 0x2ea1c800: SIMD_OP(ursqrte, q, 0, false);
+    }
+    if (q || size != 3) {
+        switch (x & 0xbf3ffc00) {
+            case 0x0e203800: SIMD_OP(suqadd_vec, 3 * q + size, 0, true);
+            case 0x2e203800: SIMD_OP(usqadd_vec, 3 * q + size, 0, true);
+        }
+    }
+
+    // Scalar FP: bit 22 selects S or D.
+    unsigned sz = size & 1;
+    switch (x & 0xffbffc00) {
+        case 0x5ea1d800: SIMD_OP(frecpe, sz, 0, false);
+        case 0x7ea1d800: SIMD_OP(frsqrte, sz, 0, false);
+        case 0x5ea1f800: SIMD_OP(frecpx, sz, 0, false);
+        case 0x5e21a800: SIMD_OP(fcvtns, sz, 0, false);
+        case 0x7e21a800: SIMD_OP(fcvtnu, sz, 0, false);
+        case 0x5e21c800: SIMD_OP(fcvtas, sz, 0, false);
+        case 0x7e21c800: SIMD_OP(fcvtau, sz, 0, false);
+        case 0x5ea1a800: SIMD_OP(fcvtps, sz, 0, false);
+        case 0x7ea1a800: SIMD_OP(fcvtpu, sz, 0, false);
+        case 0x5e21b800: SIMD_OP(fcvtms, sz, 0, false);
+        case 0x7e21b800: SIMD_OP(fcvtmu, sz, 0, false);
+    }
+    switch (x & 0xffa0fc00) {
+        case 0x5e20dc00: SIMD_OP(fmulx, sz, 31, false);
+        case 0x5e20fc00: SIMD_OP(frecps, sz, 31, false);
+        case 0x5ea0fc00: SIMD_OP(frsqrts, sz, 31, false);
+        case 0x7e20ec00: SIMD_OP(facge, sz, 31, false);
+        case 0x7ea0ec00: SIMD_OP(facgt, sz, 31, false);
+    }
+    if (q || !sz) {
+        switch (x & 0xbfa0fc00) {
+            case 0x2e20c400: SIMD_OP(fmaxnmp, q + sz, 31, false);
+            case 0x2ea0c400: SIMD_OP(fminnmp, q + sz, 31, false);
+        }
+    }
+
+    switch (x & 0xff20fc00) {
+        case 0x5e204c00: SIMD_OP(sqshl, size, 31, false);
+        case 0x7e204c00: SIMD_OP(uqshl, size, 31, false);
+        case 0x5e205c00: SIMD_OP(sqrshl, size, 31, false);
+        case 0x7e205c00: SIMD_OP(uqrshl, size, 31, false);
+    }
+    switch (x & 0xffe0fc00) {
+        case 0x5ee08c00: SIMD_OP(cmtst, 0, 31, false);
+        case 0x5ee05400: SIMD_OP(srshl, 0, 31, false);
+        case 0x7ee05400: SIMD_OP(urshl, 0, 31, false);
+    }
+
+    if (size == 1 || size == 2) {
+        // Signed doubling multiply: H or S. For the long vector forms
+        // Q selects the lower or upper half of both inputs.
+        switch (x & 0xff20fc00) {
+            case 0x5e20b400: SIMD_OP(sqdmulh, size - 1, 31, false);
+            case 0x7e20b400: SIMD_OP(sqrdmulh, size - 1, 31, false);
+            case 0x5e20d000: SIMD_OP(sqdmull, size - 1, 31, false);
+            case 0x5e209000: SIMD_OP(sqdmlal, size - 1, 31, true);
+            case 0x5e20b000: SIMD_OP(sqdmlsl, size - 1, 31, true);
+        }
+        unsigned variant = 2 * q + size - 1;
+        switch (x & 0xbf20fc00) {
+            case 0x0e20d000: SIMD_OP(sqdmull_vec, variant, 31, false);
+            case 0x0e209000: SIMD_OP(sqdmlal_vec, variant, 31, true);
+            case 0x0e20b000: SIMD_OP(sqdmlsl_vec, variant, 31, true);
+        }
+        // Indexed scalar: H:L:M selects one of eight halfwords. For a
+        // word M belongs to Rm instead, and the four word slots follow.
+        unsigned h = (x >> 11) & 1;
+        unsigned lane = size == 1 ? (h << 2) | ((x >> 20) & 3)
+                                  : 8 | (h << 1) | ((x >> 21) & 1);
+        unsigned mask = size == 1 ? 15 : 31;
+        switch (x & 0xff00f400) {
+            case 0x5f00c000: SIMD_OP(sqdmulh_elem, lane, mask, false);
+            case 0x5f00d000: SIMD_OP(sqrdmulh_elem, lane, mask, false);
+            case 0x5f00b000: SIMD_OP(sqdmull_elem, lane, mask, false);
+            case 0x5f003000: SIMD_OP(sqdmlal_elem, lane, mask, true);
+            case 0x5f007000: SIMD_OP(sqdmlsl_elem, lane, mask, true);
+        }
+    }
+
+    // immh:immb encodes both element width and shift. immh=0 belongs
+    // to modified immediates. Only D has non-saturating scalar shifts.
+    unsigned imm = (x >> 16) & 127;
+    if (imm < 8)
+        return none;
+    if ((x & 0xdf800400) == 0x5f000400) {
+        if (imm < 64) {
+            switch (x & 0xff80fc00) {
+                case 0x5f009400: SIMD_OP(sqshrn, imm - 8, 0, false);
+                case 0x7f009400: SIMD_OP(uqshrn, imm - 8, 0, false);
+                case 0x7f008400: SIMD_OP(sqshrun, imm - 8, 0, false);
+                case 0x5f009c00: SIMD_OP(sqrshrn, imm - 8, 0, false);
+                case 0x7f009c00: SIMD_OP(uqrshrn, imm - 8, 0, false);
+                case 0x7f008c00: SIMD_OP(sqrshrun, imm - 8, 0, false);
+            }
+        } else {
+            switch (x & 0xff80fc00) {
+                case 0x5f002400: SIMD_OP(srshr, imm - 64, 0, false);
+                case 0x7f002400: SIMD_OP(urshr, imm - 64, 0, false);
+                case 0x5f003400: SIMD_OP(srsra, imm - 64, 0, true);
+                case 0x7f003400: SIMD_OP(ursra, imm - 64, 0, true);
+                case 0x7f004400: SIMD_OP(sri, imm - 64, 0, true);
+                case 0x7f005400: SIMD_OP(sli, imm - 64, 0, true);
+            }
+        }
+    }
+    // Saturating immediate shifts: 56 short vector, 120 full vector
+    // and 120 scalar encodings per operation. No .1d vector form.
+    if (!q && imm >= 64)
+        return none;
+    unsigned slot = (imm - 8) + ((x & (1u << 28)) ? 176 : q ? 56 : 0);
+    switch (x & 0xaf80fc00) {
+        case 0x0f007400: SIMD_OP(sqshl_imm, slot, 0, false);
+        case 0x2f007400: SIMD_OP(uqshl_imm, slot, 0, false);
+        case 0x2f006400: SIMD_OP(sqshlu_imm, slot, 0, false);
+    }
+    return none;
+#undef SIMD_OP
+}
+
+#endif

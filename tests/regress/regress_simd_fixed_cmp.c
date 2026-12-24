@@ -1,6 +1,5 @@
-// Vector fixed-point conversion and scalar comparisons previously raised SIGILL
-// in the ARM64 guest. Check the full destination and FPSR, including aliases
-// in the original Codex and Node words.
+// Check full AdvSIMD destinations and FPSR, including register aliases,
+// saturation, unused lanes and the original Codex and Node words.
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
@@ -8,6 +7,7 @@
 
 #define IOC 1
 #define IXC 16
+#define QC (1u << 27)
 
 static sigjmp_buf env;
 static int passed, failed;
@@ -49,10 +49,46 @@ static void on_ill(int sig) {
     }                                                                              \
 } while (0)
 
+static void check_saturation_and_shifts(void) {
+    CHECK("sqabs b0, b1", q0, ~0ULL, ~0ULL, 0x80, 0, 0x7f, 0, QC);
+    CHECK("sqneg d0, d0", q0, 0x8000000000000000, ~0ULL, 0, 0, INT64_MAX, 0, QC);
+    CHECK("suqadd b0, b1", q0, 0x7e, ~0ULL, 2, 0, 0x7f, 0, QC);
+    CHECK("usqadd v0.8b, v1.8b", q0, 1, ~0ULL, 0xfe, 0, 0, 0, QC);
+
+    // Inactive lanes must not set QC.
+    CHECK("sqshl v0.8b, v0.8b, #1", q0, 1, 0x7f, 0, 0, 2, 0, 0);
+    CHECK("sqshl v0.16b, v0.16b, #1", q0, 1, 0x7f, 0, 0, 2, 0x7f, QC);
+    CHECK("uqshl d0, d0, #63", q0, 2, ~0ULL, 0, 0, UINT64_MAX, 0, QC);
+    CHECK("sqshlu h0, h1, #0", q0, 1, ~0ULL, 0xffff, 0, 0, 0, QC);
+    CHECK("sqrshrun b0, h1, #8", q0, 0, ~0ULL, 0x7fff, 0, 0x80, 0, 0);
+    CHECK("sqxtun b0, h1", q0, 1, ~0ULL, 0xffff, 0, 0, 0, QC);
+    CHECK("sri d0, d1, #64", q0, 2, ~0ULL, 1, 0, 2, 0, 0);
+    CHECK("ursra d0, d1, #64", q0, 2, ~0ULL, ~0ULL, 0, 3, 0, 0);
+
+    CHECK("sqdmull s0, h1, h1", q0, 0, ~0ULL, 0x8000, 0, INT32_MAX, 0, QC);
+    CHECK("sqdmull2 v0.4s, v0.8h, v1.8h", q0, 1, 2, 1, 3, 12, 0, 0);
+    // Bit 20 selects a lane for H but a register for S.
+    CHECK("sqdmlal s0, h1, v1.h[7]", q0, 5, ~0ULL, 2, 3ULL << 48, 17, 0, 0);
+    CHECK("sqdmlsl d0, s1, v30.s[3]", q0, 5, ~0ULL, 2, 3ULL << 32, UINT64_MAX - 6, 0, 0);
+
+    CHECK(".inst 0x0f407400", q0, 0, 0, 0, 0, 0, 0, -1); // SQSHL .1d
+    CHECK(".inst 0x0ee03800", q0, 0, 0, 0, 0, 0, 0, -1); // SUQADD .1d
+    CHECK(".inst 0x5f409400", q0, 0, 0, 0, 0, 0, 0, -1); // SQSHRN to D
+    CHECK(".inst 0x5ee14800", q0, 0, 0, 0, 0, 0, 0, -1); // SQXTN to D
+    CHECK(".inst 0x5e20d000", q0, 0, 0, 0, 0, 0, 0, -1); // SQDMULL from B
+}
+
 int main(void) {
     struct sigaction sa = {.sa_handler = on_ill};
     sigemptyset(&sa.sa_mask);
     sigaction(SIGILL, &sa, NULL);
+
+    check_saturation_and_shifts();
+    CHECK("fcvtns s0, s1", q0, 0, ~0ULL, 0x40200000, 0, 2, 0, IXC);
+    CHECK("fcvtau s0, s1", q0, 0, ~0ULL, 0x40200000, 0, 3, 0, IXC);
+    CHECK("fmaxnmp v0.2s, v0.2s, v1.2s", q0, 0x400000003f800000, ~0ULL,
+          0x4080000040400000, ~0ULL, 0x4080000040000000, 0, 0);
+    CHECK(".inst 0x2e60c400", q0, 0, 0, 0, 0, 0, 0, -1); // FMAXNMP .1d
 
     // Codex: FCVTZS V0.4S,V0.4S,#13 and V1.4S,V1.4S,#13.
     CHECK(".inst 0x4f33fc00", q0, 0xbfc000003f000000, 0x000000003f800000, 0, 0,
