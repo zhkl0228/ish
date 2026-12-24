@@ -15884,6 +15884,58 @@ make_widening_accum umlsl, umlsl
     gret
 .endm
 
+// FCADD and FCMLA on baseline AdvSIMD. Each complex number occupies
+// two lanes, real first. Rotate Vm by swapping lanes and flipping signs
+// before the arithmetic, including for signed zeros and NaNs.
+simd_inputs fcma, 1, 1
+    tbnz x11, #3, 5f
+    tbz x11, #5, 1f
+    tbnz x11, #6, 0f
+    dup v2.2d, v2.d[0]
+    b 1f
+0:  dup v2.2d, v2.d[1]
+1:  tbnz x11, #0, 2f
+    trn1 v1.4s, v1.4s, v1.4s         // 0 or 180: broadcast each real component
+    tbz x11, #1, 3f
+    fneg v2.4s, v2.4s
+    b 3f
+2:  rev64 v2.4s, v2.4s
+    mov x9, #0x8000000000000000
+    tbnz x11, #1, 0f
+    lsr x9, x9, #32
+0:  dup v3.2d, x9
+    eor v2.16b, v2.16b, v3.16b
+    tbnz x11, #4, 4f
+    trn2 v1.4s, v1.4s, v1.4s         // 90 or 270: broadcast each imaginary component
+3:  tbz x11, #2, 0f
+    fmla v0.4s, v1.4s, v2.4s
+    b 9f
+0:  fmla v0.2s, v1.2s, v2.2s
+    b 9f
+4:  tbz x11, #2, 0f
+    fadd v0.4s, v1.4s, v2.4s
+    b 9f
+0:  fadd v0.2s, v1.2s, v2.2s
+    b 9f
+
+5:  tbnz x11, #0, 6f
+    dup v1.2d, v1.d[0]
+    tbz x11, #1, 7f
+    fneg v2.2d, v2.2d
+    b 7f
+6:  ext v2.16b, v2.16b, v2.16b, #8
+    mov x9, #0x8000000000000000
+    fmov d3, x9
+    tbz x11, #1, 0f
+    ext v3.16b, v3.16b, v3.16b, #8
+0:  eor v2.16b, v2.16b, v3.16b
+    tbnz x11, #4, 8f
+    dup v1.2d, v1.d[1]
+7:  fmla v0.2d, v1.2d, v2.2d
+    b 9f
+8:  fadd v0.2d, v1.2d, v2.2d
+    simd_end
+
 // FJCVTZS Wd, Dn. FCVTZS gives the exception flags but saturates on
 // overflow. Recover the low 32 integer bits from the double in that case.
 .gadget fjcvtzs

@@ -6090,6 +6090,7 @@ static unsigned host_simd_features(void) {
         {"hw.optional.arm.FEAT_RDM", SIMD_RDM},
         {"hw.optional.arm.FEAT_FRINTTS", SIMD_FRINTTS},
         {"hw.optional.arm.FEAT_JSCVT", SIMD_JSCVT},
+        {"hw.optional.arm.FEAT_FCMA", SIMD_FCMA},
     };
     for (unsigned i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
         int enabled;
@@ -6103,6 +6104,9 @@ static unsigned host_simd_features(void) {
 #endif
 #ifdef HWCAP_ASIMDRDM
     if (getauxval(AT_HWCAP) & HWCAP_ASIMDRDM) features |= SIMD_RDM;
+#endif
+#ifdef HWCAP_FCMA
+    if (getauxval(AT_HWCAP) & HWCAP_FCMA) features |= SIMD_FCMA;
 #endif
 #ifdef HWCAP_JSCVT
     if (getauxval(AT_HWCAP) & HWCAP_JSCVT) features |= SIMD_JSCVT;

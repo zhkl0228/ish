@@ -139,6 +139,15 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("ccmp, ccmn", 1, 0, 0, "ccmn w1, #31, #10, nv")                                             \
     X("ccmp, ccmn", 1, 0, 0, "ccmn x1, x2, #5, nv")                                               \
     X("ccmp, ccmn", 1, 0, 0, "ccmn x1, #31, #10, nv")                                             \
+    X("FCMA", 1, 0, 0, ".inst 0x2e81e400")                          /* fcadd .2s */               \
+    X("FCMA", 1, 0, 0, ".inst 0x6e81f400")                          /* fcadd .4s */               \
+    X("FCMA", 1, 0, 0, ".inst 0x6ec1e400")                          /* fcadd .2d */               \
+    X("FCMA", 1, 0, 0, ".inst 0x2e80c420")                          /* fcmla #0 */                \
+    X("FCMA", 1, 0, 0, ".inst 0x6e81cc00")                          /* fcmla #90 */               \
+    X("FCMA", 1, 0, 0, ".inst 0x6ec0d420")                          /* fcmla #180 */              \
+    X("FCMA", 1, 0, 0, ".inst 0x6ec1dc00")                          /* fcmla #270 */              \
+    X("FCMA", 1, 0, 0, ".inst 0x6f815000")                          /* fcmla v1.s[0] */           \
+    X("FCMA", 1, 0, 0, ".inst 0x6f807820")                          /* fcmla v0.s[1] */           \
     X("FRINTTS, FJCVTZS", 1, 0, 0, ".inst 0x1e284020")              /* frint32z */                \
     X("FRINTTS, FJCVTZS", 1, 0, 0, ".inst 0x1e68c020")              /* frint32x */                \
     X("FRINTTS, FJCVTZS", 1, 0, 0, ".inst 0x0e21f820")              /* frint64z */                \

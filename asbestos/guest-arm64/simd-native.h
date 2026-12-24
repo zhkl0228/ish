@@ -24,6 +24,7 @@ enum simd_feature {
     SIMD_RDM = 4,
     SIMD_FRINTTS = 8,
     SIMD_JSCVT = 16,
+    SIMD_FCMA = 32,
 };
 struct simd_native_op {
     void (*gadget)(void);
@@ -60,6 +61,21 @@ static inline struct simd_native_op simd_native_decode(uint32_t x) {
     } while (0)
 
     unsigned size = (x >> 22) & 3, q = (x >> 30) & 1;
+    // FCMA: S/D vectors, or a complex pair from a 4S vector.
+    // Slot bits: rotation in quarter turns, Q, D, add, indexed, pair.
+    bool fcadd = (x & 0xbfa0ec00) == 0x2e80e400;
+    bool fcmla = (x & 0xbfa0e400) == 0x2e80c400;
+    bool pair = (x & 0xffe09400) == 0x6f801000;
+    if (fcadd || fcmla || pair) {
+        if (size == 3 && !q) return none;
+        extern void gadget_simd_fcma(void);
+        unsigned rot = (x >> (pair ? 13 : 11)) & 3;
+        unsigned slot = rot | (q << 2) | ((size & 1) << 3);
+        if (fcadd) slot |= 16 | 1; // only 90 and 270 degrees
+        if (pair) slot |= 32 | (((x >> 11) & 1) << 6);
+        return (struct simd_native_op){gadget_simd_fcma, slot, 31, !fcadd, SIMD_FCMA};
+    }
+
     // Accumulator slot: 0 for a D vector, 1 for Q, 2 for a scalar.
     // An indexed source adds (lane + 1) << 2. Zero uses the whole source.
 #define SIMD_ACC(name, form, mask, ext) do { \

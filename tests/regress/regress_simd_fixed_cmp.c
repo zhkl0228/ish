@@ -154,6 +154,34 @@ static void check_integer_accumulators(void) {
     CHECK(".inst 0x7fc1d020", q0, 0, 0, 0, 0, 0, 0, -1); // indexed RDM with D elements
 }
 
+static void check_fcma(void) {
+    // The first pair is (1 + 2i, 3 + 4i), the second (5 + 6i, 7 + 8i).
+    const uint64_t a = 0x400000003f800000, b = 0x4080000040400000;
+    const uint64_t c = 0x40c0000040a00000, d = 0x4100000040e00000;
+    CHECK(".inst 0x2e81e400", q0, a, ~0ULL, b, ~0ULL, 0x40a00000c0400000, 0, 0); // fcadd #90
+    CHECK(".inst 0x6e81f400", q0, a, c, b, d, 0xbf80000040a00000, 0xbf80000041500000, 0); // #270
+    CHECK(".inst 0x6ec1e400", q0, 0x3ff0000000000000, 0x4000000000000000,
+          0x4008000000000000, 0x4010000000000000, 0xc008000000000000, 0x4014000000000000, 0);
+    CHECK(".inst 0x2e81c400", q0, a, ~0ULL, b, ~0ULL, 0x40c0000040800000, 0, 0); // fcmla #0
+    CHECK(".inst 0x2e81cc00", q0, a, ~0ULL, b, ~0ULL, 0x41000000c0e00000, 0, 0); // #90
+    CHECK(".inst 0x2e81d400", q0, a, ~0ULL, b, ~0ULL, 0xc0000000c0000000, 0, 0); // #180
+    CHECK(".inst 0x2e81dc00", q0, a, ~0ULL, b, ~0ULL, 0xc080000041100000, 0, 0); // #270
+    CHECK(".inst 0x6ec1dc00", q0, 0x3ff0000000000000, 0x4000000000000000,
+          0x4008000000000000, 0x4010000000000000, 0x4022000000000000, 0xc010000000000000, 0);
+    CHECK(".inst 0x6f9e3800", q0, a, c, b, d, 0x41800000c1700000, 0x42400000c22c0000, 0); // v30.s[1]
+    CHECK(".inst 0x6f815000", q0, a, c, b, d, 0xc0000000c0000000, 0xc1600000c1200000, 0); // v1.s[0]
+
+    // The imaginary product (1 + 2^-23)(1 - 2^-23) - 1 must round only once.
+    CHECK(".inst 0x2e81c420", q0, 0xbf800000bf800000, 0, 0x3f7ffffe3f800001, 0,
+          0xa880000034800000, 0, IXC);
+    // FCMLA #0 ignores the imaginary part of Vn. FCADD #90 negates it in Vm.
+    CHECK(".inst 0x2e80c420", q0, a, ~0ULL, 0x7f80000140400000, ~0ULL, 0x4100000040800000, 0, 0);
+    CHECK(".inst 0x2e81e400", q0, a, ~0ULL, 0x7f80000140400000, ~0ULL, 0x40a00000ffc00001, 0, IOC);
+    CHECK(".inst 0x2ec2e420", q0, 0, 0, 0, 0, 0, 0, -1); // reserved .1d
+    CHECK(".inst 0x2f821020", q0, 0, 0, 0, 0, 0, 0, -1); // indexed .2s
+    CHECK(".inst 0x6fa21020", q0, 0, 0, 0, 0, 0, 0, -1); // indexed .4s with L set
+}
+
 static void check_frintts(void) {
     // 2147483647.5 fits after truncation, but not after rounding to nearest.
     CHECK(".inst 0x1e684020", q0, ~0ULL, ~0ULL, 0x41dfffffffe00000, ~0ULL,
@@ -220,6 +248,7 @@ int main(void) {
     sigemptyset(&sa.sa_mask);
     sigaction(SIGILL, &sa, NULL);
 
+    check_fcma();
     check_frintts();
     check_fjcvtzs();
     check_integer_accumulators();
