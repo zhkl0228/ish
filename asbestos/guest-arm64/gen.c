@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include "asbestos/gen.h"
 #include "simd-native.h"
+#include "simd-structure.h"
 #include "gen-buffer.h"
 #ifdef ISH_JIT
 #include "asbestos/guest-arm64/jit.h"
@@ -3354,361 +3355,58 @@ static int gen_ldst(struct gen_state *state, uint32_t insn) {
         return 1;
     }
 
-    // AdvSIMD load/store multiple structures (no post-index)
-    // Handles both non-interleaved (LD1/ST1) and interleaved (LD2/ST2/LD3/ST3/LD4/ST4)
-    // Pattern: 0 Q 001100 0 L 0 00000 opcode size Rn Rt
-    if ((insn & 0xbfbf0000) == 0x0c000000) {
-        uint32_t Q = (insn >> 30) & 1;
-        uint32_t L = (insn >> 22) & 1;
-        uint32_t opcode = (insn >> 12) & 0xf;
-        uint32_t size = (insn >> 10) & 3;
-        uint32_t rn = (insn >> 5) & 0x1f;
-        uint32_t rt = insn & 0x1f;
-
-        // Non-interleaved: LD1/ST1
-        int num_regs = 0;
-        if (opcode == 0x7) num_regs = 1;
-        else if (opcode == 0xa) num_regs = 2;
-        else if (opcode == 0x6) num_regs = 3;
-        else if (opcode == 0x2) num_regs = 4;
-
-        if (num_regs > 0) {
-            int bytes_per_reg = Q ? 16 : 8;
-            gen(state, (unsigned long) gadget_calc_addr_imm);
-            gen(state, rn | (0ULL << 8));
-            for (int i = 0; i < num_regs; i++) {
-                uint32_t vt = (rt + i) & 0x1f;
-                if (L) {
-                    gen(state, (unsigned long) (Q ? gadget_ldr_simd_q : gadget_ldr_simd_d));
-                    gen(state, vt);
-                } else {
-                    gen(state, (unsigned long) (Q ? gadget_str_simd_q : gadget_str_simd_d));
-                    gen(state, vt);
-                }
-                if (i < num_regs - 1) {
-                    gen(state, (unsigned long) gadget_advance_addr);
-                    gen(state, bytes_per_reg);
-                }
-            }
-            return 1;
-        }
-
-        // Interleaved: LD2/ST2 (opcode=0x8), LD3/ST3 (opcode=0x4), LD4/ST4 (opcode=0x0)
-        int interleave_regs = 0;
-        if (opcode == 0x8) interleave_regs = 2;
-        else if (opcode == 0x4) interleave_regs = 3;
-        else if (opcode == 0x0) interleave_regs = 4;
-
-        if (interleave_regs > 0) {
-            gen(state, (unsigned long) gadget_calc_addr_imm);
-            gen(state, rn | (0ULL << 8));
-            uint64_t param = rt | ((uint64_t)interleave_regs << 8) |
-                             ((uint64_t)size << 16) | ((uint64_t)Q << 24);
-            if (L) {
-                gen(state, (unsigned long) gadget_simd_load_interleaved);
-            } else {
-                gen(state, (unsigned long) gadget_simd_store_interleaved);
-            }
-            gen(state, param);
-            return 1;
-        }
-
-        gen_interrupt(state, INT_UNDEFINED);
-        return 0;
-    }
-
-    // AdvSIMD load/store multiple structures (post-indexed)
-    // Handles both non-interleaved (LD1/ST1) and interleaved (LD2-4/ST2-4)
-    if ((insn & 0xbfa00000) == 0x0c800000) {
-        uint32_t Q = (insn >> 30) & 1;
-        uint32_t L = (insn >> 22) & 1;
-        uint32_t rm = (insn >> 16) & 0x1f;
-        uint32_t opcode = (insn >> 12) & 0xf;
-        uint32_t size = (insn >> 10) & 3;
-        uint32_t rn = (insn >> 5) & 0x1f;
-        uint32_t rt = insn & 0x1f;
-
-        // Non-interleaved: LD1/ST1
-        int num_regs = 0;
-        if (opcode == 0x7) num_regs = 1;
-        else if (opcode == 0xa) num_regs = 2;
-        else if (opcode == 0x6) num_regs = 3;
-        else if (opcode == 0x2) num_regs = 4;
-
-        int interleave_regs = 0;
-        if (opcode == 0x8) interleave_regs = 2;
-        else if (opcode == 0x4) interleave_regs = 3;
-        else if (opcode == 0x0) interleave_regs = 4;
-
-        int effective_regs = num_regs ? num_regs : interleave_regs;
-        if (effective_regs == 0) {
+    if ((insn & 0xbe000000) == 0x0c000000) {
+        struct simd_structure op;
+        if (!simd_structure_decode(insn, &op)) {
             gen_interrupt(state, INT_UNDEFINED);
             return 0;
         }
-
-        int bytes_per_reg = Q ? 16 : 8;
-        int total_bytes = bytes_per_reg * effective_regs;
-
+        unsigned rn = (insn >> 5) & 31, rt = insn & 31;
+        unsigned size = (insn >> 10) & 3, q = (insn >> 30) & 1;
+        bool load = (insn >> 22) & 1;
         gen(state, (unsigned long) gadget_calc_addr_imm);
-        gen(state, rn | (0ULL << 8));
+        gen(state, rn);
 
-        if (num_regs > 0) {
-            // Non-interleaved path
-            for (int i = 0; i < num_regs; i++) {
-                uint32_t vt = (rt + i) & 0x1f;
-                if (L) {
-                    gen(state, (unsigned long) (Q ? gadget_ldr_simd_q : gadget_ldr_simd_d));
-                    gen(state, vt);
-                } else {
-                    gen(state, (unsigned long) (Q ? gadget_str_simd_q : gadget_str_simd_d));
-                    gen(state, vt);
+        if (op.kind == SIMD_INTERLEAVED) {
+            gen(state, (unsigned long) (load ? gadget_simd_load_interleaved : gadget_simd_store_interleaved));
+            gen(state, rt | (op.regs << 8) | (size << 16) | (q << 24));
+        } else if (op.kind == SIMD_REPLICATE) {
+            static void (*const replicate[])(void) = {
+                gadget_ld1r_vec, gadget_ld2r_vec, gadget_ld3r_vec, gadget_ld4r_vec,
+            };
+            gen(state, (unsigned long) replicate[op.regs - 1]);
+            gen(state, rt | (size << 8) | (q << 16));
+        } else {
+            void (*access)(void);
+            unsigned lane = 0;
+            if (op.kind == SIMD_LANE) {
+                static void (*const loads[])(void) = {
+                    gadget_ld1_single_b, gadget_ld1_single_h, gadget_ld1_single_s, gadget_ld1_single_d,
+                };
+                static void (*const stores[])(void) = {
+                    gadget_st1_single_b, gadget_st1_single_h, gadget_st1_single_s, gadget_st1_single_d,
+                };
+                unsigned scale = __builtin_ctz(op.bytes_per_reg);
+                access = load ? loads[scale] : stores[scale];
+                lane = op.lane_offset;
+            } else {
+                access = load ? (q ? gadget_ldr_simd_q : gadget_ldr_simd_d)
+                              : (q ? gadget_str_simd_q : gadget_str_simd_d);
+            }
+            for (unsigned i = 0; i < op.regs; i++) {
+                if (i) {
+                    gen(state, (unsigned long) (op.kind == SIMD_LANE ? gadget_addr_add_imm : gadget_advance_addr));
+                    gen(state, op.bytes_per_reg);
                 }
-                if (i < num_regs - 1) {
-                    gen(state, (unsigned long) gadget_advance_addr);
-                    gen(state, bytes_per_reg);
-                }
+                gen(state, (unsigned long) access);
+                gen(state, ((rt + i) & 31) | (lane << 8));
             }
-        } else {
-            // Interleaved path
-            uint64_t param = rt | ((uint64_t)interleave_regs << 8) |
-                             ((uint64_t)size << 16) | ((uint64_t)Q << 24);
-            if (L) {
-                gen(state, (unsigned long) gadget_simd_load_interleaved);
-            } else {
-                gen(state, (unsigned long) gadget_simd_store_interleaved);
-            }
-            gen(state, param);
         }
 
-        // Post-index writeback
-        if (rm == 31) {
-            gen(state, (unsigned long) gadget_update_base);
-            gen(state, rn | ((uint64_t)total_bytes << 8));
-        } else {
-            gen(state, (unsigned long) gadget_update_base_reg);
-            gen(state, rn | (rm << 8));
-        }
-        return 1;
-    }
-
-    // LD/ST (single structure) - Advanced SIMD load/store single element
-    // Pattern: 0 Q 001101 0 L R 0 xxxx opcode S size Rn Rt
-    // Includes LD1/ST1 single element + LDnR (load and replicate)
-    // Fixed bits: bit[31]=0, bits[29:24]=001101, bit[23]=0
-    // Mask: 0xbf800000, expected: 0x0d000000
-    if ((insn & 0xbf800000) == 0x0d000000) {
-        uint32_t Q = (insn >> 30) & 1;
-        uint32_t L = (insn >> 22) & 1;
-        uint32_t R = (insn >> 21) & 1;
-        uint32_t opcode = (insn >> 13) & 0x7;
-        uint32_t S = (insn >> 12) & 1;
-        uint32_t size = (insn >> 10) & 0x3;
-        uint32_t rn = (insn >> 5) & 0x1f;
-        uint32_t rt = insn & 0x1f;
-
-        // LDnR: Load single element and replicate to all lanes of n registers
-        // opcode=6,R=0 → LD1R; opcode=6,R=1 → LD2R
-        // opcode=7,R=0 → LD3R; opcode=7,R=1 → LD4R
-        if ((opcode == 6 || opcode == 7) && S == 0 && L == 1) {
-            void *gadget;
-            if (opcode == 6 && R == 0) { gadget = gadget_ld1r_vec; }
-            else if (opcode == 6 && R == 1) { gadget = gadget_ld2r_vec; }
-            else if (opcode == 7 && R == 0) { gadget = gadget_ld3r_vec; }
-            else { gadget = gadget_ld4r_vec; }
-
-            gen(state, (unsigned long) gadget_calc_addr_imm);
-            gen(state, rn | (0ULL << 8));
-            gen(state, (unsigned long) gadget);
-            gen(state, rt | (size << 8) | (Q << 16));
-            return 1;
-        }
-
-        // Number of registers from R and opcode:
-        // R=0, even opcode(0/2/4): LD1/ST1 (1 reg)
-        // R=1, even opcode(0/2/4): LD2/ST2 (2 regs)
-        // R=0, odd opcode(1/3/5):  LD3/ST3 (3 regs)
-        // R=1, odd opcode(1/3/5):  LD4/ST4 (4 regs)
-        int num_regs;
-        int base_opcode = opcode;
-        if (opcode & 1) {
-            num_regs = R ? 4 : 3;
-            base_opcode = opcode - 1;
-        } else {
-            num_regs = R ? 2 : 1;
-        }
-
-        int elem_size = 0;
-        int lane = 0;
-
-        if (base_opcode == 0) {
-            elem_size = 1;
-            lane = (Q << 3) | (S << 2) | size;
-        } else if (base_opcode == 2) {
-            elem_size = 2;
-            // H: index is Q:S:size<1>; size<0> is 0
-            lane = (Q << 2) | (S << 1) | ((size >> 1) & 1);
-        } else if (base_opcode == 4 && size == 0) {
-            elem_size = 4;
-            lane = (Q << 1) | S;
-        } else if (base_opcode == 4 && size == 1) {
-            elem_size = 8;
-            lane = Q;
-        } else {
-            gen_interrupt(state, INT_UNDEFINED);
-            return 0;
-        }
-
-        int lane_offset = lane * elem_size;
-
-        gen(state, (unsigned long) gadget_calc_addr_imm);
-        gen(state, rn | (0ULL << 8));
-
-        for (int i = 0; i < num_regs; i++) {
-            if (i > 0) {
-                gen(state, (unsigned long) gadget_addr_add_imm);
-                gen(state, (uint64_t)elem_size);
-            }
-            uint32_t vr = (rt + i) % 32;
-            if (L) {
-                if (elem_size == 1)
-                    gen(state, (unsigned long) gadget_ld1_single_b);
-                else if (elem_size == 2)
-                    gen(state, (unsigned long) gadget_ld1_single_h);
-                else if (elem_size == 4)
-                    gen(state, (unsigned long) gadget_ld1_single_s);
-                else
-                    gen(state, (unsigned long) gadget_ld1_single_d);
-            } else {
-                if (elem_size == 1)
-                    gen(state, (unsigned long) gadget_st1_single_b);
-                else if (elem_size == 2)
-                    gen(state, (unsigned long) gadget_st1_single_h);
-                else if (elem_size == 4)
-                    gen(state, (unsigned long) gadget_st1_single_s);
-                else
-                    gen(state, (unsigned long) gadget_st1_single_d);
-            }
-            gen(state, vr | (lane_offset << 8));
-        }
-        return 1;
-    }
-
-    // LD/ST (single structure, post-indexed) - with register or immediate post-index
-    // Pattern: 0 Q 001101 1 L R Rm opcode S size Rn Rt  (bit23=1)
-    // Mask: 0xbf800000, expected: 0x0d800000
-    if ((insn & 0xbf800000) == 0x0d800000) {
-        uint32_t Q = (insn >> 30) & 1;
-        uint32_t L = (insn >> 22) & 1;
-        uint32_t R = (insn >> 21) & 1;
-        uint32_t rm = (insn >> 16) & 0x1f;
-        uint32_t opcode = (insn >> 13) & 0x7;
-        uint32_t S = (insn >> 12) & 1;
-        uint32_t size = (insn >> 10) & 0x3;
-        uint32_t rn = (insn >> 5) & 0x1f;
-        uint32_t rt = insn & 0x1f;
-
-        // LDnR post-indexed: Load single element and replicate to all lanes
-        if ((opcode == 6 || opcode == 7) && S == 0 && L == 1) {
-            int num_regs;
-            void *gadget;
-            if (opcode == 6 && R == 0) { num_regs = 1; gadget = gadget_ld1r_vec; }
-            else if (opcode == 6 && R == 1) { num_regs = 2; gadget = gadget_ld2r_vec; }
-            else if (opcode == 7 && R == 0) { num_regs = 3; gadget = gadget_ld3r_vec; }
-            else { num_regs = 4; gadget = gadget_ld4r_vec; }
-
-            int ldnr_elem_size = 1 << size;
-            int total_bytes = ldnr_elem_size * num_regs;
-
-            gen(state, (unsigned long) gadget_calc_addr_imm);
-            gen(state, rn | (0ULL << 8));
-            gen(state, (unsigned long) gadget);
-            gen(state, rt | (size << 8) | (Q << 16));
-
-            // Post-index writeback
-            if (rm == 31) {
-                gen(state, (unsigned long) gadget_update_base);
-                gen(state, rn | ((uint64_t)total_bytes << 8));
-            } else {
-                gen(state, (unsigned long) gadget_update_base_reg);
-                gen(state, rn | (rm << 8));
-            }
-            return 1;
-        }
-
-        // Number of registers (same logic as non-post-indexed)
-        int num_regs;
-        int base_opcode = opcode;
-        if (opcode & 1) {
-            num_regs = R ? 4 : 3;
-            base_opcode = opcode - 1;
-        } else {
-            num_regs = R ? 2 : 1;
-        }
-
-        int elem_size = 0;
-        int lane = 0;
-
-        if (base_opcode == 0) {
-            elem_size = 1;
-            lane = (Q << 3) | (S << 2) | size;
-        } else if (base_opcode == 2) {
-            elem_size = 2;
-            // H: index is Q:S:size<1>; size<0> is 0
-            lane = (Q << 2) | (S << 1) | ((size >> 1) & 1);
-        } else if (base_opcode == 4 && size == 0) {
-            elem_size = 4;
-            lane = (Q << 1) | S;
-        } else if (base_opcode == 4 && size == 1) {
-            elem_size = 8;
-            lane = Q;
-        } else {
-            gen_interrupt(state, INT_UNDEFINED);
-            return 0;
-        }
-
-        int lane_offset = lane * elem_size;
-        int total_bytes = elem_size * num_regs;
-
-        gen(state, (unsigned long) gadget_calc_addr_imm);
-        gen(state, rn | (0ULL << 8));
-
-        for (int i = 0; i < num_regs; i++) {
-            if (i > 0) {
-                gen(state, (unsigned long) gadget_addr_add_imm);
-                gen(state, (uint64_t)elem_size);
-            }
-            uint32_t vr = (rt + i) % 32;
-            if (L) {
-                if (elem_size == 1)
-                    gen(state, (unsigned long) gadget_ld1_single_b);
-                else if (elem_size == 2)
-                    gen(state, (unsigned long) gadget_ld1_single_h);
-                else if (elem_size == 4)
-                    gen(state, (unsigned long) gadget_ld1_single_s);
-                else
-                    gen(state, (unsigned long) gadget_ld1_single_d);
-            } else {
-                if (elem_size == 1)
-                    gen(state, (unsigned long) gadget_st1_single_b);
-                else if (elem_size == 2)
-                    gen(state, (unsigned long) gadget_st1_single_h);
-                else if (elem_size == 4)
-                    gen(state, (unsigned long) gadget_st1_single_s);
-                else
-                    gen(state, (unsigned long) gadget_st1_single_d);
-            }
-            gen(state, vr | (lane_offset << 8));
-        }
-
-        // Post-index writeback
-        if (rm == 31) {
-            // Immediate: increment by total bytes (num_regs * elem_size)
-            gen(state, (unsigned long) gadget_update_base);
-            gen(state, rn | ((uint64_t)total_bytes << 8));
-        } else {
-            // Register: increment by Xm
-            gen(state, (unsigned long) gadget_update_base_reg);
-            gen(state, rn | (rm << 8));
+        if (insn & (1u << 23)) {
+            unsigned rm = (insn >> 16) & 31;
+            gen(state, (unsigned long) (rm == 31 ? gadget_update_base : gadget_update_base_reg));
+            gen(state, rn | ((rm == 31 ? op.regs * op.bytes_per_reg : rm) << 8));
         }
         return 1;
     }

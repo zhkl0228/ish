@@ -38,14 +38,11 @@
     b 2f
 1:  ldr x12, [_cpu, #CPU_sp]
 2:
-    // Calculate address (64-bit for 48-bit address space)
-    add _addr, x12, x10
-    and _addr, _addr, #0xffffffffffff
-
-    // Save guest address for writeback_addr (read_prep will clobber _addr
-    // with a host pointer, but pre-indexed LDP/STP need the guest address)
-    str _addr, [_cpu, #LOCAL_value_addr]
-
+    // Only the TLB address loses the tag. Keep the full pre-index result
+    // in x27 across the access, including calls for page splits. Those
+    // calls use LOCAL_value_addr for the untagged memory address.
+    add x27, x12, x10
+    and _addr, x27, #0xffffffffffff
     gret
 
 // Fast path: calculate address from base reg + immediate, no SP, no writeback save.
@@ -1470,19 +1467,17 @@ atomic_cas_segfault:
     and x9, x8, #0x1f       // rn
     asr x10, x8, #8         // offset (sign-extended from gen.c packing)
 
-    // Load current base register and update with offset
+    // Register writeback is a full 64-bit addition, including any address tag.
     add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
     ldr x12, [x11, x9, lsl #3]
     add x12, x12, x10
-    and x12, x12, #0xffffffffffff
     str x12, [x11, x9, lsl #3]
     gret
 1:  // SP update
     ldr x12, [_cpu, #CPU_sp]
     add x12, x12, x10
-    and x12, x12, #0xffffffffffff
     str x12, [_cpu, #CPU_sp]
     gret
 
@@ -1490,24 +1485,22 @@ atomic_cas_segfault:
  * Writeback address to base register (for pre-indexed)
  * Code stream: [gadget addr][rn]
  *
- * Uses the guest address saved in LOCAL_value_addr by calc_addr_imm,
- * NOT _addr which has been transformed to a host pointer by read_prep.
+ * The intervening load/store gadgets preserve x27 from calc_addr_imm.
  */
 .gadget writeback_addr
     ldr x8, [_pc]
     add _pc, _pc, #8
 
     and x9, x8, #0x1f       // rn
-    ldr x10, [_cpu, #LOCAL_value_addr]  // guest address from calc_addr_imm
 
     // Store guest address to register
     add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    str x10, [x11, x9, lsl #3]
+    str x27, [x11, x9, lsl #3]
     gret
 1:  // SP writeback
-    str x10, [_cpu, #CPU_sp]
+    str x27, [_cpu, #CPU_sp]
     gret
 
 /*
@@ -1712,7 +1705,7 @@ atomic_cas_segfault:
  *         re-form `add x11, _cpu, #CPU_x0` after the prep.
  *   x23, x25 = loaded values (callee-saved per asbestos gadget convention).
  *   x24 = saved guest addr (used by crosspage path; do not reuse).
- *   x26 = new base value (callee-saved); survives any C-call from bullshit path.
+ *   x26 = full 64-bit writeback value, including any address tag.
  */
 
 /*
@@ -1736,8 +1729,7 @@ atomic_cas_segfault:
     add x11, _cpu, #CPU_x0
     ldr x12, [x11, x9, lsl #3]
     add x26, x12, x10               // new base = base + offset
-    and x26, x26, #0xffffffffffff
-    mov _addr, x26
+    and _addr, x26, #0xffffffffffff
     mov x24, _addr
     read_prep 64, ldr64_imm_preidx_fast_1
     ldr x23, [_addr]
@@ -1760,7 +1752,6 @@ atomic_cas_segfault:
     and _addr, x12, #0xffffffffffff
     mov x24, _addr
     add x26, x12, x10               // new base
-    and x26, x26, #0xffffffffffff
     read_prep 64, ldr64_imm_postidx_fast_1
     ldr x23, [_addr]
     add x11, _cpu, #CPU_x0
@@ -1780,8 +1771,7 @@ atomic_cas_segfault:
     add x11, _cpu, #CPU_x0
     ldr x12, [x11, x9, lsl #3]
     add x26, x12, x10
-    and x26, x26, #0xffffffffffff
-    mov _addr, x26
+    and _addr, x26, #0xffffffffffff
     mov x24, _addr
     read_prep 32, ldr32_imm_preidx_fast_1
     ldr w23, [_addr]
@@ -1803,7 +1793,6 @@ atomic_cas_segfault:
     and _addr, x12, #0xffffffffffff
     mov x24, _addr
     add x26, x12, x10
-    and x26, x26, #0xffffffffffff
     read_prep 32, ldr32_imm_postidx_fast_1
     ldr w23, [_addr]
     add x11, _cpu, #CPU_x0
@@ -1825,8 +1814,7 @@ atomic_cas_segfault:
     sbfx x10, x22, #16, #32
     ldr x12, [x11, x9, lsl #3]
     add x26, x12, x10               // new base
-    and x26, x26, #0xffffffffffff
-    mov _addr, x26
+    and _addr, x26, #0xffffffffffff
     mov x24, _addr
     write_prep 64, str64_imm_preidx_fast_1
     str x23, [_addr]
@@ -1849,7 +1837,6 @@ atomic_cas_segfault:
     and _addr, x12, #0xffffffffffff
     mov x24, _addr
     add x26, x12, x10
-    and x26, x26, #0xffffffffffff
     write_prep 64, str64_imm_postidx_fast_1
     str x23, [_addr]
     write_done 64, str64_imm_postidx_fast_1
@@ -1869,8 +1856,7 @@ atomic_cas_segfault:
     sbfx x10, x22, #16, #32
     ldr x12, [x11, x9, lsl #3]
     add x26, x12, x10
-    and x26, x26, #0xffffffffffff
-    mov _addr, x26
+    and _addr, x26, #0xffffffffffff
     mov x24, _addr
     write_prep 32, str32_imm_preidx_fast_1
     str w23, [_addr]
@@ -1893,7 +1879,6 @@ atomic_cas_segfault:
     and _addr, x12, #0xffffffffffff
     mov x24, _addr
     add x26, x12, x10
-    and x26, x26, #0xffffffffffff
     write_prep 32, str32_imm_postidx_fast_1
     str w23, [_addr]
     write_done 32, str32_imm_postidx_fast_1
@@ -1917,8 +1902,7 @@ atomic_cas_segfault:
     add x11, _cpu, #CPU_x0
     ldr x12, [x11, x9, lsl #3]
     add x26, x12, x10
-    and x26, x26, #0xffffffffffff
-    mov _addr, x26
+    and _addr, x26, #0xffffffffffff
     mov x24, _addr
     write_prep 64, str64_xzr_imm_preidx_fast_1
     str xzr, [_addr]
@@ -1939,7 +1923,6 @@ atomic_cas_segfault:
     and _addr, x12, #0xffffffffffff
     mov x24, _addr
     add x26, x12, x10
-    and x26, x26, #0xffffffffffff
     write_prep 64, str64_xzr_imm_postidx_fast_1
     str xzr, [_addr]
     write_done 64, str64_xzr_imm_postidx_fast_1
@@ -1957,8 +1940,7 @@ atomic_cas_segfault:
     add x11, _cpu, #CPU_x0
     ldr x12, [x11, x9, lsl #3]
     add x26, x12, x10
-    and x26, x26, #0xffffffffffff
-    mov _addr, x26
+    and _addr, x26, #0xffffffffffff
     mov x24, _addr
     write_prep 32, str32_xzr_imm_preidx_fast_1
     str wzr, [_addr]
@@ -1979,7 +1961,6 @@ atomic_cas_segfault:
     and _addr, x12, #0xffffffffffff
     mov x24, _addr
     add x26, x12, x10
-    and x26, x26, #0xffffffffffff
     write_prep 32, str32_xzr_imm_postidx_fast_1
     str wzr, [_addr]
     write_done 32, str32_xzr_imm_postidx_fast_1
@@ -2002,8 +1983,7 @@ atomic_cas_segfault:
     sbfx x10, x22, #16, #32         // signed offset
     ldr x12, [_cpu, #CPU_sp]        // base = SP
     add x26, x12, x10               // new SP = SP + offset
-    and x26, x26, #0xffffffffffff
-    mov _addr, x26
+    and _addr, x26, #0xffffffffffff
     mov x24, _addr
     read_prep 128, ldp64_imm_preidx_sp_1
     ldr x23, [_addr]
@@ -2026,7 +2006,6 @@ atomic_cas_segfault:
     and _addr, x12, #0xffffffffffff
     mov x24, _addr
     add x26, x12, x10               // new SP = SP + offset
-    and x26, x26, #0xffffffffffff
     read_prep 128, ldp64_imm_postidx_sp_1
     ldr x23, [_addr]
     ldr x25, [_addr, #8]
@@ -2060,8 +2039,7 @@ atomic_cas_segfault:
 4:  sbfx x10, x22, #16, #32
     ldr x12, [_cpu, #CPU_sp]
     add x26, x12, x10               // new SP
-    and x26, x26, #0xffffffffffff
-    mov _addr, x26
+    and _addr, x26, #0xffffffffffff
     mov x24, _addr
     write_prep 128, stp64_imm_preidx_sp_1
     str x23, [_addr]
@@ -2093,7 +2071,6 @@ atomic_cas_segfault:
     and _addr, x12, #0xffffffffffff
     mov x24, _addr
     add x26, x12, x10
-    and x26, x26, #0xffffffffffff
     write_prep 128, stp64_imm_postidx_sp_1
     str x23, [_addr]
     str x25, [_addr, #8]
@@ -2111,8 +2088,7 @@ atomic_cas_segfault:
     add x11, _cpu, #CPU_x0
     ldr x12, [x11, x9, lsl #3]      // base
     add x26, x12, x10               // new base = base + offset (callee-saved)
-    and x26, x26, #0xffffffffffff
-    mov _addr, x26                  // access addr = base + offset
+    and _addr, x26, #0xffffffffffff
     mov x24, _addr
     read_prep 128, ldp64_imm_preidx_fast_1
     ldr x23, [_addr]
@@ -2138,7 +2114,6 @@ atomic_cas_segfault:
     and _addr, x12, #0xffffffffffff
     mov x24, _addr
     add x26, x12, x10               // new base = base + offset (callee-saved)
-    and x26, x26, #0xffffffffffff
     read_prep 128, ldp64_imm_postidx_fast_1
     ldr x23, [_addr]
     ldr x25, [_addr, #8]
@@ -2165,8 +2140,7 @@ atomic_cas_segfault:
     sbfx x10, x22, #24, #16         // offset
     ldr x12, [x11, x9, lsl #3]      // base
     add x26, x12, x10               // new base
-    and x26, x26, #0xffffffffffff
-    mov _addr, x26
+    and _addr, x26, #0xffffffffffff
     mov x24, _addr
     write_prep 128, stp64_imm_preidx_fast_1
     str x23, [_addr]
@@ -2193,7 +2167,6 @@ atomic_cas_segfault:
     and _addr, x12, #0xffffffffffff
     mov x24, _addr
     add x26, x12, x10               // new base
-    and x26, x26, #0xffffffffffff
     write_prep 128, stp64_imm_postidx_fast_1
     str x23, [_addr]
     str x25, [_addr, #8]
@@ -2534,13 +2507,11 @@ simd_interleaved_write_segfault:
     b.eq 3f
     ldr x13, [x11, x9, lsl #3]
     add x13, x13, x12
-    and x13, x13, #0xffffffffffff
     str x13, [x11, x9, lsl #3]
     gret
 3:  // Update SP
     ldr x13, [_cpu, #CPU_sp]
     add x13, x13, x12
-    and x13, x13, #0xffffffffffff
     str x13, [_cpu, #CPU_sp]
     gret
 

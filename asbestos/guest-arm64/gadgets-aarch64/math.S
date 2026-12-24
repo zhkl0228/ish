@@ -230,9 +230,7 @@ add_imm_store_result:
 5:  // rd == 31 (XZR or SP)
     cbz x13, 7f             // If not setting flags, write to SP
     gret                    // If setting flags (CMN), discard result
-7:  // Mask to 48 bits before writing to SP
-    and x16, x16, #0xffffffffffff
-    str x16, [_cpu, #CPU_sp]
+7:  str x16, [_cpu, #CPU_sp]
     gret
 
 .gadget sub_imm
@@ -290,9 +288,7 @@ sub_imm_store_result:
 5:  // rd == 31 (XZR or SP)
     cbz x13, 7f             // If not setting flags, write to SP
     gret                    // If setting flags (CMP), discard result
-7:  // Mask to 48 bits before writing to SP
-    and x16, x16, #0xffffffffffff
-    str x16, [_cpu, #CPU_sp]
+7:  str x16, [_cpu, #CPU_sp]
     gret
 
 /*
@@ -369,19 +365,11 @@ add_shift_asr32:
     b 7f
 6:  and x17, x17, #0xffffffff
 7:
-    // Store
+    // Shifted register ADD/SUB names the zero register at Rd == 31.
     cmp x9, #31
     b.eq 8f
     str x17, [x14, x9, lsl #3]
-    gret
-8:  // rd == 31 (SP)
-    cbz x12, 9f
-    b 10f
-9:  and x17, x17, #0xffffffff
-10: // Mask to 48 bits before writing to SP
-    and x17, x17, #0xffffffffffff
-    str x17, [_cpu, #CPU_sp]
-    gret
+8:  gret
 
 // SUB (register, with optional shift)
 // Code stream: [gadget addr][rd | rn<<8 | rm<<16 | sf<<24 | S<<25 | shift_type<<26 | imm6<<32]
@@ -453,19 +441,11 @@ sub_shift_asr32:
     b 7f
 6:  and x17, x17, #0xffffffff
 7:
-    // Store
+    // Shifted register ADD/SUB names the zero register at Rd == 31.
     cmp x9, #31
     b.eq 8f
     str x17, [x14, x9, lsl #3]
-    gret
-8:  // rd == 31 (SP)
-    cbz x12, 9f
-    b 10f
-9:  and x17, x17, #0xffffffff
-10: // Mask to 48 bits before writing to SP
-    and x17, x17, #0xffffffffffff
-    str x17, [_cpu, #CPU_sp]
-    gret
+8:  gret
 
 /*
  * ADDS (register with shift) - sets NZCV flags
@@ -1282,7 +1262,6 @@ and_imm_store_result:
     // AND (S=0) with rd=31 → write to SP
     cbnz x13, 5f             // If S=1 (ANDS/TST), discard result
     // AND with rd=31: write to SP
-    and x17, x17, #0xffffffffffff   // Mask to 48-bit address space
     str x17, [_cpu, #CPU_sp]
 5:  gret
 
@@ -1315,7 +1294,6 @@ and_imm_store_result:
     str x17, [x14, x10, lsl #3]
     gret
 6:  // rd=31 for ORR (immediate): writes SP, not XZR (only ANDS uses XZR).
-    and x17, x17, #0xffffffffffff   // Mask to 48-bit address space
     str x17, [_cpu, #CPU_sp]
     gret
 
@@ -1348,7 +1326,6 @@ and_imm_store_result:
     str x17, [x14, x10, lsl #3]
     gret
 6:  // rd=31 for EOR (immediate): writes SP, not XZR (only ANDS uses XZR).
-    and x17, x17, #0xffffffffffff   // Mask to 48-bit address space
     str x17, [_cpu, #CPU_sp]
     gret
 
@@ -2867,8 +2844,6 @@ add_ext_store:
     str x19, [x16, x9, lsl #3]
     gret
 add_ext_store_sp:
-    // Mask to 48 bits before writing to SP
-    and x19, x19, #0xffffffffffff
     str x19, [_cpu, #CPU_sp]
     gret
 
@@ -2944,8 +2919,6 @@ sub_ext_store:
     str x19, [x16, x9, lsl #3]
     gret
 sub_ext_store_sp:
-    // Mask to 48 bits before writing to SP
-    and x19, x19, #0xffffffffffff
     str x19, [_cpu, #CPU_sp]
     gret
 

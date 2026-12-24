@@ -212,6 +212,13 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("lanes", 1, 2, 0, "ld1 {v1.h}[5], [x2], #2")                                                \
     X("lanes", 1, 16, 0, "ld1 {v2.s}[1], [x16]")                                                  \
     X("lanes", 1, 2, 0, "ld1 {v3.d}[1], [x2], x3")                                                \
+    X("lanes", 1, 2, 0, "st1 {v0.b}[15], [x2], #1")                                               \
+    X("lanes", 1, 16, 0, "ld2 {v2.h, v3.h}[7], [x16], #4")                                        \
+    X("lanes", 1, 2, 0, "st2 {v6.s, v7.s}[3], [x2], x3")                                          \
+    X("lanes", 1, 2, 0, "ld3 {v1.s, v2.s, v3.s}[2], [x2], x3")                                    \
+    X("lanes", 1, 16, 0, "st3 {v4.h, v5.h, v6.h}[3], [x16], #6")                                  \
+    X("lanes", 1, 2, 0, "ld4 {v4.d, v5.d, v6.d, v7.d}[1], [x2], #32")                             \
+    X("lanes", 1, 16, 0, "st4 {v0.b, v1.b, v2.b, v3.b}[0], [x16]")                                \
     X("dc zva, dczid_el0", 1, 2, 0, "dc zva, x2")                                                 \
     X("dc zva, dczid_el0", 1, 16, 0, "dc zva, x16")                                               \
     X("dc zva, dczid_el0", 1, 0, 0, "mrs x9, dczid_el0")                                          \
@@ -287,6 +294,15 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("GPR destinations", 2, 16, 0, "strh w10, [x16, #2]\n ldrsh x14, [x16, #2]!")                 \
     X("GPR destinations", 1, 16, 0, "ldp w10, w11, [x16], #8")                                     \
     X("GPR destinations", 2, 16, 0, "mov w12, #4\n ldrb w12, [x16, w12, uxtw]")                    \
+    X("tagged writeback", 2, 2, 9, "orr x9, x2, x3, lsl #56\n ldr x10, [x9, #8]!")                \
+    X("tagged writeback", 2, 2, 9, "orr x9, x2, x3, lsl #56\n str wzr, [x9], #8")                 \
+    X("tagged writeback", 2, 2, 9, "orr x9, x2, x3, lsl #56\n ldrh w10, [x9, #8]!")               \
+    X("tagged writeback", 2, 2, 9, "orr x9, x2, x3, lsl #56\n stp x10, x11, [x9, #8]!")           \
+    X("tagged writeback", 2, 2, 9, "orr x9, x2, x3, lsl #56\n ldp w10, w11, [x9, #8]!")           \
+    X("tagged writeback", 2, 2, 9, "orr x9, x2, x3, lsl #56\n ldp d1, d2, [x9, #8]!")             \
+    X("tagged writeback", 2, 2, 9, "orr x9, x2, x3, lsl #56\n st1 {v0.8b}, [x9], #8")             \
+    X("tagged writeback", 2, 2, 9, "orr x9, x2, x3, lsl #56\n ld2 {v1.s, v2.s}[3], [x9], #8")     \
+    X("tagged writeback", 2, 2, 9, "orr x9, x2, x3, lsl #56\n ld1r {v0.8b}, [x9], x3")            \
     X("multiply-add, no register pinned", 1, 0, 0, "umaddl x13, w15, w16, x8")                    \
     X("multiply-add, no register pinned", 1, 0, 0, "msub w14, w11, w10, w13")                     \
     X("multiply-add, no register pinned", 1, 0, 0, "madd x8, x9, x10, x11")                       \
@@ -596,7 +612,7 @@ int main(void) {
         const char *name;
         int runs, wrong;
         char first[1400];
-    } groups[24];
+    } groups[NTESTS];
     int ngroups = 0;
     const uint32_t *w = insn_words;
     for (int i = 0; i < NTESTS; i++, w += tests[i - 1].n) {
@@ -684,6 +700,12 @@ int main(void) {
             got = o->ox[10 - 1];
             snprintf(detail, sizeof(detail), "%#llx, want %#llx", (unsigned long long) got, (unsigned long long) want);
             check("ldr through a tagged pointer (tag 1): the word at its address", got == want, detail);
+        } else if (strcmp(t->group, "tagged writeback") == 0) {
+            // Immediate increments are 8 bytes. Register post-index uses x3.
+            got = o->ox[9 - 1];
+            want = (UINT64_C(1) << 56) + 16 + (strstr(t->text, "[x9], x3") ? 1 : 8);
+            snprintf(detail, sizeof(detail), "%#llx, want %#llx", (unsigned long long) got, (unsigned long long) want);
+            check(strchr(t->text, '\n') + 2, got == want, detail);
         } else if (strcmp(t->text, "ldr w9, . + 8") == 0) {
             got = o->ox[9 - 1];
             snprintf(detail, sizeof(detail), "%#llx, want 0x91048000", (unsigned long long) got);

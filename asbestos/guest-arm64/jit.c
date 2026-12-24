@@ -38,6 +38,7 @@
 #include "asbestos/guest-arm64/aot.h"
 #include "asbestos/guest-arm64/fpcr.h"
 #include "simd-native.h"
+#include "simd-structure.h"
 #include "asbestos/asbestos.h"
 #include "asbestos/frame.h"
 #include "emu/arch/arm64/decode.h"
@@ -1892,16 +1893,12 @@ static void ldst_wb(struct em *e, int gn, int hn, int64_t imm) {
     writeback(e, gn);
 }
 
-static bool emit_ldst_multi(struct em *e, uint32_t x, unsigned spos);
-static bool emit_ldst_rep(struct em *e, uint32_t x, unsigned spos);
+static bool emit_ldst_structure(struct em *e, uint32_t x, unsigned spos);
 
-// SIMD & FP loads and stores (b/h/s/d/q: single, register offset and pair;
-// AdvSIMD's multiple structures and replicate)
+// SIMD & FP loads and stores (single, pair and AdvSIMD structures).
 static bool emit_ldst_fp(struct em *e, uint32_t x, unsigned spos) {
-    if ((x & 0xBFBF0000u) == 0x0C000000u || (x & 0xBFA00000u) == 0x0C800000u)   // multiple structures
-        return emit_ldst_multi(e, x, spos);
-    if ((x & 0xBF9F0000u) == 0x0D000000u || (x & 0xBF800000u) == 0x0D800000u)   // single structure
-        return emit_ldst_rep(e, x, spos);
+    if ((x & 0xBE000000u) == 0x0C000000u)
+        return emit_ldst_structure(e, x, spos);
     if ((x & 0x3A000000u) == 0x28000000u) {                                   // pair
         unsigned opc = x >> 30, L = (x >> 22) & 1, idx = (x >> 23) & 3;
         if (opc == 3 || idx == 0) return false;                               // no-allocate pair: rare
@@ -1975,69 +1972,25 @@ static bool emit_ldst_fp(struct em *e, uint32_t x, unsigned spos) {
     return true;
 }
 
-// AdvSIMD load/store multiple structures (ld1-ld4, st1-st4; no offset or
-// post-indexed): the host's own instruction, on v16.. as the guest's
-// registers Vt.. (modulo 32) are, at the address the TLB gives
-static bool emit_ldst_multi(struct em *e, uint32_t x, unsigned spos) {
-    static const int8_t regs[16] = {4, -1, 4, -1, 3, -1, 3, 1, 2, -1, 2, -1, -1, -1, -1, -1};
-    unsigned opcode = (x >> 12) & 15, size = (x >> 10) & 3, Q = (x >> 30) & 1, L = (x >> 22) & 1;
-    int n = regs[opcode];
-    if (n < 0) return false;
-    if ((opcode == 0 || opcode == 4 || opcode == 8) && size == 3 && !Q) return false;   // ld2-4/st2-4 .1d: reserved
-    unsigned bytes = (unsigned) n * (Q ? 16 : 8);
+// Use consecutive scratch registers even when the guest list wraps at v31.
+// Strip post-indexing from the host instruction and write back only on success.
+static bool emit_ldst_structure(struct em *e, uint32_t x, unsigned spos) {
+    struct simd_structure op;
+    if (!simd_structure_decode(x, &op)) return false;
+    bool load = (x >> 22) & 1, post = (x >> 23) & 1;
+    unsigned bytes = op.regs * op.bytes_per_reg;
     int rt = x & 31, rn = (x >> 5) & 31, rm = (x >> 16) & 31;
-    bool post = (x >> 23) & 1;
     int gn = rn == 31 ? G_SP : rn;
     int hn = hreg(e, gn);
     int hm = post && rm != 31 ? hreg(e, rm) : -1;
-    if (!L)
-        for (int i = 0; i < n; i++) vcopy(e, V_N + i, (rt + i) & 31);
+    // A lane load keeps the rest of every destination register.
+    if (!load || op.kind == SIMD_LANE)
+        for (unsigned i = 0; i < op.regs; i++) vcopy(e, V_N + i, (rt + i) & 31);
     put(e, 0xAA0003E0u | ((uint32_t) hn << 16) | T_A);                       // mov x9, xn
-    tlb_lookup(e, bytes, !L, spos, gn);
-    put(e, 0x0C000000u | (x & 0x40400000u) | (x & 0xFC00u) | (T_A << 5) | V_N);   // ldN/stN {v16..}, [x9]
-    if (L)
-        for (int i = 0; i < n; i++) vdone_scratch(e, V_N + i, (rt + i) & 31);
-    if (post) {
-        if (rm == 31) put(e, 0x91000000u | (bytes << 10) | ((uint32_t) hn << 5) | (uint32_t) hn);   // add xn, xn, #bytes
-        else put(e, 0x8B000000u | ((uint32_t) hm << 16) | ((uint32_t) hn << 5) | (uint32_t) hn);     // add xn, xn, xm
-        writeback(e, gn);
-    }
-    return true;
-}
-
-// AdvSIMD load single structure: replicate (ld1r-ld4r), and ld1's lane
-// (its register's other lanes kept: loaded first); no offset or
-// post-indexed, as emit_ldst_multi
-static bool emit_ldst_rep(struct em *e, uint32_t x, unsigned spos) {
-    unsigned L = (x >> 22) & 1, R = (x >> 21) & 1, opc = (x >> 13) & 7, S = (x >> 12) & 1, size = (x >> 10) & 3;
-    if (!L) return false;
-    int n;
-    unsigned bytes;
-    bool lane = (opc >> 1) != 3;
-    if (!lane) {
-        if (S) return false;
-        n = (int) (((opc & 1) << 1 | R) + 1);
-        bytes = (unsigned) n << size;
-    } else {
-        // ld1 {vt.b/h/s/d}[i]: opcode 000 b, 010 h (size<0> 0), 100 s (size 00) or d (size 01, S 0)
-        if (R || (opc & 1)) return false;
-        if (opc == 0) bytes = 1;
-        else if (opc == 2 && !(size & 1)) bytes = 2;
-        else if (opc == 4 && size == 0) bytes = 4;
-        else if (opc == 4 && size == 1 && !S) bytes = 8;
-        else return false;
-        n = 1;
-        vcopy(e, V_N, x & 31);   // the other lanes kept
-    }
-    int rt = x & 31, rn = (x >> 5) & 31, rm = (x >> 16) & 31;
-    bool post = (x >> 23) & 1;
-    int gn = rn == 31 ? G_SP : rn;
-    int hn = hreg(e, gn);
-    int hm = post && rm != 31 ? hreg(e, rm) : -1;
-    put(e, 0xAA0003E0u | ((uint32_t) hn << 16) | T_A);                       // mov x9, xn
-    tlb_lookup(e, bytes, false, spos, gn);
-    put(e, 0x0D000000u | (x & 0x4060FC00u) | (T_A << 5) | V_N);              // ldNr {v16..}, [x9] / ld1 {v16.t}[i], [x9]
-    for (int i = 0; i < n; i++) vdone_scratch(e, V_N + i, (rt + i) & 31);
+    tlb_lookup(e, bytes, !load, spos, gn);
+    put(e, (x & 0xFF60FC00u) | (T_A << 5) | V_N);
+    if (load)
+        for (unsigned i = 0; i < op.regs; i++) vdone_scratch(e, V_N + i, (rt + i) & 31);
     if (post) {
         if (rm == 31) put(e, 0x91000000u | (bytes << 10) | ((uint32_t) hn << 5) | (uint32_t) hn);
         else put(e, 0x8B000000u | ((uint32_t) hm << 16) | ((uint32_t) hn << 5) | (uint32_t) hn);

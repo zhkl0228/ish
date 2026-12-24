@@ -75,6 +75,29 @@ __asm__(".text\n"
         "    b.ne 3b\n"
         "    mov sp, x9\n"
         "    ret\n"
+        ".global probe_tagged_sp\n"
+        "probe_tagged_sp:\n"
+        "    mov x9, sp\n"
+        "    mov sp, x0\n"
+        "    stp x9, x9, [sp, #-16]!\n"
+        "    ldp x10, x11, [sp], #16\n"
+        "    sub sp, sp, x1, uxtx\n"
+        "    add sp, sp, #16\n"
+        "    mov x0, sp\n"
+        "    mov sp, x9\n"
+        "    ret\n"
+        ".global probe_zr\n"
+        "probe_zr:\n"
+        "    mov x9, sp\n"
+        "    add xzr, x9, x0, lsl #1\n"
+        "    mov x10, sp\n"
+        "    sub wzr, w9, w0\n"
+        "    mov x11, sp\n"
+        "    mov sp, x9\n"
+        "    eor x10, x10, x9\n"
+        "    eor x11, x11, x9\n"
+        "    orr x0, x10, x11\n"
+        "    ret\n"
         ".global probe_push\n"
         "probe_push:\n"
         "    mov x9, sp\n"
@@ -92,6 +115,8 @@ __asm__(".text\n"
         "    mov sp, x9\n"
         "    ret\n");
 uint64_t probe_stack(void *top, uint64_t n, uint64_t *out);
+uint64_t probe_tagged_sp(uint64_t top, uint64_t step);
+uint64_t probe_zr(uint64_t step);
 void probe_push(void *top);
 uint64_t probe_pop(void *top);
 
@@ -180,6 +205,15 @@ int main(void) {
         perror("mmap");
         return 1;
     }
+    uint64_t tagged = (uintptr_t) (one.stack + STACK_PAGES * PAGE) | (UINT64_C(0x35) << 56);
+    uint64_t sp_diff = 0, zr_diff = 0;
+    for (int i = 0; i < ROUNDS; i++) {
+        sp_diff |= probe_tagged_sp(tagged, 16) ^ tagged;
+        zr_diff |= probe_zr(16);
+    }
+    check("tagged SP survives a push, pop and arithmetic", sp_diff == 0, "SP changed");
+    check("shifted ADD/SUB to XZR/WZR leave SP alone", zr_diff == 0, "SP changed");
+
     worker(&one);
     check("pushes and pops each first in its block, across pages and back: every value right", one.ok, one.wrong);
 
