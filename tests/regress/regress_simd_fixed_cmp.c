@@ -164,6 +164,39 @@ static void check_half_conversions(void) {
     CHECK(".inst 0x1ed87c29", q0, 0, 0, 0, 0, 0, 0, -1); // FCVTZS W, H, #33
 }
 
+static void check_simd_half_conversions(void) {
+    // Scalar conversions ignore all but H[0], including signaling NaNs.
+    CHECK(".inst 0x5e79a820", q0, ~0ULL, ~0ULL, 0x7c014100, ~0ULL, 2, 0, IXC); // fcvtns
+    CHECK(".inst 0x7e79c820", q0, ~0ULL, ~0ULL, 0x4100, 0, 3, 0, IXC); // fcvtau
+    CHECK(".inst 0x5e79b820", q0, 0, 0, 0xb800, 0, 0xffff, 0, IXC); // fcvtms
+    CHECK(".inst 0x7ef9a820", q0, 0, 0, 1, 0, 1, 0, IXC); // fcvtpu
+    CHECK(".inst 0x5f11fffe", q30, 0xbc00, ~0ULL, 0, 0, 0x8000, 0, 0); // GCC: fcvtzs h30, h31, #15
+
+    // Saturation sets IOC, never QC. Preserve an existing QC across narrowing.
+    CHECK(".inst 0x5ef9b820", q0, 0, 0, 0x7800, 0, 0x7fff, 0, IOC);
+    CHECK("mov x9, #0x8000000\n\tmsr fpsr, x9\n\t.inst 0x0ef9b820", q0, 0, 0,
+          0x7c01fbff78003e00, ~0ULL, 0x000080007fff0001, 0, QC | IOC | IXC);
+    CHECK(".inst 0x2f10fc20", q0, 0, ~0ULL, 0xbc003c0038003400, ~0ULL, 0x0000ffff80004000, 0, IOC);
+    CHECK(".inst 0x4e79a800", q0, 0x4100c1003800b800, 0x3e00be007c00fc00, 0, 0,
+          0x0002fffe00000000, 0x0002fffe7fff8000, IOC | IXC); // fcvtns v0.8h, v0.8h
+
+    CHECK(".inst 0x0e79d820", q0, ~0ULL, ~0ULL, 0x8000ffff00010000, ~0ULL, 0xf800bc003c000000, 0, 0);
+    CHECK(".inst 0x2e79d820", q0, ~0ULL, ~0ULL, 0x0001000200030004, ~0ULL, 0x3c00400042004400, 0, 0);
+    CHECK(".inst 0x4f10e420", q0, ~0ULL, ~0ULL, 0x00020001ffff8000, 0x4000c00000000004,
+          0x020001008100b800, 0x3400b40000000400, 0);
+    CHECK(".inst 0x0ef8f820", q0, ~0ULL, ~0ULL, 0xfc0180007e03bc00, ~0ULL, 0x7c0100007e033c00, 0, 0);
+    CHECK(".inst 0x6ef8f800", q0, 0xfc0180007e03bc00, 0, 0, 0, 0x7c010000fe033c00, 0x8000800080008000, 0);
+
+    uint64_t saved;
+    __asm__ volatile("mrs %0, fpcr\n\tmsr fpcr, %1" : "=&r"(saved) : "r"((1ULL << 26) | (1ULL << 19)));
+    CHECK(".inst 0x4f10e420", q0, 0, 0, 0x00020001ffff8000, 0x4000c00000000004,
+          0x000000008000b800, 0x3400b40000000400, UFC);
+    CHECK(".inst 0x2e79d820", q0, 0, 0, 65535, 0, 0x7c00, 0, OFC | IXC);
+    CHECK(".inst 0x0ef9a820", q0, 0, 0, 0x7c010001, 0, 0, 0, IOC);
+    CHECK("fcvt h0, d1", q0, 0, 0, 0x40f0000000000000, 0, 0x7c00, 0, 0);
+    __asm__ volatile("msr fpcr, %0" : : "r"(saved));
+}
+
 static void check_indexed_multiply(void) {
     // FMULX defines zero times infinity as signed two, without IOC.
     CHECK("fmulx s0, s0, v30.s[3]", q0, 0, ~0ULL, 0, 0x7f80000000000000, 0x40000000, 0, 0);
@@ -335,6 +368,7 @@ int main(void) {
     check_saturation_and_shifts();
     check_scalar_conversions();
     check_half_conversions();
+    check_simd_half_conversions();
     check_indexed_multiply();
 
     CHECK("fcvtns s0, s1", q0, 0, ~0ULL, 0x40200000, 0, 2, 0, IXC);

@@ -50,20 +50,50 @@ struct simd_native_op {
     uint8_t feature;
 };
 
+// Half-precision AdvSIMD after excluding scalar Q=0.
+static inline struct simd_native_op simd_half_decode(uint32_t x) {
+    unsigned q = (x >> 30) & 1;
+    unsigned u = (x >> 29) & 1;
+    if ((x & 0x9ffffc00) == 0x0ef8f800) {
+        extern void gadget_simd_half_sign(void);
+        return (struct simd_native_op){gadget_simd_half_sign, q | (u << 1), 0, false, SIMD_FP16};
+    }
+    unsigned half = x & 0x8ffffc00;
+    unsigned fixed = x & 0x8ff0fc00;
+    if (half == 0x0e79d800 || fixed == 0x0f10e400) { // SCVTF/UCVTF H, .4H or .8H
+        extern void gadget_simd_int16_to_half(void), gadget_simd_int16_to_half_vec(void);
+        unsigned fbits = fixed == 0x0f10e400 ? 32 - ((x >> 16) & 31) : 0;
+        unsigned slot = fbits | (u << 5);
+        if (x & (1u << 28))
+            return (struct simd_native_op){gadget_simd_int16_to_half, slot, 0, false, SIMD_FP16};
+        return (struct simd_native_op){gadget_simd_int16_to_half_vec, slot | (q << 6), 0, false, SIMD_FP16};
+    }
+    // FCVT to 16-bit integers. Low four bits select the conversion
+    // pair, followed by the register form (4H, 8H, H) and scale.
+    unsigned form = (x & (1u << 28)) ? 2 : q;
+    unsigned cvt;
+    switch (half) {
+        case 0x0e79a800: cvt = 0; break; // nearest, ties to even
+        case 0x0e79c800: cvt = 2; break; // nearest, ties away
+        case 0x0e79b800: cvt = 4; break; // toward -infinity
+        case 0x0ef9a800: cvt = 6; break; // toward +infinity
+        case 0x0ef9b800: cvt = 8; break; // toward zero
+        default:
+            if (fixed != 0x0f10fc00)
+                return (struct simd_native_op){0};
+            cvt = 8 | ((32 - ((x >> 16) & 31)) << 6);
+            break;
+    }
+    extern void gadget_simd_half_to_int16(void);
+    return (struct simd_native_op){gadget_simd_half_to_int16, cvt | (form << 4) | u, 0, false, SIMD_FP16};
+}
+
 static inline struct simd_native_op simd_native_decode(uint32_t x) {
     const struct simd_native_op none = {0};
     // FMOV, FABS and FNEG on raw half bits.
     if ((x & 0xffe07c00) == 0x1ee04000 && ((x >> 15) & 63) <= 2) {
         extern void gadget_simd_half_bits(void);
         return (struct simd_native_op){gadget_simd_half_bits, (x >> 15) & 63, 0, false, SIMD_FP16};
-    }
-    // Scalar AdvSIMD SCVTF/UCVTF H, H with zero or 1..16 fractional bits.
-    bool fixed_half = (x & 0xdff0fc00) == 0x5f10e400;
-    if (fixed_half || (x & 0xdffffc00) == 0x5e79d800) {
-        extern void gadget_simd_int16_to_half(void);
-        unsigned fbits = fixed_half ? 32 - ((x >> 16) & 31) : 0;
-        unsigned slot = fbits | (((x >> 29) & 1) << 5);
-        return (struct simd_native_op){gadget_simd_int16_to_half, slot, 0, false, SIMD_FP16};
     }
     // FRINT32Z/X and FRINT64Z/X. Slot bits: current rounding (X),
     // 64-bit range, double precision, scalar, full vector.
@@ -83,6 +113,10 @@ static inline struct simd_native_op simd_native_decode(uint32_t x) {
     // AdvSIMD vector (0 Q U 0111x) or scalar (0 1 U 1111x).
     if ((x & 0x8e000000) != 0x0e000000 || (x & 0x50000000) == 0x10000000)
         return none;
+
+    struct simd_native_op half = simd_half_decode(x);
+    if (half.gadget)
+        return half;
 
 #define SIMD_OP(name, index, mask, accum) do { \
         extern void gadget_simd_##name(void); \

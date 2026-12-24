@@ -15780,6 +15780,134 @@ simd_inputs int16_to_half, 0, 0
     umov w15, v1.h[0]
     b .Lint_to_half
 
+// Base Armv8 FCVTL/FCVTN honor AHP, but integer conversions always
+// use IEEE halves. FZ16 is applied explicitly on the half side.
+.macro ieee_half_begin
+    ldr w12, [_cpu, #CPU_fpcr]
+    tbz w12, #26, 1f
+    bic w9, w12, #(1 << 26)
+    msr fpcr, x9
+1:
+.endm
+
+.macro ieee_half_end
+    tbz w12, #26, 1f
+    msr fpcr, x12
+1:
+.endm
+
+// Remove subnormal magnitudes, retaining signs. v3 holds the removed bits.
+.macro flush_half src
+    mov v3.16b, \src\().16b
+    bic v3.8h, #0x80, lsl #8
+    movi v4.8h, #4, lsl #8
+    cmhi v4.8h, v4.8h, v3.8h
+    and v3.16b, v3.16b, v4.16b
+    bic \src\().16b, \src\().16b, v3.16b
+.endm
+
+// All 16-bit integers and their scaled values are exact in FP32.
+// Only the final narrowing rounds. Clear inactive lanes before any
+// conversion so they cannot contribute exception flags.
+simd_inputs int16_to_half_vec, 0, 0
+    tbnz x11, #6, 1f
+    mov d1, v1.d[0]
+1:  tbnz x11, #5, 2f
+    sshll2 v2.4s, v1.8h, #0
+    sshll v1.4s, v1.4h, #0
+    b 3f
+2:  ushll2 v2.4s, v1.8h, #0
+    ushll v1.4s, v1.4h, #0
+3:  scvtf v1.4s, v1.4s
+    scvtf v2.4s, v2.4s
+    and w10, w11, #31
+    cbz w10, 4f
+    mov w9, #127
+    sub w9, w9, w10
+    lsl w9, w9, #23
+    dup v3.4s, w9
+    fmul v1.4s, v1.4s, v3.4s
+    fmul v2.4s, v2.4s, v3.4s
+4:  ieee_half_begin
+    fcvtn v0.4h, v1.4s
+    fcvtn2 v0.8h, v2.4s
+    ieee_half_end
+    tbz w12, #19, 9f
+    // Only scales 15 and 16 can produce subnormals, all exact. FZ16
+    // replaces them with signed zeros and raises UFC without IXC.
+    cmp w10, #15
+    b.lo 9f
+    flush_half v0
+    umaxv h3, v3.8h
+    umov w9, v3.h[0]
+    cbz w9, 9f
+    mrs x9, fpsr
+    orr x9, x9, #8
+    msr fpsr, x9
+    simd_end
+
+// Each table entry converts both groups of four lanes, then branches
+// to the common narrowing step. An inactive group contains zeros.
+simd_inputs half_to_int16, 0, 0
+    tbnz x11, #5, 2f
+    tbnz x11, #4, 3f
+    mov d1, v1.d[0]
+    b 3f
+2:  mov h1, v1.h[0]
+3:  ieee_half_begin
+    tbz w12, #19, 4f
+    flush_half v1
+    // Quieting a signaling NaN here is safe: every NaN converts to
+    // zero with IOC, regardless of its payload or quiet bit.
+4:  fcvtl2 v2.4s, v1.8h
+    fcvtl v1.4s, v1.4h
+    ieee_half_end
+    lsr w9, w11, #6
+    cbz w9, 5f
+    // Multiplication by 2^fbits is exact for every finite half input.
+    add w9, w9, #127
+    lsl w9, w9, #23
+    dup v3.4s, w9
+    fmul v1.4s, v1.4s, v3.4s
+    fmul v2.4s, v2.4s, v3.4s
+5:  and x9, x11, #15
+    adr x10, 6f
+    add x9, x9, x9, lsl #1
+    add x10, x10, x9, lsl #2
+    br x10
+6:
+.irp op, fcvtns,fcvtnu,fcvtas,fcvtau,fcvtms,fcvtmu,fcvtps,fcvtpu,fcvtzs,fcvtzu
+    \op v1.4s, v1.4s
+    \op v2.4s, v2.4s
+    b 7f
+.endr
+    // Values outside the 16-bit range already have integral magnitude
+    // at half precision. Narrowing can add IOC but never IXC. Translate
+    // the saturating narrow's temporary QC into IOC and restore guest QC.
+7:  mrs x9, fpsr
+    msr fpsr, xzr
+    tbnz x11, #0, 8f
+    sqxtn v0.4h, v1.4s
+    sqxtn2 v0.8h, v2.4s
+    b 9f
+8:  uqxtn v0.4h, v1.4s
+    uqxtn2 v0.8h, v2.4s
+9:  mrs x10, fpsr
+    orr x9, x9, x10, lsr #27
+    msr fpsr, x9
+    simd_end
+
+// Vector FABS/FNEG change only the sign bit, including on signaling NaNs.
+simd_inputs half_sign, 0, 0
+    movi v2.8h, #0x80, lsl #8
+    tbnz x11, #1, 1f
+    bic v0.16b, v1.16b, v2.16b
+    b 2f
+1:  eor v0.16b, v1.16b, v2.16b
+2:  tbnz x11, #0, 9f
+    mov d0, v0.d[0]
+    simd_end
+
 // Scalar FMOV, FABS and FNEG preserve even signaling NaN payloads.
 simd_inputs half_bits, 0, 0
     umov w9, v1.h[0]

@@ -158,6 +158,20 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("FP16 conversions", 1, 0, 0, ".inst 0x7e79d820")              /* ucvtf h0, h1 */             \
     X("FP16 conversions", 1, 0, 0, ".inst 0x5f10e420")              /* scvtf h0, h1, #16 */        \
     X("FP16 conversions", 1, 0, 0, ".inst 0x7f1fe420")              /* ucvtf h0, h1, #1 */         \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x5e79a820")                     /* fcvtns h0, h1 */            \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x7e79c820")                     /* fcvtau h0, h1 */            \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x5e79b820")                     /* fcvtms h0, h1 */            \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x7ef9a820")                     /* fcvtpu h0, h1 */            \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x5f11fc20")                     /* fcvtzs h0, h1, #15 */       \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x0ef9b820")                     /* fcvtzs v0.4h, v1.4h */      \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x2f10fc20")                     /* fcvtzu v0.4h, #16 */        \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x4e79a800")                     /* fcvtns v0.8h, v0.8h */      \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x0e79d820")                     /* scvtf v0.4h, v1.4h */       \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x6e79d820")                     /* ucvtf v0.8h, v1.8h */       \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x4f10e420")                     /* scvtf v0.8h, #16 */         \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x2f1fe400")                     /* ucvtf v0.4h, #1 */          \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x0ef8f820")                     /* fabs v0.4h, v1.4h */        \
+    X("FP16 SIMD", 1, 0, 0, ".inst 0x6ef8f800")                     /* fneg v0.8h, v0.8h */        \
     X("FHM, FMOV", 1, 0, 0, ".inst 0x0e22ec20")                     /* fmlal */                   \
     X("FHM, FMOV", 1, 0, 0, ".inst 0x2e22cc20")                     /* fmlal2 */                  \
     X("FHM, FMOV", 1, 0, 0, ".inst 0x4ea2ec20")                     /* fmlsl */                   \
