@@ -1681,12 +1681,14 @@ static bool emit_simd_more(struct em *e, uint32_t x) {
         // Vector fixed-point scvtf/ucvtf and fcvtzs/fcvtzu: .2s, .4s or .2d.
         unsigned immh = (x >> 19) & 15;
         if (immh < 4 || (immh >= 8 && !(x & (1u << 30)))) return false;
-    } else if ((x & 0x9F000400u) == 0x0F000000u) {                            // vector x indexed element
+    } else if ((x & 0x9F000400u) == 0x0F000000u || (x & 0xDF000400u) == 0x5F000000u) {
+        // Vector or scalar x indexed element.
         // S and D elements (Rm is M:Rm, any register): mul, mla, mls,
-        // [su]mull, [su]mlal, [su]mlsl (S); fmul, fmla, fmls (S, D)
+        // [su]mull, [su]mlal, [su]mlsl (S); fmul, fmulx, fmla, fmls (S, D)
         unsigned op = (x >> 12) & 15, U = (x >> 29) & 1, size = (x >> 22) & 3;
         bool integer = (!U && op == 0x8) || (U && (op == 0x0 || op == 0x4)) || op == 0xA || op == 0x2 || op == 0x6;
-        bool fp = !U && (op == 0x9 || op == 0x1 || op == 0x5);
+        if (integer && (x & (1u << 28))) return false;
+        bool fp = op == 0x9 || (!U && (op == 0x1 || op == 0x5));
         if (integer ? size != 2 : !fp || size < 2) return false;
         if (size == 3 && ((x & 0x00200000u) || !(x & 0x40000000u))) return false;   // d: L=1 or .1d reserved
         m = true;
@@ -1698,7 +1700,9 @@ static bool emit_simd_more(struct em *e, uint32_t x) {
     } else if ((x & 0xDF800400u) == 0x5F000400u) {                            // scalar shift by immediate
         unsigned op = (x >> 11) & 31, U = (x >> 29) & 1, immh = (x >> 19) & 15;
         // sshr, ushr, ssra, usra (accumulating: Dd read), shl: of d
-        if (!(immh & 8) || !(op == 0 || op == 2 || (op == 0x0A && !U))) return false;
+        bool shift = immh >= 8 && (op == 0 || op == 2 || (op == 0x0A && !U));
+        bool fixed = immh >= 4 && (op == 0x1C || op == 0x1F);
+        if (!shift && !fixed) return false;
         d_in = op == 2;
     } else if ((x & 0xFFE0FC00u) == 0x5EE08400u) {                            // add dd, dn, dm
         m = true;
@@ -1810,7 +1814,9 @@ static bool emit_fp(struct em *e, uint32_t x) {
         }
         return false;
     }
-    if ((x & 0x5F000000u) != 0x1E000000u || (x & 0x20000000u) || type > 1)    // M = S = 0, single or double
+    // FCVT from half is the only one-source operation with type 3.
+    bool one_source = (x & 0xFF207C00u) == 0x1E204000u;
+    if ((x & 0x7F000000u) != 0x1E000000u || (type > 1 && !one_source))
         return false;
     if ((x & 0x7F20FC00u) == 0x1E200000u) {                                   // conversion to and from integer
         unsigned rmode = (x >> 19) & 3, op = (x >> 16) & 7;
@@ -1835,12 +1841,9 @@ static bool emit_fp(struct em *e, uint32_t x) {
     bool rflags = false, wflags = false, src_m = true, dst = true;
     if ((x & 0xFF200C00u) == 0x1E200800u) {                                   // 2 source
         if (((x >> 12) & 15) > 8) return false;                                // fmul .. fnmul
-    } else if ((x & 0xFF207C00u) == 0x1E204000u) {                            // 1 source
+    } else if (one_source) {
         unsigned op = (x >> 15) & 63;
-        // fmov fabs fneg fsqrt; fcvt to the other precision or half; frintn/p/m/z/a/x/i
-        bool ok = op <= 3 || (op == 4 && type == 1) || (op == 5 && type == 0) || op == 7 ||
-                  (op >= 8 && op <= 15 && op != 13);
-        if (!ok) return false;
+        if (!fp_one_source_valid(type, op)) return false;
         src_m = false;
     } else if ((x & 0xFF201FE0u) == 0x1E201000u) {                            // fmov (immediate)
         int vd = vdst(e, rd);

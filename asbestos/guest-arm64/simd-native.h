@@ -4,6 +4,17 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// FP data processing (one source). Conversion to and from half is part
+// of base Armv8.0, even without half-precision arithmetic.
+static inline bool fp_one_source_valid(unsigned type, unsigned op) {
+    if (type == 3)
+        return op == 4 || op == 5; // FCVT S/D, H
+    if (type > 1)
+        return false;
+    return op <= 3 || (op == 4 && type == 1) || (op == 5 && type == 0) || op == 7 ||
+           (op >= 8 && op <= 15 && op != 13);
+}
+
 // These AdvSIMD operations run as a single host instruction in both backends.
 // The gadget selects a preassembled variant by slot. The JIT keeps the same
 // size, lane and immediate bits and replaces only the register fields.
@@ -52,6 +63,9 @@ static inline struct simd_native_op simd_native_decode(uint32_t x) {
             case 0x2e203800: SIMD_OP(usqadd_vec, 3 * q + size, 0, true);
         }
     }
+
+    if ((x & 0xfffffc00) == 0x7e616800)
+        SIMD_OP(fcvtxn, 0, 0, false);
 
     // Scalar FP: bit 22 selects S or D.
     unsigned sz = size & 1;

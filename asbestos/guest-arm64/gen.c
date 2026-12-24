@@ -445,6 +445,7 @@ extern void gadget_smlal_elem_vec(void);   // SMLAL Vd, Vn, Vm[idx] (signed mult
 extern void gadget_umlal_elem_vec(void);   // UMLAL Vd, Vn, Vm[idx] (unsigned multiply-accumulate long by element)
 extern void gadget_smlsl_elem_vec(void);   // SMLSL Vd, Vn, Vm[idx] (signed multiply-subtract long by element)
 extern void gadget_umlsl_elem_vec(void);   // UMLSL Vd, Vn, Vm[idx] (unsigned multiply-subtract long by element)
+extern void gadget_fmulx_elem_vec(void);   // FMULX Vd, Vn, Vm[idx]
 extern void gadget_fmul_elem_vec(void);    // FMUL Vd, Vn, Vm[idx] (FP multiply by element)
 extern void gadget_fmla_elem_vec(void);    // FMLA Vd, Vn, Vm[idx] (FP multiply-accumulate by element)
 extern void gadget_fmls_elem_vec(void);    // FMLS Vd, Vn, Vm[idx] (FP multiply-subtract by element)
@@ -6086,7 +6087,7 @@ skip_three_different:
     // This is the GPR-to/from-FP fixed-point conversion (NOT the SIMD scalar form)
     // rmode=11, opcode=000 -> FCVTZS; rmode=11, opcode=001 -> FCVTZU
     // rmode=00, opcode=010 -> SCVTF; rmode=00, opcode=011 -> UCVTF
-    // scale = 64 - fbits (sf=1) or 32 - fbits (sf=0)
+    // scale = 64 - fbits; W registers require fbits <= 32.
     // Mask: 0x7f200000 checks bits 30:29=00, 28:24=11110, 21=0
     if ((insn & 0x7f200000) == 0x1e000000) {
         uint32_t sf = (insn >> 31) & 1;
@@ -6097,7 +6098,7 @@ skip_three_different:
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t rd = insn & 0x1f;
 
-        if (type <= 1) {
+        if (type <= 1 && (sf || scale >= 32)) {
             uint32_t fbits = 64 - scale;
             void *gadget = NULL;
             if (rmode == 3 && opcode == 0) {
@@ -6224,10 +6225,7 @@ skip_three_different:
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t rd = insn & 0x1f;
 
-        // Validate: ftype 0=single, 1=double; opcode must be valid
-        // We handle all common dp1 ops via a generic gadget that re-executes
-        // the instruction natively on the host (with emulated FP reg operands)
-        if (ftype <= 1 && opcode <= 15) {
+        if (fp_one_source_valid(ftype, opcode)) {
             gen(state, (unsigned long) gadget_fp_dp1);
             // Pack: rd | rn<<8 | ftype<<16 | opcode<<20
             gen(state, rd | (rn << 8) | (ftype << 16) | (opcode << 20));
@@ -6562,8 +6560,8 @@ skip_three_different:
     // AdvSIMD scalar x indexed element
     // Pattern: 01 op 11111 size L M Rm opcode H 0 Rn Rd
     // Fixed: bits[31:30]=01, bits[28:24]=11111, bit[10]=0
-    // Mask: 0xff000400, Value: 0x5f000000
-    if ((insn & 0xff000400) == 0x5f000000) {
+    // Mask: 0xdf000400, Value: 0x5f000000
+    if ((insn & 0xdf000400) == 0x5f000000) {
         uint32_t U = (insn >> 29) & 1;
         uint32_t size = (insn >> 22) & 3;
         uint32_t L = (insn >> 21) & 1;
@@ -6578,7 +6576,7 @@ skip_three_different:
         if (size == 2) {
             rm = (M << 4) | Rm4;
             index = (H << 1) | L;
-        } else if (size == 3) {
+        } else if (size == 3 && !L) {
             rm = (M << 4) | Rm4;
             index = H;
         } else {
@@ -6672,18 +6670,16 @@ skip_three_different:
         } else if (U == 1 && opcode_elem == 0x6) {
             // UMLSL by element
             gadget = gadget_umlsl_elem_vec;
-        } else if (U == 0 && opcode_elem == 0x9) {
-            // FMUL by element (size=2:S, size=3:D; size<2 is FP16/invalid)
-            if (size < 2) { gen_interrupt(state, INT_UNDEFINED); return 0; }
-            gadget = gadget_fmul_elem_vec;
-        } else if (U == 0 && opcode_elem == 0x1) {
-            // FMLA by element (size=2:S, size=3:D)
-            if (size < 2) { gen_interrupt(state, INT_UNDEFINED); return 0; }
-            gadget = gadget_fmla_elem_vec;
-        } else if (U == 0 && opcode_elem == 0x5) {
-            // FMLS by element (size=2:S, size=3:D)
-            if (size < 2) { gen_interrupt(state, INT_UNDEFINED); return 0; }
-            gadget = gadget_fmls_elem_vec;
+        } else if (opcode_elem == 0x9 || (!U && (opcode_elem == 0x1 || opcode_elem == 0x5))) {
+            // Indexed FMUL/FMULX and FMLA/FMLS. For D, L is reserved.
+            if (size < 2 || (size == 3 && (!Q || L))) {
+                gen_interrupt(state, INT_UNDEFINED);
+                return 0;
+            }
+            if (opcode_elem == 0x9)
+                gadget = U ? gadget_fmulx_elem_vec : gadget_fmul_elem_vec;
+            else
+                gadget = opcode_elem == 0x1 ? gadget_fmla_elem_vec : gadget_fmls_elem_vec;
         } else if (U == 0 && opcode_elem == 0xc) {
             // SQDMULH by element (H/S only)
             if (size < 1 || size > 2) { gen_interrupt(state, INT_UNDEFINED); return 0; }
@@ -7024,35 +7020,11 @@ skip_three_different:
             else if (esize == 1) shift = 32 - immhb;
             else shift = 16 - immhb;
             gadget = gadget_usra_imm_scalar;
-        } else if (U == 0 && opcode == 0x1c) {
-            // SCVTF (scalar, fixed-point) - signed int to FP
-            // fbits = (esize*2*8) - immh:immb
-            if (esize == 3) shift = 128 - immhb;
-            else if (esize == 2) shift = 64 - immhb;
-            else if (esize == 1) shift = 32 - immhb;
-            else shift = 16 - immhb;
-            gadget = gadget_scvtf_fixpt_scalar;
-        } else if (U == 1 && opcode == 0x1c) {
-            // UCVTF (scalar, fixed-point) - unsigned int to FP
-            if (esize == 3) shift = 128 - immhb;
-            else if (esize == 2) shift = 64 - immhb;
-            else if (esize == 1) shift = 32 - immhb;
-            else shift = 16 - immhb;
-            gadget = gadget_ucvtf_fixpt_scalar;
-        } else if (U == 0 && opcode == 0x1f) {
-            // FCVTZS (scalar, fixed-point) - FP to signed int, round toward zero
-            if (esize == 3) shift = 128 - immhb;
-            else if (esize == 2) shift = 64 - immhb;
-            else if (esize == 1) shift = 32 - immhb;
-            else shift = 16 - immhb;
-            gadget = gadget_fcvtzs_fixpt_scalar;
-        } else if (U == 1 && opcode == 0x1f) {
-            // FCVTZU (scalar, fixed-point) - FP to unsigned int, round toward zero
-            if (esize == 3) shift = 128 - immhb;
-            else if (esize == 2) shift = 64 - immhb;
-            else if (esize == 1) shift = 32 - immhb;
-            else shift = 16 - immhb;
-            gadget = gadget_fcvtzu_fixpt_scalar;
+        } else if (esize >= 2 && (opcode == 0x1c || opcode == 0x1f)) {
+            // Scalar fixed-point conversions: S #1..32 or D #1..64.
+            shift = (esize == 3 ? 128 : 64) - immhb;
+            gadget = opcode == 0x1c ? (U ? gadget_ucvtf_fixpt_scalar : gadget_scvtf_fixpt_scalar)
+                                    : (U ? gadget_fcvtzu_fixpt_scalar : gadget_fcvtzs_fixpt_scalar);
         }
 
         if (gadget) {

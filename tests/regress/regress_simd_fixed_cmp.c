@@ -38,7 +38,7 @@ static void on_ill(int sig) {
                      "str " #dst ", [%2]\n\t"                                      \
                      "mrs %0, fpsr"                                                \
                      : "=r"(fpsr) : "r"(input), "r"(output)                        \
-                     : "v0", "v1", "v30", "v31", "memory");                        \
+                     : "x9", "v0", "v1", "v30", "v31", "memory");                  \
     if (fpsr == (uint64_t)(flags) && output[0] == (lo) && output[1] == (hi)) {      \
         passed++;                                                                  \
     } else {                                                                       \
@@ -78,12 +78,57 @@ static void check_saturation_and_shifts(void) {
     CHECK(".inst 0x5e20d000", q0, 0, 0, 0, 0, 0, 0, -1); // SQDMULL from B
 }
 
+static void check_scalar_conversions(void) {
+    // Building the divisor in a W/X register lost the sign or wrapped
+    // the shift at the register width.
+    CHECK("scvtf s0, s1, #31", q0, ~0ULL, ~0ULL, 0x80000000, 0, 0xbf800000, 0, 0);
+    CHECK("ucvtf s0, s0, #32", q0, 0x80000000, ~0ULL, 0, 0, 0x3f000000, 0, 0);
+    CHECK("scvtf d0, d1, #64", q0, 0, ~0ULL, 1ULL << 63, 0, 0xbfe0000000000000, 0, 0);
+    CHECK("fcvtzs s0, s1, #32", q0, 0, 0, 0xbe800000, 0, 0xc0000000, 0, 0);
+    CHECK("fcvtzu d0, d0, #64", q0, 0x3fe0000000000000, ~0ULL, 0, 0, 1ULL << 63, 0, 0);
+
+    // Conversion saturates with IOC alone. Multiplying by 2 first also
+    // raised overflow and inexact on the largest finite input.
+    CHECK("fcvtzs s0, s1, #1", q0, 0, 0, 0x7f7fffff, 0, INT32_MAX, 0, IOC);
+    CHECK("fcvtzu d0, d1, #1", q0, 0, 0, 0x7fefffffffffffff, 0, UINT64_MAX, 0, IOC);
+    CHECK("fcvtzs x9, d1, #64\n\tfmov d0, x9", q0, 0, 0, 0x7fefffffffffffff, 0, INT64_MAX, 0, IOC);
+    CHECK("fcvtzu w9, d1, #32\n\tfmov d0, x9", q0, 0, 0, 0x7fefffffffffffff, 0, UINT32_MAX, 0, IOC);
+    CHECK("fcvtzu xzr, d1, #1", q0, 1, 2, 0x7fefffffffffffff, 0, 1, 2, IOC);
+    CHECK("scvtf d0, wzr, #32", q0, ~0ULL, ~0ULL, 0, 0, 0, 0, 0);
+    // Just above the midpoint between 1.0f and its successor. Going
+    // through double rounds to the midpoint and then down to 1.0f.
+    CHECK("fmov x9, d1\n\tscvtf s0, x9, #62", q0, 0, 0, 0x4000004000000001, 0, 0x3f800001, 0, IXC);
+
+    CHECK("fcvt s0, h1", q0, 0, ~0ULL, 0xbc00, ~0ULL, 0xbf800000, 0, 0);
+    CHECK("fcvt d0, h0", q0, 0x3c00, ~0ULL, 0, 0, 0x3ff0000000000000, 0, 0);
+    CHECK("fcvtxn s0, d1", q0, 0, ~0ULL, 0x3ff0000000000001, 0, 0x3f800001, 0, IXC);
+
+    CHECK(".inst 0x1e187c29", q0, 0, 0, 0, 0, 0, 0, -1); // FCVTZS W, S, #33
+    CHECK(".inst 0x5f08e420", q0, 0, 0, 0, 0, 0, 0, -1); // SCVTF immh=0001
+    CHECK(".inst 0x1e224020", q0, 0, 0, 0, 0, 0, 0, -1); // FCVT S, S
+}
+
+static void check_indexed_multiply(void) {
+    // FMULX defines zero times infinity as signed two, without IOC.
+    CHECK("fmulx s0, s0, v30.s[3]", q0, 0, ~0ULL, 0, 0x7f80000000000000, 0x40000000, 0, 0);
+    CHECK("fmulx d0, d1, v1.d[1]", q0, 0, ~0ULL, 0, 0xfff0000000000000, 0xc000000000000000, 0, 0);
+    CHECK("fmulx v0.2s, v0.2s, v1.s[2]", q0, 0x8000000000000000, ~0ULL, 0, 0x7f800000,
+          0xc000000040000000, 0, 0);
+    CHECK("fmulx v0.2d, v1.2d, v0.d[1]", q0, 0, 0x7ff0000000000000, 0, 0,
+          0x4000000000000000, 0x4000000000000000, 0);
+    CHECK(".inst 0x7fe29020", q0, 0, 0, 0, 0, 0, 0, -1); // FMULX D, L=1
+    CHECK(".inst 0x2fc29020", q0, 0, 0, 0, 0, 0, 0, -1); // FMULX .1d
+}
+
 int main(void) {
     struct sigaction sa = {.sa_handler = on_ill};
     sigemptyset(&sa.sa_mask);
     sigaction(SIGILL, &sa, NULL);
 
     check_saturation_and_shifts();
+    check_scalar_conversions();
+    check_indexed_multiply();
+
     CHECK("fcvtns s0, s1", q0, 0, ~0ULL, 0x40200000, 0, 2, 0, IXC);
     CHECK("fcvtau s0, s1", q0, 0, ~0ULL, 0x40200000, 0, 3, 0, IXC);
     CHECK("fmaxnmp v0.2s, v0.2s, v1.2s", q0, 0x400000003f800000, ~0ULL,

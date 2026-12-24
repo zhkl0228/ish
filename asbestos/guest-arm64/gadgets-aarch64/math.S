@@ -10101,189 +10101,6 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
     gret
 
 /*
- * SCVTF (scalar, fixed-point) - Signed integer to FP with fractional bits
- * Code stream: [gadget addr][rd | rn<<8 | fbits<<16 | esize<<24]
- * Converts signed int in Dn/Sn to FP in Dd/Sd, dividing by 2^fbits
- */
-.gadget scvtf_fixpt_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rd
-    ubfx x10, x8, #8, #5    // rn
-    ubfx x11, x8, #16, #8   // fbits
-    ubfx x12, x8, #24, #4   // esize
-
-    add x13, _cpu, #CPU_fp
-    lsl x14, x9, #4
-    add x14, x13, x14       // &Dd/Sd
-    lsl x15, x10, #4
-    add x15, x13, x15       // &Dn/Sn
-
-    cmp x12, #3
-    b.eq 1f
-    // 32-bit: SCVTF Sd, Sn, #fbits
-    ldr s0, [x15]
-    // We need to build the SCVTF instruction dynamically since fbits is variable
-    // Instead, convert integer to float then divide by 2^fbits
-    fmov w16, s0
-    scvtf s0, w16
-    // Now divide by 2^fbits: multiply by 2^(-fbits)
-    mov w17, #1
-    lsl w17, w17, w11
-    scvtf s1, w17
-    fdiv s0, s0, s1
-    str s0, [x14]
-    str wzr, [x14, #4]
-    str xzr, [x14, #8]
-    gret
-
-1:  // 64-bit: SCVTF Dd, Dn, #fbits
-    ldr x16, [x15]
-    scvtf d0, x16
-    // Divide by 2^fbits
-    mov x17, #1
-    lsl x17, x17, x11
-    ucvtf d1, x17
-    fdiv d0, d0, d1
-    str d0, [x14]
-    str xzr, [x14, #8]
-    gret
-
-/*
- * UCVTF (scalar, fixed-point) - Unsigned integer to FP with fractional bits
- * Code stream: [gadget addr][rd | rn<<8 | fbits<<16 | esize<<24]
- */
-.gadget ucvtf_fixpt_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f
-    ubfx x10, x8, #8, #5
-    ubfx x11, x8, #16, #8
-    ubfx x12, x8, #24, #4
-
-    add x13, _cpu, #CPU_fp
-    lsl x14, x9, #4
-    add x14, x13, x14
-    lsl x15, x10, #4
-    add x15, x13, x15
-
-    cmp x12, #3
-    b.eq 1f
-    // 32-bit
-    ldr w16, [x15]
-    ucvtf s0, w16
-    mov w17, #1
-    lsl w17, w17, w11
-    scvtf s1, w17
-    fdiv s0, s0, s1
-    str s0, [x14]
-    str wzr, [x14, #4]
-    str xzr, [x14, #8]
-    gret
-
-1:  // 64-bit
-    ldr x16, [x15]
-    ucvtf d0, x16
-    mov x17, #1
-    lsl x17, x17, x11
-    ucvtf d1, x17
-    fdiv d0, d0, d1
-    str d0, [x14]
-    str xzr, [x14, #8]
-    gret
-
-/*
- * FCVTZS (scalar, fixed-point) - FP to signed integer with fractional bits
- * Code stream: [gadget addr][rd | rn<<8 | fbits<<16 | esize<<24]
- * Multiplies FP value by 2^fbits, then converts to signed int (round toward zero)
- */
-.gadget fcvtzs_fixpt_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f
-    ubfx x10, x8, #8, #5
-    ubfx x11, x8, #16, #8
-    ubfx x12, x8, #24, #4
-
-    add x13, _cpu, #CPU_fp
-    lsl x14, x9, #4
-    add x14, x13, x14
-    lsl x15, x10, #4
-    add x15, x13, x15
-
-    cmp x12, #3
-    b.eq 1f
-    // 32-bit
-    ldr s0, [x15]
-    mov w17, #1
-    lsl w17, w17, w11
-    scvtf s1, w17
-    fmul s0, s0, s1
-    fcvtzs w16, s0
-    str w16, [x14]
-    str wzr, [x14, #4]
-    str xzr, [x14, #8]
-    gret
-
-1:  // 64-bit
-    ldr d0, [x15]
-    mov x17, #1
-    lsl x17, x17, x11
-    ucvtf d1, x17
-    fmul d0, d0, d1
-    fcvtzs x16, d0
-    str x16, [x14]
-    str xzr, [x14, #8]
-    gret
-
-/*
- * FCVTZU (scalar, fixed-point) - FP to unsigned integer with fractional bits
- * Code stream: [gadget addr][rd | rn<<8 | fbits<<16 | esize<<24]
- */
-.gadget fcvtzu_fixpt_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f
-    ubfx x10, x8, #8, #5
-    ubfx x11, x8, #16, #8
-    ubfx x12, x8, #24, #4
-
-    add x13, _cpu, #CPU_fp
-    lsl x14, x9, #4
-    add x14, x13, x14
-    lsl x15, x10, #4
-    add x15, x13, x15
-
-    cmp x12, #3
-    b.eq 1f
-    // 32-bit
-    ldr s0, [x15]
-    mov w17, #1
-    lsl w17, w17, w11
-    scvtf s1, w17
-    fmul s0, s0, s1
-    fcvtzu w16, s0
-    str w16, [x14]
-    str wzr, [x14, #4]
-    str xzr, [x14, #8]
-    gret
-
-1:  // 64-bit
-    ldr d0, [x15]
-    mov x17, #1
-    lsl x17, x17, x11
-    ucvtf d1, x17
-    fmul d0, d0, d1
-    fcvtzu x16, d0
-    str x16, [x14]
-    str xzr, [x14, #8]
-    gret
-
-/*
  * SRI (vector, immediate) - Shift right and insert
  * Code stream: [gadget addr][rd | rn<<8 | shift<<16 | esize<<24 | Q<<28]
  * For each element: rd = (rd & highmask) | (rn >> shift)
@@ -11735,213 +11552,6 @@ make_fcvt_to_int fcvtzs, fcvtzs, fcvtzs, fcvtzs, fcvtzs
 make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu
 
 /*
- * FCVTZS (GPR, fixed-point) - FP to signed int with scale factor (result in GPR)
- * Code stream: [gadget addr][rd | rn<<8 | type<<16 | sf<<18 | fbits<<20]
- * Computes: Rd = (int)(Fn * 2^fbits) truncated toward zero
- */
-.gadget fcvtzs_fixpt_gpr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rd (gpr)
-    ubfx x10, x8, #8, #5    // rn (fp reg)
-    ubfx x11, x8, #16, #2   // type (0=S, 1=D)
-    ubfx x12, x8, #18, #2   // sf (0=32-bit, 1=64-bit)
-    ubfx x13, x8, #20, #7   // fbits
-
-    // Load FP source
-    add x14, _cpu, #CPU_fp
-    lsl x15, x10, #4
-    add x14, x14, x15
-
-    cbz x11, .Lfcvtzs_fg_single
-    ldr d0, [x14]            // double source
-    b .Lfcvtzs_fg_scale
-.Lfcvtzs_fg_single:
-    ldr s0, [x14]
-    fcvt d0, s0              // convert single to double for uniform handling
-
-.Lfcvtzs_fg_scale:
-    // Multiply by 2^fbits: convert fbits to double, use scvtf then fmul
-    // Actually: use fcvtzs with shift directly
-    // ARM64 has: fcvtzs x0, d0, #fbits — but we can't use variable fbits directly
-    // Instead: scale the double by 2^fbits, then convert
-    // Build 2^fbits as a double: exponent = fbits + 1023
-    add x16, x13, #1023     // biased exponent
-    lsl x16, x16, #52       // shift to exponent position
-    fmov d1, x16             // d1 = 2^fbits
-    fmul d0, d0, d1          // d0 = d0 * 2^fbits
-
-    cbz x12, .Lfcvtzs_fg_32bit
-    // 64-bit result
-    fcvtzs x14, d0
-    b .Lfcvtzs_fg_store
-.Lfcvtzs_fg_32bit:
-    fcvtzs w14, d0           // writing w14 clears bits 63:32, as a W destination does
-
-.Lfcvtzs_fg_store:
-    cmp x9, #31
-    b.eq .Lfcvtzs_fg_done
-    add x15, _cpu, #CPU_x0
-    str x14, [x15, x9, lsl #3]
-.Lfcvtzs_fg_done:
-    gret
-
-/*
- * FCVTZU (GPR, fixed-point) - FP to unsigned int with scale factor (result in GPR)
- * Code stream: [gadget addr][rd | rn<<8 | type<<16 | sf<<18 | fbits<<20]
- * Computes: Rd = (uint)(Fn * 2^fbits) truncated toward zero
- */
-.gadget fcvtzu_fixpt_gpr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rd (gpr)
-    ubfx x10, x8, #8, #5    // rn (fp reg)
-    ubfx x11, x8, #16, #2   // type
-    ubfx x12, x8, #18, #2   // sf
-    ubfx x13, x8, #20, #7   // fbits
-
-    add x14, _cpu, #CPU_fp
-    lsl x15, x10, #4
-    add x14, x14, x15
-
-    cbz x11, .Lfcvtzu_fg_single
-    ldr d0, [x14]
-    b .Lfcvtzu_fg_scale
-.Lfcvtzu_fg_single:
-    ldr s0, [x14]
-    fcvt d0, s0
-
-.Lfcvtzu_fg_scale:
-    add x16, x13, #1023
-    lsl x16, x16, #52
-    fmov d1, x16
-    fmul d0, d0, d1
-
-    cbz x12, .Lfcvtzu_fg_32bit
-    fcvtzu x14, d0
-    b .Lfcvtzu_fg_store
-.Lfcvtzu_fg_32bit:
-    fcvtzu w14, d0
-    mov w14, w14             // zero-extend
-
-.Lfcvtzu_fg_store:
-    cmp x9, #31
-    b.eq .Lfcvtzu_fg_done
-    add x15, _cpu, #CPU_x0
-    str x14, [x15, x9, lsl #3]
-.Lfcvtzu_fg_done:
-    gret
-
-/*
- * SCVTF (GPR, fixed-point) - Signed int to FP with scale factor (source in GPR)
- * Code stream: [gadget addr][rd | rn<<8 | type<<16 | sf<<18 | fbits<<20]
- * Computes: Fd = (double)Rn / 2^fbits
- */
-.gadget scvtf_fixpt_gpr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rd (fp reg)
-    ubfx x10, x8, #8, #5    // rn (gpr)
-    ubfx x11, x8, #16, #2   // type (0=S, 1=D)
-    ubfx x12, x8, #18, #2   // sf
-    ubfx x13, x8, #20, #7   // fbits
-
-    // Load GPR source
-    add x14, _cpu, #CPU_x0
-    cmp x10, #31
-    b.eq .Lscvtf_fg_zero
-    ldr x15, [x14, x10, lsl #3]
-    b .Lscvtf_fg_convert
-.Lscvtf_fg_zero:
-    mov x15, #0
-
-.Lscvtf_fg_convert:
-    cbz x12, .Lscvtf_fg_32bit
-    scvtf d0, x15
-    b .Lscvtf_fg_scale
-.Lscvtf_fg_32bit:
-    scvtf d0, w15
-
-.Lscvtf_fg_scale:
-    // Divide by 2^fbits: multiply by 2^(-fbits)
-    mov x16, #1023
-    sub x16, x16, x13       // biased exponent = 1023 - fbits
-    lsl x16, x16, #52
-    fmov d1, x16             // d1 = 2^(-fbits)
-    fmul d0, d0, d1
-
-    // Store to FP register
-    add x14, _cpu, #CPU_fp
-    lsl x15, x9, #4
-    add x14, x14, x15
-
-    cbz x11, .Lscvtf_fg_store_single
-    str d0, [x14]
-    str xzr, [x14, #8]
-    gret
-.Lscvtf_fg_store_single:
-    fcvt s0, d0
-    str s0, [x14]
-    str wzr, [x14, #4]
-    str xzr, [x14, #8]
-    gret
-
-/*
- * UCVTF (GPR, fixed-point) - Unsigned int to FP with scale factor (source in GPR)
- * Code stream: [gadget addr][rd | rn<<8 | type<<16 | sf<<18 | fbits<<20]
- * Computes: Fd = (double)(uint)Rn / 2^fbits
- */
-.gadget ucvtf_fixpt_gpr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rd (fp reg)
-    ubfx x10, x8, #8, #5    // rn (gpr)
-    ubfx x11, x8, #16, #2   // type
-    ubfx x12, x8, #18, #2   // sf
-    ubfx x13, x8, #20, #7   // fbits
-
-    add x14, _cpu, #CPU_x0
-    cmp x10, #31
-    b.eq .Lucvtf_fg_zero
-    ldr x15, [x14, x10, lsl #3]
-    b .Lucvtf_fg_convert
-.Lucvtf_fg_zero:
-    mov x15, #0
-
-.Lucvtf_fg_convert:
-    cbz x12, .Lucvtf_fg_32bit
-    ucvtf d0, x15
-    b .Lucvtf_fg_scale
-.Lucvtf_fg_32bit:
-    ucvtf d0, w15
-
-.Lucvtf_fg_scale:
-    mov x16, #1023
-    sub x16, x16, x13
-    lsl x16, x16, #52
-    fmov d1, x16
-    fmul d0, d0, d1
-
-    add x14, _cpu, #CPU_fp
-    lsl x15, x9, #4
-    add x14, x14, x15
-
-    cbz x11, .Lucvtf_fg_store_single
-    str d0, [x14]
-    str xzr, [x14, #8]
-    gret
-.Lucvtf_fg_store_single:
-    fcvt s0, d0
-    str s0, [x14]
-    str wzr, [x14, #4]
-    str xzr, [x14, #8]
-    gret
-
-/*
  * FCVTZS (SIMD scalar) - Floating-point to signed integer (result in SIMD register)
  * FCVTZS Dd, Dn (sz=1) or FCVTZS Sd, Sn (sz=0)
  * Code stream: [gadget addr][rd | rn<<8 | sz<<16]
@@ -13229,8 +12839,8 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu
 /*
  * FP data-processing (1 source) - generic dispatcher
  * Code stream: [gadget addr][rd | rn<<8 | ftype<<16 | opcode<<20]
- * ftype: 0=single, 1=double
- * opcode: 0=FMOV, 1=FABS, 2=FNEG, 3=FSQRT, 4=FCVT(->S), 5=FCVT(->D),
+ * ftype: 0=single, 1=double, 3=half (FCVT only)
+ * opcode: 0=FMOV, 1=FABS, 2=FNEG, 3=FSQRT, 4=FCVT(->S), 5=FCVT(->D), 7=FCVT(->H),
  *         8=FRINTN, 9=FRINTP, 10=FRINTM, 11=FRINTZ, 12=FRINTA, 14=FRINTX, 15=FRINTI
  */
 .gadget fp_dp1
@@ -13247,7 +12857,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu
     lsl x15, x9, #4
     add x15, x13, x15       // &Vd
 
-    // Load source (always load as Q to cover both S and D)
+    // Load the source for H, S or D.
     ldr q0, [x14]
 
     // Dispatch on opcode
@@ -13302,16 +12912,18 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu
     b .Lfp_dp1_store
 
 .Lfp_dp1_fcvt_to_d:
-    // FCVT Dd, Sn (single to double)
+    tbnz x12, #1, 1f
     fcvt d0, s0
-    mov w12, #1              // result is double
-    b .Lfp_dp1_store
+    b .Lfp_dp1_store_conversion
+1:  fcvt d0, h0
+    b .Lfp_dp1_store_conversion
 
 .Lfp_dp1_fcvt_to_s:
-    // FCVT Sd, Dn (double to single)
+    tbnz x12, #1, 1f
     fcvt s0, d0
-    mov w12, #0              // result is single
-    b .Lfp_dp1_store
+    b .Lfp_dp1_store_conversion
+1:  fcvt s0, h0
+    b .Lfp_dp1_store_conversion
 
 .Lfp_dp1_fcvt_to_h:
     // FCVT Hd, Sn / FCVT Hd, Dn (to half precision, FPCR.AHP's): it was
@@ -13319,9 +12931,10 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu
     // zeroes the rest of the register: all of it stored.
     cbz x12, 1f
     fcvt h0, d0
-    b 2f
+    b .Lfp_dp1_store_conversion
 1:  fcvt h0, s0
-2:  str q0, [x15]
+.Lfp_dp1_store_conversion:
+    str q0, [x15]
     gret
 
 .Lfp_dp1_frintn:
@@ -15301,7 +14914,7 @@ elem_setup mls_elem
 elem_accum_op_store mls_elem, mls
 
 /*
- * FP multiply by element (FMUL/FMLA/FMLS by element)
+ * FP multiply by element (FMUL/FMULX/FMLA/FMLS)
  * Uses elem_setup for parameter parsing and element DUP.
  * size=2: float (S), size=3: double (D)
  */
@@ -15351,6 +14964,9 @@ elem_accum_op_store mls_elem, mls
 // FMUL by element
 elem_setup fmul_elem
 elem_fp_op_store fmul_elem, fmul
+
+elem_setup fmulx_elem
+elem_fp_op_store fmulx_elem, fmulx
 
 // FMLA by element
 elem_setup fmla_elem
@@ -16169,6 +15785,10 @@ make_widening_accum umlsl, umlsl
     simd_end
 .endm
 
+simd_begin fcvtxn
+    fcvtxn s0, d1
+simd_end
+
 simd_unary sqabs, 0, b,h,s,d
 simd_unary sqneg, 0, b,h,s,d
 simd_unary suqadd, 1, b,h,s,d
@@ -16325,6 +15945,102 @@ simd_indexed sqdmlsl, s0, d0, 1
 .endr
 
 /*
+ * Fixed-point conversions use the host's exact rounding and exception
+ * flags. A separate multiply can overflow before FCVTZS, and converting
+ * an X register through double can round twice on the way to single.
+ * Keep the packed operands used by existing AOT images. Each table runs
+ * from #width to #1, so its entry is fbits pairs before the end label.
+ *
+ * Scalar SIMD: rd | rn<<8 | fbits<<16 | esize<<24 (2=S, 3=D).
+ */
+.irp op, scvtf,ucvtf,fcvtzs,fcvtzu
+.gadget \op\()_fixpt_scalar
+    ldr x8, [_pc], #8
+    and x9, x8, #31
+    ubfx x10, x8, #8, #5
+    ubfx x11, x8, #16, #7
+    add x13, _cpu, #CPU_fp
+    add x14, x13, x9, lsl #4
+    ldr q1, [x13, x10, lsl #4]
+    adr x12, 1f
+    adr x13, 2f
+    tst x8, #(1 << 24)
+    csel x12, x13, x12, ne
+    sub x12, x12, x11, lsl #3
+    br x12
+    simd_shifts \op, s0, s1, 32
+1:
+    simd_shifts \op, d0, d1, 64
+2:
+    simd_end
+.endr
+
+// GPR: rd | rn<<8 | type<<16 | sf<<18 | fbits<<20.
+// The GPR is W/X15 and the SIMD register is S/D0, in either direction.
+.macro fixpt_gpr_table op, to_fp, fp, gp, width
+.if \to_fp
+    simd_shifts \op, \fp, \gp, \width
+.else
+    simd_shifts \op, \gp, \fp, \width
+.endif
+.endm
+
+.macro make_fixpt_gpr op, to_fp
+.gadget \op\()_fixpt_gpr
+    ldr x8, [_pc], #8
+    and x9, x8, #31
+    ubfx x10, x8, #8, #5
+    ubfx x11, x8, #20, #7
+    add x13, _cpu, #CPU_x0
+    add x14, _cpu, #CPU_fp
+.if \to_fp
+    mov x15, xzr
+    cmp x10, #31
+    b.eq 1f
+    ldr x15, [x13, x10, lsl #3]
+1:
+.else
+    ldr q0, [x14, x10, lsl #4]
+.endif
+    // End of the W/S, W/D, X/S or X/D table.
+    tbnz x8, #18, 2f
+    adr x12, 4f
+    adr x16, 5f
+    b 3f
+2:
+    adr x12, 6f
+    adr x16, 7f
+3:
+    tst x8, #(1 << 16)
+    csel x12, x16, x12, ne
+    sub x12, x12, x11, lsl #3
+    br x12
+    fixpt_gpr_table \op, \to_fp, s0, w15, 32
+4:
+    fixpt_gpr_table \op, \to_fp, d0, w15, 32
+5:
+    fixpt_gpr_table \op, \to_fp, s0, x15, 64
+6:
+    fixpt_gpr_table \op, \to_fp, d0, x15, 64
+7:
+9:
+.if \to_fp
+    str q0, [x14, x9, lsl #4]
+.else
+    cmp x9, #31
+    b.eq 8f
+    str x15, [x13, x9, lsl #3]
+8:
+.endif
+    gret
+.endm
+
+make_fixpt_gpr scvtf, 1
+make_fixpt_gpr ucvtf, 1
+make_fixpt_gpr fcvtzs, 0
+make_fixpt_gpr fcvtzu, 0
+
+/*
  * Vector fixed-point conversions. Use the host instructions for rounding,
  * saturation and FPSR, including when the input is a NaN or infinity.
  * Code stream: [gadget addr][rd | rn<<8 | (immh:immb - 32)<<16 | Q<<24]
@@ -16351,19 +16067,9 @@ simd_indexed sqdmlsl, s0, d0, 1
     add x12, x12, x11, lsl #3
     br x12
 3:
-    .set .Lfbits, 32
-    .rept 32
-    \name v0.4s, v0.4s, #.Lfbits
-    b 4f
-    .set .Lfbits, .Lfbits - 1
-    .endr
-    .set .Lfbits, 64
-    .rept 64
-    \name v0.2d, v0.2d, #.Lfbits
-    b 4f
-    .set .Lfbits, .Lfbits - 1
-    .endr
-4:
+    simd_shifts \name, v0.4s, v0.4s, 32
+    simd_shifts \name, v0.2d, v0.2d, 64
+9:
     str q0, [x14]
     gret
 .endm

@@ -276,6 +276,12 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("fixed point", 1, 0, 0, "fcvtzu w10, s3, #3")                                               \
     X("fixed point", 1, 0, 0, "scvtf d4, x10, #64")                                               \
     X("fixed point", 1, 0, 0, "fcvtzs w11, d5, #32")                                              \
+    X("fixed point", 1, 0, 0, "scvtf s0, s0, #31")                                                \
+    X("fixed point", 1, 0, 0, "ucvtf d1, d2, #64")                                                \
+    X("fixed point", 1, 0, 0, "fcvtzs s3, s4, #32")                                               \
+    X("fixed point", 1, 0, 0, "fcvtzu d5, d5, #1")                                                \
+    X("fixed point", 1, 0, 0, "scvtf s6, xzr, #64")                                               \
+    X("fixed point", 1, 0, 0, "fcvtzs wzr, d7, #32")                                              \
     X("fixed point", 1, 0, 0, "fcvtzs v0.4s, v0.4s, #13")                                          \
     X("fixed point", 1, 0, 0, "fcvtzu v1.2s, v2.2s, #32")                                          \
     X("fixed point", 1, 0, 0, "scvtf v3.2s, v3.2s, #16")                                           \
@@ -312,6 +318,15 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("SIMD floating point", 1, 0, 0, "fcvtau d7, d0")                                            \
     X("SIMD floating point", 1, 0, 0, "frecpx s1, s2")                                            \
     X("SIMD floating point", 1, 0, 0, "frsqrte d3, d4")                                           \
+    X("SIMD floating point", 1, 0, 0, "fcvt s0, h1")                                              \
+    X("SIMD floating point", 1, 0, 0, "fcvt d2, h2")                                              \
+    X("SIMD floating point", 1, 0, 0, "fcvtxn s3, d4")                                            \
+    X("SIMD floating point", 1, 0, 0, "fmulx s5, s6, v5.s[3]")                                    \
+    X("SIMD floating point", 1, 0, 0, "fmulx d7, d0, v1.d[1]")                                    \
+    X("SIMD floating point", 1, 0, 0, "fmulx v2.2s, v2.2s, v3.s[2]")                              \
+    X("SIMD floating point", 1, 0, 0, "fmulx v4.2d, v5.2d, v4.d[0]")                              \
+    X("SIMD floating point", 1, 0, 0, "fmla s6, s7, v0.s[3]")                                     \
+    X("SIMD floating point", 1, 0, 0, "fmls d1, d2, v3.d[1]")                                     \
     X("SIMD floating point", 1, 0, 0, "fmulx s5, s6, s7")                                         \
     X("SIMD floating point", 1, 0, 0, "facgt d0, d1, d2")                                         \
     X("SIMD floating point", 1, 0, 0, "faddp v4.4s, v5.4s, v6.4s")                                \
