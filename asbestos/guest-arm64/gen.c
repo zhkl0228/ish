@@ -3005,8 +3005,7 @@ static int gen_ldst(struct gen_state *state, uint32_t insn) {
         return 1;
     }
 
-    // Load/store register (immediate pre/post-indexed)
-    // Pattern: xx111000xx0xxxxxxxxx[01|11]xxxxxxxxxx
+    // Load/store register with signed imm9: unscaled, post-index, unprivileged, pre-index.
     if ((insn & 0x3b200000) == 0x38000000) {
         uint32_t size = (insn >> 30) & 0x3;
         uint32_t V = (insn >> 26) & 1;
@@ -3039,7 +3038,7 @@ static int gen_ldst(struct gen_state *state, uint32_t insn) {
 
             if (is_pre || is_unscaled) {
                 gen(state, (unsigned long) gadget_calc_addr_imm);
-                gen(state, rn | ((int64_t)(int32_t)imm9 << 8));
+                gen(state, rn | ((uint64_t)imm9 << 8));
             } else if (mode == 1) {
                 // Post-indexed
                 gen(state, (unsigned long) gadget_calc_addr_base);
@@ -3081,26 +3080,23 @@ static int gen_ldst(struct gen_state *state, uint32_t insn) {
             // Use update_base to preserve full 64-bit register semantics
             if (mode == 1 || mode == 3) {
                 gen(state, (unsigned long) gadget_update_base);
-                gen(state, rn | ((int64_t)(int32_t)imm9 << 8));
+                gen(state, rn | ((uint64_t)imm9 << 8));
             }
 
             return 1;
         }
 
-        // mode: 0=unscaled(STUR/LDUR), 1=post-indexed, 2=unprivileged, 3=pre-indexed
-
-        // PRFM (prefetch memory, unscaled/pre/post) - treat as NOP
-        if (size == 3 && opc == 2 && V == 0)
-            return 1;
-
-        if (mode == 2) {
-            // Unprivileged access - not implemented
+        if (size == 3 && opc == 2 && mode == 0)
+            return 1;  // PRFUM
+        if ((size == 3 && opc >= 2) || (size == 2 && opc == 3)) {
             gen_interrupt(state, INT_UNDEFINED);
             return 0;
         }
 
+        // iSH runs only user code. LDTR/STTR use the same permissions,
+        // signed byte offset and lack of writeback as LDUR/STUR.
         bool is_pre_indexed = (mode == 3);
-        bool is_unscaled = (mode == 0);  // STUR/LDUR - offset applied, no writeback
+        bool is_unscaled = mode == 0 || mode == 2;
         bool is_load = (opc == 1) || (opc == 2) || (opc == 3);
         bool sign_extend_byte_or_half = (opc >= 2) && size < 2;
 
@@ -3174,13 +3170,13 @@ static int gen_ldst(struct gen_state *state, uint32_t insn) {
         }
 
         // Calculate address:
-        // - mode=0 (unscaled): address = base + offset (no writeback)
+        // - mode=0 or 2: address = base + offset (no writeback)
         // - mode=1 (post-indexed): address = base (base+offset for writeback)
         // - mode=3 (pre-indexed): address = base + offset (same for writeback)
         if (is_pre_indexed || is_unscaled) {
             // Pre-indexed or unscaled: address = base + offset
             gen(state, (unsigned long) gadget_calc_addr_imm);
-            gen(state, rn | ((int64_t)(int32_t)imm9 << 8));
+            gen(state, rn | ((uint64_t)imm9 << 8));
         } else {
             // Post-indexed: address = base only
             gen(state, (unsigned long) gadget_calc_addr_base);
@@ -3239,7 +3235,7 @@ static int gen_ldst(struct gen_state *state, uint32_t insn) {
             } else {
                 // Post-indexed: base = base + offset
                 gen(state, (unsigned long) gadget_update_base);
-                gen(state, rn | ((int64_t)(int32_t)imm9 << 8));
+                gen(state, rn | ((uint64_t)imm9 << 8));
             }
         }
 

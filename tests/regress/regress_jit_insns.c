@@ -131,6 +131,29 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("ldapr", 1, 2, 0, ".inst 0xb8bfc04a")                                                       \
     X("ldapr", 1, 16, 0, ".inst 0x38bfc20b")                                                      \
     X("ldapr", 1, 16, 0, ".inst 0x78bfc201")                                                      \
+    X("ccmp, ccmn", 1, 0, 0, "ccmp w1, w2, #5, nv")                                               \
+    X("ccmp, ccmn", 1, 0, 0, "ccmp w1, #31, #10, nv")                                             \
+    X("ccmp, ccmn", 1, 0, 0, "ccmp x1, x2, #5, nv")                                               \
+    X("ccmp, ccmn", 1, 0, 0, "ccmp x1, #31, #10, nv")                                             \
+    X("ccmp, ccmn", 1, 0, 0, "ccmn w1, w2, #5, nv")                                               \
+    X("ccmp, ccmn", 1, 0, 0, "ccmn w1, #31, #10, nv")                                             \
+    X("ccmp, ccmn", 1, 0, 0, "ccmn x1, x2, #5, nv")                                               \
+    X("ccmp, ccmn", 1, 0, 0, "ccmn x1, #31, #10, nv")                                             \
+    X("ldtr, sttr", 1, 2, 0, "ldtrb w9, [x2, #1]")                                                \
+    X("ldtr, sttr", 1, 16, 0, "ldtrh w10, [x16, #-3]")                                            \
+    X("ldtr, sttr", 1, 2, 0, "ldtr w3, [x2, #7]")                                                 \
+    X("ldtr, sttr", 1, 16, 0, "ldtr x11, [x16, #-8]")                                             \
+    X("ldtr, sttr", 1, 2, 0, "ldtrsb w12, [x2, #-5]")                                             \
+    X("ldtr, sttr", 1, 16, 0, "ldtrsb x4, [x16, #3]")                                             \
+    X("ldtr, sttr", 1, 2, 0, "ldtrsh w13, [x2, #2]")                                              \
+    X("ldtr, sttr", 1, 16, 0, "ldtrsh x14, [x16, #-2]")                                           \
+    X("ldtr, sttr", 2, 2, 0, "add x2, x2, #256\n ldtrsw x9, [x2, #-256]")                         \
+    X("ldtr, sttr", 1, 16, 0, "sttrb w5, [x16, #-1]")                                             \
+    X("ldtr, sttr", 1, 2, 0, "sttrh w10, [x2, #11]")                                              \
+    X("ldtr, sttr", 1, 16, 0, "sttr w11, [x16, #-4]")                                             \
+    X("ldtr, sttr", 2, 2, 0, "sub x2, x2, #255\n sttr x3, [x2, #255]")                            \
+    X("ldtr, sttr", 1, 16, 0, "ldtr xzr, [x16, #4]")                                              \
+    X("ldtr, sttr", 1, 2, 0, "sttr xzr, [x2, #-8]")                                               \
     X("ldar, stlr", 1, 2, 0, "ldar x9, [x2]")                                                     \
     X("ldar, stlr", 1, 2, 0, "ldar w10, [x2]")                                                    \
     X("ldar, stlr", 1, 16, 0, "ldarb w11, [x16]")                                                 \
@@ -635,6 +658,16 @@ int main(void) {
             memcpy(&m, o->mem + 16, 4);
             snprintf(detail, sizeof(detail), "word %#x, want %#x", m, (uint32_t) o->ox[10 - 1]);
             check("casal with the value memory holds: swapped", m == (uint32_t) o->ox[10 - 1], detail);
+        } else if (strcmp(t->text, "add x2, x2, #256\n ldtrsw x9, [x2, #-256]") == 0) {
+            int32_t word;
+            memcpy(&word, o->mem + 16, sizeof(word));
+            check("ldtrsw at -256: signed word, no writeback",
+                  o->ox[9 - 1] == (uint64_t) (int64_t) word && o->ox[2 - 1] == 16 + 256,
+                  "wrong data or base register");
+        } else if (strcmp(t->text, "sub x2, x2, #255\n sttr x3, [x2, #255]") == 0) {
+            memcpy(&got, o->mem + 16, sizeof(got));
+            check("sttr at +255: unscaled offset, no writeback",
+                  got == 1 && o->ox[2 - 1] == (uint64_t) (16 - 255), "wrong data or base register");
         } else if (strcmp(t->text, "dc zva, x2") == 0) {
             int zero = 1;
             for (int b = 0; b < 64; b++)

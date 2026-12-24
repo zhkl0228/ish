@@ -10,7 +10,7 @@
 // unmapped page has one of a data abort (EC 0x24), not a write, a translation
 // fault (DFSC 0x07 here; its level is the hardware's natively); a store to a
 // read-only page, read before, one of a data abort, a write (WnR), a
-// permission fault.
+// permission fault. LDTR and STTR must report the same faults, even with a zero register.
 // Natively passes.
 //
 // Build: aarch64-linux-musl-gcc -static -O0 -o regress_sigsegv_esr regress_sigsegv_esr.c
@@ -94,6 +94,14 @@ int main(void) {
     check("a load from an unmapped page: a data abort, a read, a translation fault",
           have_esr && (esr >> 26 & 0x3f) == 0x24 && !(esr >> 6 & 1) && (esr & 0x3c) == 0x04, detail);
 
+    // Discarding the destination must not suppress the access.
+    have_esr = 0;
+    if (sigsetjmp(back, 1) == 0)
+        __asm__ volatile("ldtr xzr, [%0, #-8]" : : "r"((uintptr_t) none + 8) : "memory");
+    describe(detail, sizeof(detail));
+    check("ldtr to xzr from an unmapped page: a read translation fault",
+          have_esr && (esr >> 26 & 0x3f) == 0x24 && !(esr >> 6 & 1) && (esr & 0x3c) == 0x04, detail);
+
     // read first: natively a page never touched has no page table entry, and
     // a store to it is a translation fault, whatever its protection
     char *ro = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -102,6 +110,13 @@ int main(void) {
         *(volatile char *) ro = 1;
     describe(detail, sizeof(detail));
     check("a store to a read-only page: a data abort, a write, a permission fault",
+          have_esr && (esr >> 26 & 0x3f) == 0x24 && (esr >> 6 & 1) && (esr & 0x3c) == 0x0c, detail);
+
+    have_esr = 0;
+    if (sigsetjmp(back, 1) == 0)
+        __asm__ volatile("sttr wzr, [%0, #4]" : : "r"(ro) : "memory");
+    describe(detail, sizeof(detail));
+    check("sttr from wzr to a read-only page: a write permission fault",
           have_esr && (esr >> 26 & 0x3f) == 0x24 && (esr >> 6 & 1) && (esr & 0x3c) == 0x0c, detail);
     munmap(ro, 4096);
 

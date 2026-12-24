@@ -2181,7 +2181,8 @@ static bool emit_ldst(struct em *e, uint32_t x, unsigned spos) {
         imm = (int64_t) ((x >> 10) & 0xfff) << size;
     } else if ((x & 0x3B200000u) == 0x38000000u) {                // imm9 forms
         unsigned k = (x >> 10) & 3;
-        if (k == 2) return false;                                 // unprivileged
+        // LDTR/STTR (k=2) use ordinary guest memory without writeback.
+        if (size == 3 && opc == 2 && k != 0) return false;          // only PRFUM
         imm = sext((x >> 12) & 0x1ff, 9);
         wbmode = k == 1 ? 1 : k == 3 ? 2 : 0;
     } else if ((x & 0x3B200C00u) == 0x38200800u) {                // register offset
@@ -2190,8 +2191,7 @@ static bool emit_ldst(struct em *e, uint32_t x, unsigned spos) {
         return false;
     }
     bool prfm = size == 3 && opc == 2;
-    if (!prfm && (opc == 3 && size >= 2)) return false;
-    if (size == 3 && opc == 2 && wbmode) return false;
+    if (opc == 3 && size >= 2) return false;
     if (wbmode && rn == rt && rt != 31) return false;
     bool load = opc != 0;
     int gn = rn == 31 ? G_SP : rn;
