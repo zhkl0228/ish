@@ -331,10 +331,10 @@ extern void gadget_scvtf_fixpt_scalar(void);  // SCVTF Dd/Sd, Dn/Sn, #fbits (sig
 extern void gadget_ucvtf_fixpt_scalar(void);  // UCVTF Dd/Sd, Dn/Sn, #fbits (unsigned int to FP fixed-point)
 extern void gadget_fcvtzs_fixpt_scalar(void); // FCVTZS Dd/Sd, Dn/Sn, #fbits (FP to signed int fixed-point, SIMD)
 extern void gadget_fcvtzu_fixpt_scalar(void); // FCVTZU Dd/Sd, Dn/Sn, #fbits (FP to unsigned int fixed-point, SIMD)
-extern void gadget_fcvtzs_fixpt_gpr(void);    // FCVTZS Wd/Xd, Sn/Dn, #fbits (FP to signed int fixed-point, GPR)
-extern void gadget_fcvtzu_fixpt_gpr(void);    // FCVTZU Wd/Xd, Sn/Dn, #fbits (FP to unsigned int fixed-point, GPR)
-extern void gadget_scvtf_fixpt_gpr(void);     // SCVTF Sd/Dd, Wn/Xn, #fbits (signed int to FP fixed-point, GPR)
-extern void gadget_ucvtf_fixpt_gpr(void);     // UCVTF Sd/Dd, Wn/Xn, #fbits (unsigned int to FP fixed-point, GPR)
+extern void gadget_fcvtzs_fixpt_gpr(void);    // FCVTZS Wd/Xd, Hn/Sn/Dn, #fbits (FP to signed int fixed-point, GPR)
+extern void gadget_fcvtzu_fixpt_gpr(void);    // FCVTZU Wd/Xd, Hn/Sn/Dn, #fbits (FP to unsigned int fixed-point, GPR)
+extern void gadget_scvtf_fixpt_gpr(void);     // SCVTF Hd/Sd/Dd, Wn/Xn, #fbits (signed int to FP fixed-point, GPR)
+extern void gadget_ucvtf_fixpt_gpr(void);     // UCVTF Hd/Sd/Dd, Wn/Xn, #fbits (unsigned int to FP fixed-point, GPR)
 extern void gadget_add_scalar_i64(void);      // ADD Dd, Dn, Dm (scalar 64-bit integer)
 extern void gadget_sub_scalar_i64(void);      // SUB Dd, Dn, Dm (scalar 64-bit integer)
 // FP vector three-same
@@ -592,10 +592,10 @@ extern void gadget_frsqrte_vec_vec(void);  // FRSQRTE Vd, Vn (vector rsqrt estim
 extern void gadget_cmeq_zero_vec(void);    // CMEQ Vd, Vn, #0
 
 // Floating-point conversions
-extern void gadget_ucvtf_scalar(void);     // UCVTF Sd, Wn / UCVTF Dd, Xn
-extern void gadget_scvtf_scalar(void);     // SCVTF Sd, Wn / SCVTF Dd, Xn
-extern void gadget_fcvtzu_scalar(void);    // FCVTZU Wd, Sn / FCVTZU Xd, Dn
-extern void gadget_fcvtzs_scalar(void);    // FCVTZS Wd, Sn / FCVTZS Xd, Dn
+extern void gadget_ucvtf_scalar(void);     // UCVTF Hd/Sd/Dd, Wn/Xn
+extern void gadget_scvtf_scalar(void);     // SCVTF Hd/Sd/Dd, Wn/Xn
+extern void gadget_fcvtzu_scalar(void);    // FCVTZU Wd/Xd, Hn/Sn/Dn
+extern void gadget_fcvtzs_scalar(void);    // FCVTZS Wd/Xd, Hn/Sn/Dn
 extern void gadget_fcvtns_scalar(void);    // FCVTNS (round to nearest, ties to even)
 extern void gadget_fcvtps_scalar(void);    // FCVTPS (round toward +inf)
 extern void gadget_fcvtms_scalar(void);    // FCVTMS (round toward -inf)
@@ -608,9 +608,9 @@ extern void gadget_fcvtzs_simd_scalar(void); // FCVTZS Dd, Dn (SIMD scalar)
 extern void gadget_fcvtzu_simd_scalar(void); // FCVTZU Dd, Dn (SIMD scalar)
 extern void gadget_ucvtf_simd_scalar(void);  // UCVTF Sd, Sn / UCVTF Dd, Dn (SIMD scalar)
 extern void gadget_scvtf_simd_scalar(void);  // SCVTF Sd, Sn / SCVTF Dd, Dn (SIMD scalar)
-extern void gadget_fmov_gpr_to_fp(void);   // FMOV Sd, Wn / FMOV Dd, Xn
+extern void gadget_fmov_gpr_to_fp(void);   // FMOV Hd, Wn/Xn or Sd, Wn or Dd, Xn
 extern void gadget_fmov_gpr_to_fp_hi(void);   // FMOV Vd.D[1], Xn
-extern void gadget_fmov_fp_to_gpr(void);   // FMOV Wd, Sn / FMOV Xd, Dn
+extern void gadget_fmov_fp_to_gpr(void);   // FMOV Wd/Xd, Hn or Wd, Sn or Xd, Dn
 extern void gadget_fmov_fp_to_gpr_hi(void);   // FMOV Xd, Vn.D[1]
 extern void gadget_fmov_fp_to_fp(void);    // FMOV Sd, Sn / FMOV Dd, Dn (scalar reg copy)
 extern void gadget_fmov_fp_imm(void);     // FMOV Hd/Sd/Dd, #imm (FP immediate)
@@ -5707,7 +5707,6 @@ skip_three_different:
     }
 
     // Floating-point/integer conversion (scalar)
-    // UCVTF/SCVTF/FCVTZU/FCVTZS
     // Pattern: sf 0 0 1 1 1 1 0 type 1 rmode opcode 0 0 0 0 0 0 Rn Rd
     // Fixed bits: 30-29=00, 28-24=11110, 21=1, 15-10=000000
     // Mask: 0x7f20fc00 checks fixed bits
@@ -5719,6 +5718,13 @@ skip_three_different:
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t rd = insn & 0x1f;
 
+        // Type 2 only encodes FMOV of the upper D lane. Low S/D
+        // transfers must match the GPR width, while H allows W or X.
+        if ((type == 2 && !(sf && rmode == 1 && opcode >= 6)) ||
+            (rmode == 0 && opcode >= 6 && type < 2 && type != sf)) {
+            gen_interrupt(state, INT_UNDEFINED);
+            return 0;
+        }
 
         void *gadget = NULL;
         if (rmode == 0 && opcode == 3) {
@@ -5795,17 +5801,17 @@ skip_three_different:
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t rd = insn & 0x1f;
 
-        if (type <= 1 && (sf || scale >= 32)) {
+        if (type != 2 && (sf || scale >= 32)) {
             uint32_t fbits = 64 - scale;
             void *gadget = NULL;
             if (rmode == 3 && opcode == 0) {
-                gadget = gadget_fcvtzs_fixpt_gpr;  // FCVTZS Wd/Xd, Sn/Dn, #fbits
+                gadget = gadget_fcvtzs_fixpt_gpr;  // FCVTZS Wd/Xd, Hn/Sn/Dn, #fbits
             } else if (rmode == 3 && opcode == 1) {
-                gadget = gadget_fcvtzu_fixpt_gpr;  // FCVTZU Wd/Xd, Sn/Dn, #fbits
+                gadget = gadget_fcvtzu_fixpt_gpr;  // FCVTZU Wd/Xd, Hn/Sn/Dn, #fbits
             } else if (rmode == 0 && opcode == 2) {
-                gadget = gadget_scvtf_fixpt_gpr;   // SCVTF Sd/Dd, Wn/Xn, #fbits
+                gadget = gadget_scvtf_fixpt_gpr;   // SCVTF Hd/Sd/Dd, Wn/Xn, #fbits
             } else if (rmode == 0 && opcode == 3) {
-                gadget = gadget_ucvtf_fixpt_gpr;   // UCVTF Sd/Dd, Wn/Xn, #fbits
+                gadget = gadget_ucvtf_fixpt_gpr;   // UCVTF Hd/Sd/Dd, Wn/Xn, #fbits
             }
 
             if (gadget) {

@@ -6,6 +6,8 @@
 #include <stdio.h>
 
 #define IOC 1
+#define OFC 4
+#define UFC 8
 #define IXC 16
 #define QC (1u << 27)
 
@@ -99,6 +101,9 @@ static void check_scalar_conversions(void) {
     // through double rounds to the midpoint and then down to 1.0f.
     CHECK("fmov x9, d1\n\tscvtf s0, x9, #62", q0, 0, 0, 0x4000004000000001, 0, 0x3f800001, 0, IXC);
 
+    CHECK("fmov x9, d1\n\tscvtf s0, x9", q0, 0, 0, 0x4000004000000001, 0, 0x5e800001, 0, IXC);
+    CHECK("fmov x9, d1\n\tucvtf s0, x9", q0, 0, 0, 0x8000008000000001, 0, 0x5f000001, 0, IXC);
+
     CHECK("fcvt s0, h1", q0, 0, ~0ULL, 0xbc00, ~0ULL, 0xbf800000, 0, 0);
     CHECK("fcvt d0, h0", q0, 0x3c00, ~0ULL, 0, 0, 0x3ff0000000000000, 0, 0);
     CHECK("fcvtxn s0, d1", q0, 0, ~0ULL, 0x3ff0000000000001, 0, 0x3f800001, 0, IXC);
@@ -106,6 +111,57 @@ static void check_scalar_conversions(void) {
     CHECK(".inst 0x1e187c29", q0, 0, 0, 0, 0, 0, 0, -1); // FCVTZS W, S, #33
     CHECK(".inst 0x5f08e420", q0, 0, 0, 0, 0, 0, 0, -1); // SCVTF immh=0001
     CHECK(".inst 0x1e224020", q0, 0, 0, 0, 0, 0, 0, -1); // FCVT S, S
+}
+
+static void check_half_conversions(void) {
+    // Keep the guest assembler on baseline Armv8. Read back the entire
+    // destination, including the discarded upper bits of the input.
+    CHECK(".inst 0x1ee04020", q0, ~0ULL, ~0ULL, ~0ULL, 0, 0xffff, 0, 0); // fmov h0, h1
+    CHECK(".inst 0x1ee0c020", q0, ~0ULL, ~0ULL, 0xfc01, 0, 0x7c01, 0, 0); // fabs h0, h1
+    CHECK(".inst 0x1ee14020", q0, ~0ULL, ~0ULL, 0, 0, 0x8000, 0, 0); // fneg h0, h1
+    CHECK(".inst 0x9ee703e0", q0, ~0ULL, ~0ULL, 0, 0, 0, 0, 0); // fmov h0, xzr
+
+#define FROM_H(word, input, result, flags) \
+    CHECK(".inst " #word "\n\tfmov d0, x9", q0, 0, 0, input, ~0ULL, result, 0, flags)
+    FROM_H(0x9ee60029, 0xffffffff8000fc01, 0xfc01, 0); // fmov x9, h1
+    FROM_H(0x1ee00029, 0xffff3e00, 2, IXC);           // fcvtns w9, h1
+    FROM_H(0x9ee40029, 0xb800, UINT64_MAX, IXC);      // fcvtas x9, h1
+    FROM_H(0x1ee90029, 1, 1, IXC);                   // fcvtpu w9, h1
+    FROM_H(0x9ed90029, 0x3800, 1ULL << 63, 0);       // fcvtzu x9, h1, #64
+    FROM_H(0x1ed88029, 0xbc00, 0x80000000, IOC);     // fcvtzs w9, h1, #32
+#undef FROM_H
+    CHECK(".inst 0x9ef8003f", q0, 1, 2, 0x7c01, 0, 1, 2, IOC); // fcvtzs xzr, h1
+
+#define TO_H(word, input, result, flags) \
+    CHECK("fmov x9, d1\n\t.inst " #word, q0, ~0ULL, ~0ULL, input, 0, result, 0, flags)
+    TO_H(0x1ee70120, 0xffffffff8000fc01, 0xfc01, 0); // fmov h0, w9
+    TO_H(0x1ee20120, 0xffffffff, 0xbc00, 0);          // scvtf h0, w9
+    TO_H(0x9ee30120, 65520, 0x7c00, OFC | IXC);      // ucvtf h0, x9
+    TO_H(0x1ec2a120, 1, 1, 0);                       // scvtf h0, w9, #24
+    TO_H(0x9ec20120, UINT64_MAX, 0x8000, UFC | IXC); // scvtf h0, x9, #64
+    // One integer above the midpoint. Rounding via D alone would lose the low bit.
+    TO_H(0x9ec30120, 0x8010000000000001, 0x3801, IXC); // ucvtf h0, x9, #64
+#undef TO_H
+
+    CHECK(".inst 0x5e79dbff", q31, 0xffff, ~0ULL, 0, 0, 0xbc00, 0, 0); // GCC: scvtf h31, h31
+    CHECK(".inst 0x7e79d820", q0, ~0ULL, ~0ULL, 65535, 0, 0x7c00, 0, OFC | IXC); // ucvtf h0, h1
+    CHECK(".inst 0x5f10e420", q0, ~0ULL, ~0ULL, 0x8000, 0, 0xb800, 0, 0); // scvtf h0, h1, #16
+    CHECK(".inst 0x7f1fe420", q0, ~0ULL, ~0ULL, 3, 0, 0x3e00, 0, 0); // ucvtf h0, h1, #1
+
+    // Integer conversion ignores AHP but must preserve it for the next FCVT.
+    // FZ16 flushes tiny outputs before rounding and tiny inputs before conversion.
+    uint64_t saved;
+    __asm__ volatile("mrs %0, fpcr\n\tmsr fpcr, %1" : "=&r"(saved) : "r"((1ULL << 26) | (1ULL << 19)));
+    CHECK("fmov x9, d1\n\t.inst 0x9ee30120", q0, 0, 0, 65536, 0, 0x7c00, 0, OFC | IXC);
+    CHECK("fcvt h0, d1", q0, 0, 0, 0x40f0000000000000, 0, 0x7c00, 0, 0);
+    CHECK("fmov x9, d1\n\t.inst 0x9ec20120", q0, 0, 0, UINT64_MAX, 0, 0x8000, 0, UFC);
+    CHECK(".inst 0x1ee90029\n\tfmov d0, x9", q0, 0, 0, 1, 0, 0, 0, 0);
+    __asm__ volatile("msr fpcr, %0" : : "r"(saved));
+
+    CHECK(".inst 0x1e660029", q0, 0, 0, 0, 0, 0, 0, -1); // FMOV W, D
+    CHECK(".inst 0x9e270120", q0, 0, 0, 0, 0, 0, 0, -1); // FMOV S, X
+    CHECK(".inst 0x1ea00029", q0, 0, 0, 0, 0, 0, 0, -1); // FCVTNS type 2
+    CHECK(".inst 0x1ed87c29", q0, 0, 0, 0, 0, 0, 0, -1); // FCVTZS W, H, #33
 }
 
 static void check_indexed_multiply(void) {
@@ -278,6 +334,7 @@ int main(void) {
     check_integer_accumulators();
     check_saturation_and_shifts();
     check_scalar_conversions();
+    check_half_conversions();
     check_indexed_multiply();
 
     CHECK("fcvtns s0, s1", q0, 0, ~0ULL, 0x40200000, 0, 2, 0, IXC);

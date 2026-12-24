@@ -40,6 +40,7 @@ enum simd_feature {
     SIMD_JSCVT = 16,
     SIMD_FCMA = 32,
     SIMD_FHM = 64,
+    SIMD_FP16 = 128,
 };
 struct simd_native_op {
     void (*gadget)(void);
@@ -51,6 +52,19 @@ struct simd_native_op {
 
 static inline struct simd_native_op simd_native_decode(uint32_t x) {
     const struct simd_native_op none = {0};
+    // FMOV, FABS and FNEG on raw half bits.
+    if ((x & 0xffe07c00) == 0x1ee04000 && ((x >> 15) & 63) <= 2) {
+        extern void gadget_simd_half_bits(void);
+        return (struct simd_native_op){gadget_simd_half_bits, (x >> 15) & 63, 0, false, SIMD_FP16};
+    }
+    // Scalar AdvSIMD SCVTF/UCVTF H, H with zero or 1..16 fractional bits.
+    bool fixed_half = (x & 0xdff0fc00) == 0x5f10e400;
+    if (fixed_half || (x & 0xdffffc00) == 0x5e79d800) {
+        extern void gadget_simd_int16_to_half(void);
+        unsigned fbits = fixed_half ? 32 - ((x >> 16) & 31) : 0;
+        unsigned slot = fbits | (((x >> 29) & 1) << 5);
+        return (struct simd_native_op){gadget_simd_int16_to_half, slot, 0, false, SIMD_FP16};
+    }
     // FRINT32Z/X and FRINT64Z/X. Slot bits: current rounding (X),
     // 64-bit range, double precision, scalar, full vector.
     if ((x & 0xffbe7c00) == 0x1e284000 || (x & 0x9fbfec00) == 0x0e21e800) {

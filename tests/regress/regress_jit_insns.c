@@ -139,6 +139,25 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("ccmp, ccmn", 1, 0, 0, "ccmn w1, #31, #10, nv")                                             \
     X("ccmp, ccmn", 1, 0, 0, "ccmn x1, x2, #5, nv")                                               \
     X("ccmp, ccmn", 1, 0, 0, "ccmn x1, #31, #10, nv")                                             \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x1ee00029")              /* fcvtns w9, h1 */            \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x9ee40029")              /* fcvtas x9, h1 */            \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x9ef8003f")              /* fcvtzs xzr, h1 */           \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x1ed88029")              /* fcvtzs w9, h1, #32 */       \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x9ed90029")              /* fcvtzu x9, h1, #64 */       \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x1ee20120")              /* scvtf h0, w9 */             \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x9ee30120")              /* ucvtf h0, x9 */             \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x9ec20120")              /* scvtf h0, x9, #64 */        \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x1ec2a120")              /* scvtf h0, w9, #24 */        \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x9ee60029")              /* fmov x9, h1 */              \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x1ee70120")              /* fmov h0, w9 */              \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x9ee703e0")              /* fmov h0, xzr */             \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x1ee04020")              /* fmov h0, h1 */              \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x1ee0c020")              /* fabs h0, h1 */              \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x1ee14020")              /* fneg h0, h1 */              \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x5e79d800")              /* scvtf h0, h0 */             \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x7e79d820")              /* ucvtf h0, h1 */             \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x5f10e420")              /* scvtf h0, h1, #16 */        \
+    X("FP16 conversions", 1, 0, 0, ".inst 0x7f1fe420")              /* ucvtf h0, h1, #1 */         \
     X("FHM, FMOV", 1, 0, 0, ".inst 0x0e22ec20")                     /* fmlal */                   \
     X("FHM, FMOV", 1, 0, 0, ".inst 0x2e22cc20")                     /* fmlal2 */                  \
     X("FHM, FMOV", 1, 0, 0, ".inst 0x4ea2ec20")                     /* fmlsl */                   \

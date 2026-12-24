@@ -11501,164 +11501,123 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * We store FP values in the cpu_state fp array.
  *
  * Code stream: [gadget addr][rd | rn<<8 | type<<16 | sf<<18]
- * type: 00=single (32-bit), 01=double (64-bit)
+ * type: 00=single, 01=double, 11=half
  * sf: 0=32-bit int (W reg), 1=64-bit int (X reg)
  */
 
-/*
- * UCVTF - Unsigned integer to floating-point
- * UCVTF Sd, Wn / UCVTF Dd, Xn
- */
-.gadget ucvtf_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rd (fp reg)
-    ubfx x10, x8, #8, #5    // rn (gpr)
-    ubfx x11, x8, #16, #2   // type (0=single, 1=double)
-    ubfx x12, x8, #18, #1   // sf (0=32-bit, 1=64-bit)
-
-    // Load integer value from GPR
+// Convert directly to the target precision. Passing a large X value
+// through double first can round it twice on the way to single.
+.irp op, scvtf,ucvtf
+.gadget \op\()_scalar
+    ldr x8, [_pc], #8
+    and x9, x8, #31
+    ubfx x10, x8, #8, #5
+    mov x11, #0             // no fractional bits
     add x13, _cpu, #CPU_x0
+    add x14, _cpu, #CPU_fp
+    mov x15, xzr
     cmp x10, #31
     b.eq 1f
-    ldr x14, [x13, x10, lsl #3]
-    b 2f
-1:  mov x14, #0             // XZR
-2:
-    // If sf=0, zero-extend to 32-bit
-    cbz x12, .Lucvtf_32bit_int
-    // 64-bit integer -> convert to float
-    b .Lucvtf_convert
-
-.Lucvtf_32bit_int:
-    and x14, x14, #0xffffffff
-
-.Lucvtf_convert:
-    // Convert unsigned integer to float
-    // We use the host's UCVTF instruction
-    ucvtf d0, x14           // convert to double first
-
-    // Store result to FP register
-    add x15, _cpu, #CPU_fp
-    lsl x16, x9, #4         // each V reg is 16 bytes
-    add x15, x15, x16
-
-    cbz x11, .Lucvtf_single
-    // type=1: double
-    str d0, [x15]
-    str xzr, [x15, #8]      // clear upper
+    ldr x15, [x13, x10, lsl #3]
+1:  tbnz x8, #17, .L\op\()_half
+    tbnz x8, #18, 3f
+    tbnz x8, #16, 2f
+    \op s0, w15
+    b 5f
+2:  \op d0, w15
+    b 5f
+3:  tbnz x8, #16, 4f
+    \op s0, x15
+    b 5f
+4:  \op d0, x15
+5:  str q0, [x14, x9, lsl #4]
     gret
+.endr
 
-.Lucvtf_single:
-    // type=0: single - convert double to single
-    fcvt s0, d0
-    str s0, [x15]
-    str xzr, [x15, #4]      // clear rest of 128-bit reg
-    str xzr, [x15, #8]
-    gret
-
-/*
- * SCVTF - Signed integer to floating-point
- */
-.gadget scvtf_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rd (fp reg)
-    ubfx x10, x8, #8, #5    // rn (gpr)
-    ubfx x11, x8, #16, #2   // type
-    ubfx x12, x8, #18, #1   // sf
-
-    add x13, _cpu, #CPU_x0
-    cmp x10, #31
+// Both integer and fixed-point forms use the same conversion to H.
+// x11 = fractional bits, x15 = input. Split off the sign before scaling.
+.Lscvtf_half:
+    tbnz x8, #18, .Lsigned_to_half
+    sxtw x15, w15
+.Lsigned_to_half:
+    and x10, x15, #0x8000000000000000
+    cmp x15, #0
+    cneg x15, x15, lt
+    b .Lint_to_half
+.Lucvtf_half:
+    mov x10, xzr
+    tbnz x8, #18, .Lint_to_half
+    mov w15, w15
+.Lint_to_half:
+    movi v0.2d, #0
+    cbz x15, .Lstore_half
+    // Keep conversion to D exact. Above 2^53, fold the low 11 bits
+    // into a sticky bit far below the half rounding bit.
+    lsr x12, x15, #53
+    cbz x12, 1f
+    tst x15, #0x7ff
+    bic x15, x15, #0x7ff
     b.eq 1f
-    ldr x14, [x13, x10, lsl #3]
-    b 2f
-1:  mov x14, #0
-2:
-    cbz x12, .Lscvtf_32bit_int
-    b .Lscvtf_convert
-
-.Lscvtf_32bit_int:
-    // Sign-extend 32-bit to 64-bit
-    sxtw x14, w14
-
-.Lscvtf_convert:
-    scvtf d0, x14
-
-    add x15, _cpu, #CPU_fp
-    lsl x16, x9, #4
-    add x15, x15, x16
-
-    cbz x11, .Lscvtf_single
-    str d0, [x15]
-    str xzr, [x15, #8]
+    orr x15, x15, #0x800
+1:  ucvtf d0, x15
+    fmov x15, d0
+    // Scaling by 2^-fbits stays normal in D even for 1 * 2^-64.
+    sub x15, x15, x11, lsl #52
+    // A host without FP16 may read FZ16 as zero.
+    ldr w12, [_cpu, #CPU_fpcr]
+    tbz x12, #19, 2f
+    lsr x16, x15, #52
+    cmp x16, #1009          // exponent -14
+    b.hs 2f
+    // FZ16 flushes tiny results before rounding, raising only UFC.
+    lsr x15, x10, #48
+    fmov s0, w15
+    mrs x16, fpsr
+    orr x16, x16, #8
+    msr fpsr, x16
+    b .Lstore_half
+2:  orr x15, x15, x10
+    fmov d0, x15
+    // Unlike FCVT H,D, integer conversions ignore FPCR.AHP.
+    tbz x12, #26, 3f
+    bic x16, x12, #(1 << 26)
+    msr fpcr, x16
+    fcvt h0, d0
+    msr fpcr, x12
+    b .Lstore_half
+3:  fcvt h0, d0
+.Lstore_half:
+    str q0, [x14, x9, lsl #4]
     gret
 
-.Lscvtf_single:
-    fcvt s0, d0
-    str s0, [x15]
-    str xzr, [x15, #4]
-    str xzr, [x15, #8]
-    gret
-
-// Macro for FCVT (FP->int) with different rounding modes
-// \name: gadget name suffix, \cvt_x_d: 64-bit convert insn, \cvt_w_d: 32-bit convert insn
-.macro make_fcvt_to_int name, cvt_x_d, cvt_w_d, cvt_x_s, cvt_w_s
-.gadget \name\()_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-    and x9, x8, #0x1f       // rd (gpr)
-    ubfx x10, x8, #8, #5    // rn (fp reg)
-    ubfx x11, x8, #16, #2   // type
-    ubfx x12, x8, #18, #1   // sf
+// W forms saturate to 32 bits and zero-extend the result. Even a
+// conversion to WZR/XZR must update the exception flags.
+.irp op, fcvtns,fcvtps,fcvtms,fcvtnu,fcvtpu,fcvtmu,fcvtas,fcvtau,fcvtzs,fcvtzu
+.gadget \op\()_scalar
+    ldr x8, [_pc], #8
+    and x9, x8, #31
+    ubfx x10, x8, #8, #5
     add x13, _cpu, #CPU_fp
-    lsl x14, x10, #4
-    add x13, x13, x14
-    cbz x12, .L\name\()_32
-    // 64-bit result
-    cbz x11, .L\name\()_x_s
-    ldr d0, [x13]
-    \cvt_x_d x14, d0
-    b .L\name\()_store
-.L\name\()_x_s:
-    ldr s0, [x13]
-    \cvt_x_s x14, s0
-    b .L\name\()_store
-.L\name\()_32:
-    // 32-bit result
-    cbz x11, .L\name\()_w_s
-    ldr d0, [x13]
-    \cvt_w_d w14, d0
-    b .L\name\()_store32
-.L\name\()_w_s:
-    ldr s0, [x13]
-    \cvt_w_s w14, s0
-.L\name\()_store32:
-    // Zero-extend 32-bit to 64-bit
-    mov w14, w14
-.L\name\()_store:
-    cmp x9, #31
-    b.eq .L\name\()_done
+    ldr q0, [x13, x10, lsl #4]
+    tbz x8, #17, 1f
+    adr x16, 1f
+    b .Lhalf_to_single
+1:  tbnz x8, #18, 3f
+    tbnz x8, #16, 2f
+    \op w14, s0
+    b 5f
+2:  \op w14, d0
+    b 5f
+3:  tbnz x8, #16, 4f
+    \op x14, s0
+    b 5f
+4:  \op x14, d0
+5:  cmp x9, #31
+    b.eq 6f
     add x15, _cpu, #CPU_x0
     str x14, [x15, x9, lsl #3]
-.L\name\()_done:
-    gret
-.endm
-
-make_fcvt_to_int fcvtns, fcvtns, fcvtns, fcvtns, fcvtns
-make_fcvt_to_int fcvtps, fcvtps, fcvtps, fcvtps, fcvtps
-make_fcvt_to_int fcvtms, fcvtms, fcvtms, fcvtms, fcvtms
-make_fcvt_to_int fcvtnu, fcvtnu, fcvtnu, fcvtnu, fcvtnu
-make_fcvt_to_int fcvtpu, fcvtpu, fcvtpu, fcvtpu, fcvtpu
-make_fcvt_to_int fcvtmu, fcvtmu, fcvtmu, fcvtmu, fcvtmu
-make_fcvt_to_int fcvtas, fcvtas, fcvtas, fcvtas, fcvtas
-make_fcvt_to_int fcvtau, fcvtau, fcvtau, fcvtau, fcvtau
-// Round toward zero. The W forms saturate to 32 bits and clear bits 63:32,
-// which converting to 64 bits and truncating did not.
-make_fcvt_to_int fcvtzs, fcvtzs, fcvtzs, fcvtzs, fcvtzs
-make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu
+6:  gret
+.endr
 
 /*
  * FCVTZS (SIMD scalar) - Floating-point to signed integer (result in SIMD register)
@@ -11863,59 +11822,18 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu
 
     and x9, x8, #0x1f       // rd (fp reg)
     ubfx x10, x8, #8, #5    // rn (gpr)
-    ubfx x11, x8, #16, #2   // type (0=single, 1=double)
-    ubfx x12, x8, #18, #1   // sf
-
-    // Load integer value from GPR
     add x13, _cpu, #CPU_x0
+    mov x14, xzr
     cmp x10, #31
     b.eq 1f
     ldr x14, [x13, x10, lsl #3]
-    b 2f
-1:  mov x14, #0
-2:
-
-#if 0 // DEBUG FMOV GPR->FP
-    stp x0, x1, [sp, #-96]!
-    stp x2, x3, [sp, #16]
-    stp x9, x10, [sp, #32]
-    stp x11, x14, [sp, #48]
-    str x30, [sp, #64]
-    stp _cpu, _pc, [sp, #72]
-
-    mov x0, #6          // op = FMOV_G2F
-    mov x1, x9          // rd (fp)
-    mov x2, x10         // rn (gpr)
-    mov x3, #0          // rm (unused)
-    mov x4, x14         // val1 (gpr value)
-    mov x5, x11         // val2 (type)
-    bl NAME(helper_debug_fp)
-
-    ldp x0, x1, [sp]
-    ldp x2, x3, [sp, #16]
-    ldp x9, x10, [sp, #32]
-    ldp x11, x14, [sp, #48]
-    ldr x30, [sp, #64]
-    ldp _cpu, _pc, [sp, #72]
-    add sp, sp, #96
-#endif
-
-    // Store to FP register as bits (no conversion)
-    add x15, _cpu, #CPU_fp
-    lsl x16, x9, #4
-    add x15, x15, x16
-
-    cbz x11, .Lfmov_g2f_single
-    // type=1: 64-bit (double)
-    str x14, [x15]
-    str xzr, [x15, #8]      // clear upper
-    gret
-
-.Lfmov_g2f_single:
-    // type=0: 32-bit (single)
-    str w14, [x15]
-    str xzr, [x15, #4]
-    str xzr, [x15, #8]
+1:  tbz x8, #17, 2f
+    uxth w14, w14
+2:  tbnz x8, #16, 3f
+    mov w14, w14
+3:  add x15, _cpu, #CPU_fp
+    add x15, x15, x9, lsl #4
+    stp x14, xzr, [x15]
     gret
 
 /*
@@ -11955,25 +11873,15 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu
 
     and x9, x8, #0x1f       // rd (gpr)
     ubfx x10, x8, #8, #5    // rn (fp reg)
-    ubfx x11, x8, #16, #2   // type
-    ubfx x12, x8, #18, #1   // sf
-
-    // Load from FP register
     add x13, _cpu, #CPU_fp
-    lsl x14, x10, #4
-    add x13, x13, x14
-
-    cbz x11, .Lfmov_f2g_single
-    // type=1: 64-bit
+    add x13, x13, x10, lsl #4
+    tbz x8, #17, 1f
+    ldrh w14, [x13]
+    b .Lfmov_f2g_store
+1:  tbz x8, #16, 2f
     ldr x14, [x13]
     b .Lfmov_f2g_store
-
-.Lfmov_f2g_single:
-    // type=0: 32-bit
-    ldr w14, [x13]
-    // zero-extend to 64-bit
-    and x14, x14, #0xffffffff
-
+2:  ldr w14, [x13]
 .Lfmov_f2g_store:
     cmp x9, #31
     b.eq .Lfmov_f2g_done    // XZR - discard
@@ -15860,6 +15768,29 @@ make_widening_accum umlsl, umlsl
     gret
 .endm
 
+// GCC can use SCVTF Hn,Hn for a sign-extended short. Reuse the
+// GPR path with the input extended to X and the same destination index.
+simd_inputs int16_to_half, 0, 0
+    mov x14, x13
+    tbnz x11, #5, 1f
+    smov x15, v1.h[0]
+    b .Lsigned_to_half
+1:  and x11, x11, #31
+    mov x10, xzr
+    umov w15, v1.h[0]
+    b .Lint_to_half
+
+// Scalar FMOV, FABS and FNEG preserve even signaling NaN payloads.
+simd_inputs half_bits, 0, 0
+    umov w9, v1.h[0]
+    cbz x11, 2f
+    tbnz x11, #1, 1f
+    and w9, w9, #0x7fff
+    b 2f
+1:  eor w9, w9, #0x8000
+2:  fmov s0, w9
+    simd_end
+
 // FCADD and FCMLA on baseline AdvSIMD. Each complex number occupies
 // two lanes, real first. Rotate Vm by swapping lanes and flipping signs
 // before the arithmetic, including for signed zeros and NaNs.
@@ -16051,6 +15982,14 @@ simd_inputs frintts, 0, 0
 1:  bit v6.16b, v3.16b, v5.16b
     orr \src\().16b, v6.16b, v4.16b
 .endm
+
+// Integer conversions also ignore AHP and honor FZ16. Widen exactly
+// before the existing S conversion and select its table with type 0.
+.Lhalf_to_single:
+    ldr w12, [_cpu, #CPU_fpcr]
+    fhm_widen v0
+    bic x8, x8, #(3 << 16)
+    br x16
 
 .macro simd_fhm name, op
     simd_accum_inputs \name, 8h, 1
@@ -16379,9 +16318,15 @@ simd_indexed sqdmlsl, s0, d0, 1
     cmp x10, #31
     b.eq 1f
     ldr x15, [x13, x10, lsl #3]
+1:  tbz x8, #17, 1f
+    b .L\op\()_half
 1:
 .else
     ldr q0, [x14, x10, lsl #4]
+    tbz x8, #17, 1f
+    adr x16, 1f
+    b .Lhalf_to_single
+1:
 .endif
     // End of the W/S, W/D, X/S or X/D table.
     tbnz x8, #18, 2f

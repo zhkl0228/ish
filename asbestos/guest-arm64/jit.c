@@ -1813,25 +1813,6 @@ static bool emit_fp(struct em *e, uint32_t x) {
         vdone(e, rd);
         return true;
     }
-    if ((x & 0x7F200000u) == 0x1E000000u && type <= 1) {                     // fixed-point to and from integer
-        unsigned rmode = (x >> 19) & 3, op = (x >> 16) & 7, scale = (x >> 10) & 63;
-        if (!(x & 0x80000000u) && scale < 32) return false;                   // a 32-bit one's fbits: 1..32
-        if (rmode == 3 && op <= 1) {                                          // fcvtzs / fcvtzu: to a register
-            int vn = vsrc(e, rn);
-            int hd = rd == 31 ? 31 : hdst(e, rd);
-            put(e, (x & ~0x3FFu) | ((uint32_t) vn << 5) | (uint32_t) hd);
-            if (rd != 31) writeback(e, rd);
-            return true;
-        }
-        if (rmode == 0 && (op == 2 || op == 3)) {                             // scvtf / ucvtf: from a register
-            int hn = rn == 31 ? 31 : hreg(e, rn);
-            int vd = vdst(e, rd);
-            put(e, (x & ~0x3FFu) | ((uint32_t) hn << 5) | (uint32_t) vd);
-            vdone(e, rd);
-            return true;
-        }
-        return false;
-    }
     if ((x & 0xFFFFFC00u) == 0x1E7E0000u) {                                // fjcvtzs wd, dn
         if (e->record || !(simd_features & SIMD_JSCVT)) return false;
         int vn = vsrc(e, rn);
@@ -1842,29 +1823,32 @@ static bool emit_fp(struct em *e, uint32_t x) {
         if (rd != 31) writeback(e, rd);
         return true;
     }
-    // FCVT from half is the only one-source operation with type 3.
-    bool one_source = (x & 0xFF207C00u) == 0x1E204000u;
-    if ((x & 0x7F000000u) != 0x1E000000u || (type > 1 && !one_source))
-        return false;
-    if ((x & 0x7F20FC00u) == 0x1E200000u) {                                   // conversion to and from integer
+    bool fixed = (x & 0x7F200000u) == 0x1E000000u;
+    if (fixed || (x & 0x7F20FC00u) == 0x1E200000u) {
+        if (type == 2 || (type == 3 && (e->record || !(simd_features & SIMD_FP16))))
+            return false;
         unsigned rmode = (x >> 19) & 3, op = (x >> 16) & 7;
-        if (op <= 1 || ((op == 4 || op == 5) && rmode == 0)) {                // fcvt[npmz]s/u, fcvtas/u: to a register
+        if (fixed && !(x & 0x80000000u) && !(x & (1u << 15))) return false; // W: fbits <= 32
+        bool half_move = !fixed && type == 3 && rmode == 0;
+        if ((op <= 1 && (!fixed || rmode == 3)) ||
+            (!fixed && rmode == 0 && (op == 4 || op == 5)) || (half_move && op == 6)) {
             int vn = vsrc(e, rn);
             int hd = rd == 31 ? 31 : hdst(e, rd);
             put(e, (x & ~0x3FFu) | ((uint32_t) vn << 5) | (uint32_t) hd);
             if (rd != 31) writeback(e, rd);
             return true;
         }
-        if ((op == 2 || op == 3) && rmode == 0) {                             // scvtf / ucvtf: from a register
+        if (((op == 2 || op == 3) && rmode == 0) || (half_move && op == 7)) {
             int hn = rn == 31 ? 31 : hreg(e, rn);
             int vd = vdst(e, rd);
             put(e, (x & ~0x3FFu) | ((uint32_t) hn << 5) | (uint32_t) vd);
             vdone(e, rd);
             return true;
         }
-        return false;   // fmov: emit_simd's, for the forms it has
+        return false;   // emit_simd handles S/D FMOV.
     }
-    if (x & 0x80000000u)
+    bool one_source = (x & 0xFF207C00u) == 0x1E204000u;
+    if ((x & 0xFF000000u) != 0x1E000000u || (type > 1 && !one_source))
         return false;
     bool rflags = false, wflags = false, src_m = true, dst = true;
     if ((x & 0xFF200C00u) == 0x1E200800u) {                                   // 2 source
@@ -6105,6 +6089,7 @@ static unsigned host_simd_features(void) {
         {"hw.optional.arm.FEAT_JSCVT", SIMD_JSCVT},
         {"hw.optional.arm.FEAT_FCMA", SIMD_FCMA},
         {"hw.optional.arm.FEAT_FHM", SIMD_FHM},
+        {"hw.optional.arm.FEAT_FP16", SIMD_FP16},
     };
     for (unsigned i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
         int enabled;
@@ -6118,6 +6103,10 @@ static unsigned host_simd_features(void) {
 #endif
 #ifdef HWCAP_ASIMDRDM
     if (getauxval(AT_HWCAP) & HWCAP_ASIMDRDM) features |= SIMD_RDM;
+#endif
+#if defined(HWCAP_FPHP) && defined(HWCAP_ASIMDHP)
+    unsigned long fp16 = HWCAP_FPHP | HWCAP_ASIMDHP;
+    if ((getauxval(AT_HWCAP) & fp16) == fp16) features |= SIMD_FP16;
 #endif
 #ifdef HWCAP_ASIMDFHM
     if (getauxval(AT_HWCAP) & HWCAP_ASIMDFHM) features |= SIMD_FHM;
