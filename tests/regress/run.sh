@@ -278,6 +278,19 @@ else
     fi
 
     echo
+    section "Vector fixed-point conversions and scalar FP comparisons"
+    if "$CC_GUEST" -static -O0 -Wall -o "$GUEST_ROOT/tmp/regress_simd_fixed_cmp" \
+            tests/regress/regress_simd_fixed_cmp.c; then
+        out=$("$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_simd_fixed_cmp 2>&1)
+        echo "$out"
+        echo "$out" | grep -Eq '^[0-9]+ passed, 0 failed$' || status=1
+        rm -f "$GUEST_ROOT/tmp/regress_simd_fixed_cmp"
+    else
+        echo "failed to build regress_simd_fixed_cmp" >&2
+        status=1
+    fi
+
+    echo
     section "kill() reaches a thread in sigwait"
     if "$CC_GUEST" -static -O1 -Wall -pthread -o "$GUEST_ROOT/tmp/regress_sigwait_kill" \
             tests/regress/regress_sigwait_kill.c; then

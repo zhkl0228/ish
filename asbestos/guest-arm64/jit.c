@@ -1662,6 +1662,13 @@ static bool emit_simd_more(struct em *e, uint32_t x) {
         if (!ok) return false;
         m = true;
         d_in = op == 0x19;                                                     // fmla, fmls
+    } else if ((x & 0xDF20FC00u) == 0x5E20E400u) {                            // scalar fcmeq, fcmge, fcmgt
+        if (!(x & (1u << 29)) && (x & (1u << 23))) return false;
+        m = true;
+    } else if ((x & 0x9F80FC00u) == 0x0F00E400u || (x & 0x9F80FC00u) == 0x0F00FC00u) {
+        // Vector fixed-point scvtf/ucvtf and fcvtzs/fcvtzu: .2s, .4s or .2d.
+        unsigned immh = (x >> 19) & 15;
+        if (immh < 4 || (immh >= 8 && !(x & (1u << 30)))) return false;
     } else if ((x & 0x9F000400u) == 0x0F000000u) {                            // vector x indexed element
         // S and D elements (Rm is M:Rm, any register): mul, mla, mls,
         // [su]mull, [su]mlal, [su]mlsl (S); fmul, fmla, fmls (S, D)

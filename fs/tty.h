@@ -169,7 +169,9 @@ struct tty {
 
 // if blocking, may return _EINTR, otherwise, may return _EAGAIN
 ssize_t tty_input(struct tty *tty, const char *input, size_t len, bool blocking);
-void tty_set_winsize(struct tty *tty, struct winsize_ winsize);
+// Caller holds tty->lock. Send SIGWINCH to the returned group, if nonzero,
+// only after dropping all tty locks: tty_open takes pids_lock before tty->lock.
+pid_t_ tty_set_winsize_locked(struct tty *tty, struct winsize_ winsize);
 void tty_hangup(struct tty *tty);
 
 // public for the benefit of ptys

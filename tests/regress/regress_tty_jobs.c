@@ -138,6 +138,51 @@ static void orphan_read(void) {
     _exit(0);
 }
 
+static volatile sig_atomic_t resized;
+
+static void on_winch(int sig) {
+    (void) sig;
+    resized = 1;
+}
+
+// tty_open takes pids_lock then the slave lock. Sending SIGWINCH while
+// holding the slave lock used to deadlock with a concurrent /dev/tty open.
+static void check_resize(int master) {
+    struct winsize size = {.ws_row = 24, .ws_col = 80}, got;
+    signal(SIGWINCH, on_winch);
+    check("master resize notifies the foreground group",
+          ioctl(master, TIOCSWINSZ, &size) == 0 && resized &&
+          ioctl(tty, TIOCGWINSZ, &got) == 0 && got.ws_row == 24 && got.ws_col == 80,
+          "missing SIGWINCH or wrong slave size");
+    resized = 0;
+    size.ws_row++;
+    check("slave resize notifies the foreground group",
+          ioctl(tty, TIOCSWINSZ, &size) == 0 && resized &&
+          ioctl(master, TIOCGWINSZ, &got) == 0 && got.ws_row == 25,
+          "missing SIGWINCH or wrong master size");
+
+    signal(SIGWINCH, SIG_IGN);
+    pid_t child = fork();
+    if (child == 0) {
+        for (int i = 0; i < 512; i++) {
+            int fd = open("/dev/tty", O_RDWR);
+            if (fd < 0 || close(fd) < 0)
+                _exit(1);
+        }
+        _exit(0);
+    }
+    int ok = child > 0;
+    for (int i = 0; ok && i < 2048; i++) {
+        size.ws_col = 80 + i % 3;
+        ok = ioctl(i % 2 ? tty : master, TIOCSWINSZ, &size) == 0;
+    }
+    int status;
+    check("concurrent terminal open and resize",
+          child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+          WEXITSTATUS(status) == 0 && ok, "open, close or resize failed");
+    signal(SIGWINCH, SIG_DFL);
+}
+
 int main(void) {
     char detail[160];
     // a session of its own: init (run.sh) leads one already
@@ -157,6 +202,8 @@ int main(void) {
     ioctl(tty, TIOCSCTTY, 0);
     tcsetpgrp(tty, getpgrp());
     signal(SIGTTOU, SIG_IGN); // this foreground process sets TOSTOP below
+
+    check_resize(master);
 
     // 1. A background read stops the reader's whole group.
     pipe(sibling_pipe);

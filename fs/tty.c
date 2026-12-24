@@ -791,7 +791,7 @@ error_no_ctrl_tty:
 
 // These ioctls are separated out because they have to operate on the slave
 // side of a pseudoterminal pair even if the master is specified
-static int tty_mode_ioctl(struct tty *in_tty, int cmd, void *arg) {
+static int tty_mode_ioctl(struct tty *in_tty, int cmd, void *arg, pid_t_ *winch_group) {
     int err = 0;
     struct tty *tty = in_tty;
     if (in_tty->driver == &pty_master) {
@@ -818,7 +818,7 @@ static int tty_mode_ioctl(struct tty *in_tty, int cmd, void *arg) {
             tty->winsize_reads++;
             break;
         case TIOCSWINSZ_:
-            tty_set_winsize(tty, *(struct winsize_ *) arg);
+            *winch_group = tty_set_winsize_locked(tty, *(struct winsize_ *) arg);
             break;
 
         default:
@@ -834,6 +834,7 @@ static int tty_mode_ioctl(struct tty *in_tty, int cmd, void *arg) {
 static int tty_ioctl(struct fd *fd, int cmd, void *arg) {
     int err = 0;
     struct tty *tty = fd->tty;
+    pid_t_ winch_group = 0;
     // changing the terminal from the background (Linux: set_termios,
     // tiocspgrp, TCFLSH)
     if (cmd == TCSETS_ || cmd == TCSETSW_ || cmd == TCSETSF_ || cmd == TIOCSPGRP_ || cmd == TCFLSH_ ||
@@ -935,19 +936,21 @@ static int tty_ioctl(struct fd *fd, int cmd, void *arg) {
             break;
 
         default:
-            err = tty_mode_ioctl(tty, cmd, arg);
+            err = tty_mode_ioctl(tty, cmd, arg, &winch_group);
             if (err == _ENOTTY && tty->driver->ops->ioctl)
                 err = tty->driver->ops->ioctl(tty, cmd, arg);
     }
 
     unlock(&tty->lock);
+    // A PTY master ioctl held both ends. Neither may be held across pids_lock.
+    if (winch_group != 0)
+        send_group_signal(winch_group, SIGWINCH_, SIGINFO_NIL);
     return err;
 }
 
-void tty_set_winsize(struct tty *tty, struct winsize_ winsize) {
+pid_t_ tty_set_winsize_locked(struct tty *tty, struct winsize_ winsize) {
     tty->winsize = winsize;
-    if (tty->fg_group != 0)
-        send_group_signal(tty->fg_group, SIGWINCH_, SIGINFO_NIL);
+    return tty->fg_group;
 }
 
 void tty_hangup(struct tty *tty) {

@@ -323,11 +323,15 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     struct tty *tty = [self retainTty];
     if (!tty)
         return;
+    pid_t_ winchGroup = 0;
     lock(&tty->lock);
     struct winsize_ was = tty->winsize;
     if (memcmp(&was, &size, sizeof(size)) != 0)
-        tty_set_winsize(tty, size);
+        winchGroup = tty_set_winsize_locked(tty, size);
     unlock(&tty->lock);
+    // tty_open holds pids_lock while waiting for tty->lock.
+    if (winchGroup != 0)
+        send_group_signal(winchGroup, SIGWINCH_, SIGINFO_NIL);
     [self releaseTty:tty];
     if (view.window != nil && !view.window.hidden &&
             UIApplication.sharedApplication.applicationState != UIApplicationStateBackground) {

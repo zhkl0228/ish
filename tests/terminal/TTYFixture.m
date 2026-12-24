@@ -48,8 +48,9 @@ void tty_release(struct tty *tty) {
     }
 }
 
-void tty_set_winsize(struct tty *tty, struct winsize_ size) {
+pid_t_ tty_set_winsize_locked(struct tty *tty, struct winsize_ size) {
     tty->winsize = size;
+    return tty->fg_group;
 }
 
 void tty_hangup(struct tty *tty) {

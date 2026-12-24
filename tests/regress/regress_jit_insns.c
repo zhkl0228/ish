@@ -256,6 +256,11 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("fixed point", 1, 0, 0, "fcvtzu w10, s3, #3")                                               \
     X("fixed point", 1, 0, 0, "scvtf d4, x10, #64")                                               \
     X("fixed point", 1, 0, 0, "fcvtzs w11, d5, #32")                                              \
+    X("fixed point", 1, 0, 0, "fcvtzs v0.4s, v0.4s, #13")                                          \
+    X("fixed point", 1, 0, 0, "fcvtzu v1.2s, v2.2s, #32")                                          \
+    X("fixed point", 1, 0, 0, "scvtf v3.2s, v3.2s, #16")                                           \
+    X("fixed point", 1, 0, 0, "ucvtf v4.2d, v5.2d, #64")                                           \
+    X("fixed point", 1, 0, 0, "fcvtzs v6.2d, v7.2d, #1")                                           \
     X("ldr literal", 1, 0, 0, "ldr w9, . + 8")                                                    \
     X("ldr literal", 1, 0, 0, "ldr x10, . - 8")                                                   \
     X("ldr literal", 1, 0, 0, "ldrsw x11, . + 12")                                                \
@@ -285,6 +290,9 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("SIMD floating point", 1, 0, 0, "fabd v7.2d, v0.2d, v1.2d")                                 \
     X("SIMD floating point", 1, 0, 0, "fmaxp v2.2d, v3.2d, v4.2d")                                \
     X("SIMD floating point", 1, 0, 0, "fminp v5.2s, v6.2s, v7.2s")                                \
+    X("SIMD floating point", 1, 0, 0, "fcmeq s0, s1, s0")                                          \
+    X("SIMD floating point", 1, 0, 0, "fcmge d2, d2, d3")                                          \
+    X("SIMD floating point", 1, 0, 0, "fcmgt s4, s5, s6")                                          \
     X("SIMD floating point", 1, 0, 0, "fcmeq v0.2d, v1.2d, v2.2d")                                \
     X("SIMD floating point", 1, 0, 0, "fcmge v3.4s, v4.4s, v5.4s")                                \
     X("SIMD floating point", 1, 0, 0, "fcmgt v6.2d, v7.2d, v0.2d")                                \

@@ -375,7 +375,10 @@ extern void gadget_cmeq_scalar_i64(void);     // CMEQ Dd, Dn, Dm (scalar compare
 extern void gadget_sri_imm_vec(void);      // SRI Vd, Vn, #imm (shift right and insert)
 extern void gadget_sli_imm_vec(void);      // SLI Vd, Vn, #imm (shift left and insert)
 extern void gadget_sat_shl_imm(void);      // SQSHL/UQSHL/SQSHLU #imm (vector and scalar)
-extern void gadget_cvtf_fixpt_vec(void);   // SCVTF/UCVTF Vd, Vn, #fbits (vector, fixed-point)
+extern void gadget_scvtf_fixpt_vec(void);
+extern void gadget_ucvtf_fixpt_vec(void);
+extern void gadget_fcvtzs_fixpt_vec(void);
+extern void gadget_fcvtzu_fixpt_vec(void);
 extern void gadget_cmhi_vec(void);         // CMHI Vd, Vn, Vm (unsigned compare greater)
 extern void gadget_cmhs_vec(void);         // CMHS Vd, Vn, Vm (unsigned compare greater or equal)
 extern void gadget_cmeq_vec(void);         // CMEQ Vd, Vn, Vm (compare equal)
@@ -621,6 +624,9 @@ extern void gadget_fmaxnm_scalar(void);   // FMAXNM Sn, Sm, Sd / Dn, Dm, Dd
 extern void gadget_fminnm_scalar(void);   // FMINNM Sn, Sm, Sd / Dn, Dm, Dd
 extern void gadget_fnmul_scalar(void);     // FNMUL Sn, Sm, Sd / Dn, Dm, Dd
 extern void gadget_fabd_scalar(void);      // FABD Sn, Sm, Sd / Dn, Dm, Dd (scalar)
+extern void gadget_fcmeq_scalar(void);
+extern void gadget_fcmge_scalar(void);
+extern void gadget_fcmgt_scalar(void);
 extern void gadget_faddp_scalar(void);     // FADDP Sd, Vn.2S / Dd, Vn.2D (scalar pairwise add)
 extern void gadget_fmaxp_scalar(void);    // FMAXP Sd, Vn.2S / Dd, Vn.2D (scalar pairwise max)
 extern void gadget_fminp_scalar(void);    // FMINP Sd, Vn.2S / Dd, Vn.2D (scalar pairwise min)
@@ -4688,11 +4694,12 @@ static int gen_simd_fp(struct gen_state *state, uint32_t insn) {
         }
     }
 
-    // SCVTF/UCVTF (vector, fixed-point): 0 Q U 011110 immh immb 11100 1 Rn Rd
+    // Vector fixed-point conversion: 0 Q U 011110 immh immb 111xx 1 Rn Rd
+    // xx=00: SCVTF/UCVTF; xx=11: FCVTZS/FCVTZU (Codex uses #13).
     // immh=01xx: S, 1xxx: D (Q=1); fbits = 2 * element bits - immh:immb.
     // immh=001x is the half-precision form (FEAT_FP16, which we do not
     // advertise) and 0001 is reserved; immh=0 is AdvSIMD modified immediate.
-    if ((insn & 0x9f80fc00) == 0x0f00e400) {
+    if ((insn & 0x9f80fc00) == 0x0f00e400 || (insn & 0x9f80fc00) == 0x0f00fc00) {
         uint32_t immh = (insn >> 19) & 0xf;
         if (immh != 0) {
             uint32_t Q = (insn >> 30) & 1;
@@ -4704,11 +4711,11 @@ static int gen_simd_fp(struct gen_state *state, uint32_t insn) {
                 gen_interrupt(state, INT_UNDEFINED);
                 return 0;
             }
-            uint32_t esize = (immh & 0x8) ? 3 : 2;
-            uint32_t fbits = (16u << esize) - immhb;
-            gen(state, (unsigned long) gadget_cvtf_fixpt_vec);
-            gen(state, rd | (rn << 8) | ((uint64_t) fbits << 16) | ((uint64_t) esize << 24) |
-                       ((uint64_t) Q << 28) | ((uint64_t) U << 32));
+            void *gadget = (insn & (1u << 12))
+                    ? (U ? gadget_fcvtzu_fixpt_vec : gadget_fcvtzs_fixpt_vec)
+                    : (U ? gadget_ucvtf_fixpt_vec : gadget_scvtf_fixpt_vec);
+            gen(state, (unsigned long) gadget);
+            gen(state, rd | (rn << 8) | ((immhb - 32) << 16) | (Q << 24));
             return 1;
         }
     }
@@ -6784,12 +6791,16 @@ skip_three_different:
             return 1;
         }
 
-        // FABD (scalar): U=1, bit23=1, opcode=11010 (0x1A)
-        // Floating-point absolute difference: Vd = |Vn - Vm|
-        // bit22 = 0: single, bit22 = 1: double
-        if (U == 1 && (sz & 2) && opcode == 0x1a) {
-            uint32_t type = sz & 1; // bit 22: 0=single, 1=double
-            gen(state, (unsigned long) gadget_fabd_scalar);
+        // FP scalar three-same: bit 23 selects the operation, bit 22 the precision.
+        if (opcode == 0x1a && U && (sz & 2))
+            gadget = gadget_fabd_scalar;
+        if (opcode == 0x1c) {
+            if (U) gadget = (sz & 2) ? gadget_fcmgt_scalar : gadget_fcmge_scalar;
+            else if (!(sz & 2)) gadget = gadget_fcmeq_scalar;
+        }
+        if (gadget) {
+            uint32_t type = sz & 1;
+            gen(state, (unsigned long) gadget);
             gen(state, Rd | (Rn << 8) | (Rm << 16) | (type << 24));
             return 1;
         }

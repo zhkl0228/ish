@@ -13424,6 +13424,9 @@ make_fp2_scalar fmaxnm, fmaxnm, fmaxnm
 make_fp2_scalar fminnm, fminnm, fminnm
 make_fp2_scalar fnmul, fnmul, fnmul
 make_fp2_scalar fabd, fabd, fabd
+make_fp2_scalar fcmeq, fcmeq, fcmeq
+make_fp2_scalar fcmge, fcmge, fcmge
+make_fp2_scalar fcmgt, fcmgt, fcmgt
 
 /*
  * FADDP (scalar) - Floating-point Add Pair of elements
@@ -16147,27 +16150,50 @@ make_widening_accum umlsl, umlsl
     gret
 
 /*
- * SCVTF/UCVTF (vector, fixed-point)
- * Code stream: [gadget addr][rd | rn<<8 | fbits<<16 | esize<<24 | Q<<28 | U<<32]
- * See cvtf_fixpt_vec_helper.
+ * Vector fixed-point conversions. Use the host instructions for rounding,
+ * saturation and FPSR, including when the input is a NaN or infinity.
+ * Code stream: [gadget addr][rd | rn<<8 | (immh:immb - 32)<<16 | Q<<24]
+ * The validated index selects an 8-byte pair: S #32..1 then D #64..1.
  */
-.gadget cvtf_fixpt_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rd
-    ubfx x10, x8, #8, #5    // rn
+.macro make_fixpt_vec name
+.gadget \name\()_fixpt_vec
+    ldr x8, [_pc], #8
+    and x9, x8, #0x1f
+    ubfx x10, x8, #8, #5
+    ubfx x11, x8, #16, #7
     add x13, _cpu, #CPU_fp
-    add x14, x13, x9, lsl #4    // &Vd
-    add x15, x13, x10, lsl #4   // &Vn
+    add x14, x13, x9, lsl #4
+    add x15, x13, x10, lsl #4
 
-    save_c
-    mov x0, x14
-    mov x1, x15
-    ubfx x2, x8, #32, #1    // U
-    ubfx x3, x8, #16, #8    // fbits
-    ubfx x4, x8, #24, #4    // esize
-    ubfx x5, x8, #28, #1    // Q
-    bl NAME(cvtf_fixpt_vec_helper)
-    restore_c
+    // For .2s, zero the unused inputs so they cannot raise exceptions.
+    tbnz x8, #24, 1f
+    ldr d0, [x15]
+    b 2f
+1:
+    ldr q0, [x15]
+2:
+    adr x12, 3f
+    add x12, x12, x11, lsl #3
+    br x12
+3:
+    .set .Lfbits, 32
+    .rept 32
+    \name v0.4s, v0.4s, #.Lfbits
+    b 4f
+    .set .Lfbits, .Lfbits - 1
+    .endr
+    .set .Lfbits, 64
+    .rept 64
+    \name v0.2d, v0.2d, #.Lfbits
+    b 4f
+    .set .Lfbits, .Lfbits - 1
+    .endr
+4:
+    str q0, [x14]
     gret
+.endm
+
+make_fixpt_vec scvtf
+make_fixpt_vec ucvtf
+make_fixpt_vec fcvtzs
+make_fixpt_vec fcvtzu

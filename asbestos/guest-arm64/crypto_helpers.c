@@ -6,7 +6,6 @@
  */
 
 #include <stdint.h>
-#include <math.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1159,36 +1158,6 @@ void sat_shl_imm_helper(uint8_t *rd, uint8_t *rn, int op, int shift, int esize, 
         memcpy(out + i * (bits / 8), &res, bits / 8);
     }
     // out starts zeroed, so this also clears what a Q=0 or scalar write must.
-    memcpy(rd, out, 16);
-}
-
-/*
- * SCVTF/UCVTF (vector, fixed-point): integer elements to FP, divided by
- * 2^fbits. U: 0 = signed, 1 = unsigned. esize: 2 = S (float), 3 = D (double).
- * Converting rounds once; the power-of-two division is exact here (the
- * smallest non-zero result, 2^-64, is a normal number), so this equals the
- * single correctly rounded fixed-point conversion. Q=0 clears bits 127:64.
- */
-void cvtf_fixpt_vec_helper(uint8_t *rd, uint8_t *rn, int U, int fbits, int esize, int Q) {
-    uint8_t out[16] = {0};
-    if (esize == 2) {
-        int count = Q ? 4 : 2;
-        for (int i = 0; i < count; i++) {
-            uint32_t raw;
-            memcpy(&raw, rn + i * 4, 4);
-            float f = U ? (float) raw : (float) (int32_t) raw;
-            f = ldexpf(f, -fbits);
-            memcpy(out + i * 4, &f, 4);
-        }
-    } else {
-        for (int i = 0; i < 2; i++) {
-            uint64_t raw;
-            memcpy(&raw, rn + i * 8, 8);
-            double d = U ? (double) raw : (double) (int64_t) raw;
-            d = ldexp(d, -fbits);
-            memcpy(out + i * 8, &d, 8);
-        }
-    }
     memcpy(rd, out, 16);
 }
 
