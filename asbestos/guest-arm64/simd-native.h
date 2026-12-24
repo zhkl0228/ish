@@ -22,6 +22,8 @@ enum simd_feature {
     SIMD_DOTPROD = 1,
     SIMD_I8MM = 2,
     SIMD_RDM = 4,
+    SIMD_FRINTTS = 8,
+    SIMD_JSCVT = 16,
 };
 struct simd_native_op {
     void (*gadget)(void);
@@ -33,6 +35,21 @@ struct simd_native_op {
 
 static inline struct simd_native_op simd_native_decode(uint32_t x) {
     const struct simd_native_op none = {0};
+    // FRINT32Z/X and FRINT64Z/X. Slot bits: current rounding (X),
+    // 64-bit range, double precision, scalar, full vector.
+    if ((x & 0xffbe7c00) == 0x1e284000 || (x & 0x9fbfec00) == 0x0e21e800) {
+        extern void gadget_simd_frintts(void);
+        unsigned d = (x >> 22) & 1, q = (x >> 30) & 1;
+        unsigned slot;
+        if (x & (1u << 28)) {
+            slot = 8 | ((x >> 15) & 3);
+        } else {
+            if (d && !q) return none;
+            slot = (q << 4) | ((x >> 11) & 2) | ((x >> 29) & 1);
+        }
+        return (struct simd_native_op){gadget_simd_frintts, slot | (d << 2), 0, false, SIMD_FRINTTS};
+    }
+
     // AdvSIMD vector (0 Q U 0111x) or scalar (0 1 U 1111x).
     if ((x & 0x8e000000) != 0x0e000000 || (x & 0x50000000) == 0x10000000)
         return none;

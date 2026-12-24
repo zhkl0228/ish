@@ -3930,6 +3930,14 @@ static int gen_simd_fp(struct gen_state *state, uint32_t insn) {
         return 1;
     }
 
+    // FJCVTZS Wd, Dn converts modulo 2^32 and sets NZCV even for WZR.
+    if ((insn & 0xfffffc00) == 0x1e7e0000) {
+        extern void gadget_fjcvtzs(void);
+        gen(state, (unsigned long) gadget_fjcvtzs);
+        gen(state, insn & 0x3ff);
+        return 1;
+    }
+
     // FMOV (immediate) - scalar floating-point immediate
     // Pattern: 0b00011110 0/1 1 0 imm8 10000 Rd
     // Mask 0xffa07fe0 ignores imm8 (bits 20-13), Rd (bits 4-0), and type (bit 22)

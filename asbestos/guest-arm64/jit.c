@@ -1747,10 +1747,9 @@ static bool emit_simd_more(struct em *e, uint32_t x) {
 // is the host's while guest code runs (fiber_enter) and its FPSR collects in
 // the host's (cpu_step_to_interrupt), as for the gadgets, which run the
 // host's own instruction too: the same instruction here, on the guest's
-// registers loaded into v16..v19, gives their result and their flags. Half
-// precision, FRINT32/64 and what is unallocated are left to the gadgets (an
-// unallocated encoding run here would be the host's SIGILL). Returns false
-// for anything not handled.
+// registers loaded into v16..v19, gives their result and their flags.
+// emit_simd_more handles FRINT32/64. Never emit unallocated encodings:
+// those would raise SIGILL on the host.
 static bool emit_fp(struct em *e, uint32_t x) {
     int rd = x & 31, rn = (x >> 5) & 31, rm = (x >> 16) & 31;
     unsigned type = (x >> 22) & 3;
@@ -1819,6 +1818,16 @@ static bool emit_fp(struct em *e, uint32_t x) {
             return true;
         }
         return false;
+    }
+    if ((x & 0xFFFFFC00u) == 0x1E7E0000u) {                                // fjcvtzs wd, dn
+        if (e->record || !(simd_features & SIMD_JSCVT)) return false;
+        int vn = vsrc(e, rn);
+        int hd = rd == 31 ? 31 : hdst(e, rd);
+        put(e, (x & ~0x3FFu) | ((uint32_t) vn << 5) | (uint32_t) hd);
+        store_flags(e);
+        e->hflags = true;
+        if (rd != 31) writeback(e, rd);
+        return true;
     }
     // FCVT from half is the only one-source operation with type 3.
     bool one_source = (x & 0xFF207C00u) == 0x1E204000u;
@@ -6032,6 +6041,8 @@ static unsigned host_simd_features(void) {
         {"hw.optional.arm.FEAT_DotProd", SIMD_DOTPROD},
         {"hw.optional.arm.FEAT_I8MM", SIMD_I8MM},
         {"hw.optional.arm.FEAT_RDM", SIMD_RDM},
+        {"hw.optional.arm.FEAT_FRINTTS", SIMD_FRINTTS},
+        {"hw.optional.arm.FEAT_JSCVT", SIMD_JSCVT},
     };
     for (unsigned i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
         int enabled;
@@ -6045,6 +6056,12 @@ static unsigned host_simd_features(void) {
 #endif
 #ifdef HWCAP_ASIMDRDM
     if (getauxval(AT_HWCAP) & HWCAP_ASIMDRDM) features |= SIMD_RDM;
+#endif
+#ifdef HWCAP_JSCVT
+    if (getauxval(AT_HWCAP) & HWCAP_JSCVT) features |= SIMD_JSCVT;
+#endif
+#ifdef HWCAP2_FRINT
+    if (getauxval(AT_HWCAP2) & HWCAP2_FRINT) features |= SIMD_FRINTTS;
 #endif
 #ifdef HWCAP2_I8MM
     if (getauxval(AT_HWCAP2) & HWCAP2_I8MM) features |= SIMD_I8MM;

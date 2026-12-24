@@ -154,11 +154,74 @@ static void check_integer_accumulators(void) {
     CHECK(".inst 0x7fc1d020", q0, 0, 0, 0, 0, 0, 0, -1); // indexed RDM with D elements
 }
 
+static void check_frintts(void) {
+    // 2147483647.5 fits after truncation, but not after rounding to nearest.
+    CHECK(".inst 0x1e684020", q0, ~0ULL, ~0ULL, 0x41dfffffffe00000, ~0ULL,
+          0x41dfffffffc00000, 0, IXC); // frint32z d0, d1
+    CHECK(".inst 0x1e68c020", q0, ~0ULL, ~0ULL, 0x41dfffffffe00000, ~0ULL,
+          0xc1e0000000000000, 0, IOC); // frint32x d0, d1
+    CHECK(".inst 0x1e694020", q0, ~0ULL, ~0ULL, 0xbfe0000000000000, ~0ULL,
+          0x8000000000000000, 0, IXC); // frint64z d0, d1
+    CHECK(".inst 0x1e69c020", q0, ~0ULL, ~0ULL, 0x43e0000000000000, ~0ULL,
+          0xc3e0000000000000, 0, IOC); // frint64x d0, d1
+    CHECK(".inst 0x1e284000", q0, 0x7f8000013f800000, ~0ULL, 0, 0,
+          0x3f800000, 0, 0); // frint32z s0, s0
+    CHECK(".inst 0x0e21e820", q0, ~0ULL, ~0ULL, 0x7fc000003fc00000, ~0ULL,
+          0xcf0000003f800000, 0, IOC | IXC); // frint32z v0.2s, v1.2s
+    CHECK(".inst 0x6e61f820", q0, 0, 0, 0xc3e0000000000000, 0x3ff8000000000000,
+          0xc3e0000000000000, 0x4000000000000000, IXC); // frint64x v0.2d, v1.2d
+    CHECK(".inst 0x0e61e820", q0, 0, 0, 0, 0, 0, 0, -1); // reserved .1d
+}
+
+static void check_fjcvtzs(void) {
+    static const struct {
+        uint64_t input;
+        uint32_t result, nzcv, fpsr;
+    } cases[] = {
+        {0, 0, 4, 0},
+        {0x8000000000000000, 0, 0, 0}, // negative zero
+        {0x3ff8000000000000, 1, 0, IXC},
+        {0xc1e0000000000000, 0x80000000, 4, 0},
+        {0xc1e0000000200000, 0x7fffffff, 0, IOC},
+        {0x41f0000000100000, 1, 0, IOC},
+        {0x43dfffffffffffff, 0xfffffc00, 0, IOC},
+        {0x7ff0000000000000, 0, 0, IOC},
+        {0x7ff8000000000000, 0, 0, IOC},
+    };
+    if (sigsetjmp(env, 1)) {
+        printf("FAIL fjcvtzs: SIGILL\n");
+        failed++;
+        return;
+    }
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint64_t result, nzcv, fpsr;
+        __asm__ volatile("fmov d1, %3\n\t"
+                         "msr fpsr, %4\n\t"
+                         ".inst 0x1e7e0025\n\t" // fjcvtzs w5, d1
+                         "mrs %0, nzcv\n\t"
+                         "mrs %1, fpsr\n\t"
+                         "mov %2, x5"
+                         : "=r"(nzcv), "=r"(fpsr), "=r"(result)
+                         : "r"(cases[i].input), "r"((uint64_t)QC)
+                         : "x5", "v1", "cc");
+        if (result == cases[i].result && nzcv == (cases[i].nzcv << 28) &&
+            fpsr == (QC | cases[i].fpsr)) {
+            passed++;
+        } else {
+            printf("FAIL fjcvtzs case %u: x5=%llx NZCV=%llx FPSR=%llx\n", i,
+                   (unsigned long long)result, (unsigned long long)nzcv, (unsigned long long)fpsr);
+            failed++;
+        }
+    }
+}
+
 int main(void) {
     struct sigaction sa = {.sa_handler = on_ill};
     sigemptyset(&sa.sa_mask);
     sigaction(SIGILL, &sa, NULL);
 
+    check_frintts();
+    check_fjcvtzs();
     check_integer_accumulators();
     check_saturation_and_shifts();
     check_scalar_conversions();

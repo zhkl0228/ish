@@ -125,7 +125,7 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
 // The instructions under test: group, the instructions (1 or 2), and the
 // registers holding an address into the memory (0: none): p at its set's
 // offset, p2 at 8 bytes past it. q0..q7 are the only V registers compared.
-// Use raw RCpc, DotProd, I8MM and RDM encodings so the test still assembles for the baseline target.
+// Use raw encodings for optional extensions so the test still assembles for the baseline target.
 #define INSNS(X)                                                                                  \
     X("ldapr", 1, 2, 0, ".inst 0xf8bfc049")                                                       \
     X("ldapr", 1, 2, 0, ".inst 0xb8bfc04a")                                                       \
@@ -139,6 +139,13 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("ccmp, ccmn", 1, 0, 0, "ccmn w1, #31, #10, nv")                                             \
     X("ccmp, ccmn", 1, 0, 0, "ccmn x1, x2, #5, nv")                                               \
     X("ccmp, ccmn", 1, 0, 0, "ccmn x1, #31, #10, nv")                                             \
+    X("FRINTTS, FJCVTZS", 1, 0, 0, ".inst 0x1e284020")              /* frint32z */                \
+    X("FRINTTS, FJCVTZS", 1, 0, 0, ".inst 0x1e68c020")              /* frint32x */                \
+    X("FRINTTS, FJCVTZS", 1, 0, 0, ".inst 0x0e21f820")              /* frint64z */                \
+    X("FRINTTS, FJCVTZS", 1, 0, 0, ".inst 0x6e61f820")              /* frint64x */                \
+    X("FRINTTS, FJCVTZS", 1, 0, 0, ".inst 0x6e21e800")              /* frint32x */                \
+    X("FRINTTS, FJCVTZS", 1, 0, 0, ".inst 0x1e7e003f")              /* fjcvtzs wzr */             \
+    X("FRINTTS, FJCVTZS", 2, 0, 0, ".inst 0x1e7e0025\n cset w11, eq")/* fjcvtzs */                \
     X("DotProd, I8MM", 1, 0, 0, ".inst 0x4fa2e820")                  /* sdot */                   \
     X("DotProd, I8MM", 1, 0, 0, ".inst 0x2e819400")                  /* udot */                   \
     X("DotProd, I8MM", 1, 0, 0, ".inst 0x0f83f824")                  /* usdot */                  \

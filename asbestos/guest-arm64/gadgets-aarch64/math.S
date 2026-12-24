@@ -15810,6 +15810,104 @@ make_widening_accum umlsl, umlsl
     gret
 .endm
 
+// FJCVTZS Wd, Dn. FCVTZS gives the exception flags but saturates on
+// overflow. Recover the low 32 integer bits from the double in that case.
+.gadget fjcvtzs
+    ldr x8, [_pc], #8
+    ubfx x9, x8, #5, #5
+    add x10, _cpu, #CPU_fp
+    add x10, x10, x9, lsl #4
+    ldr d0, [x10]
+    fmov x10, d0
+    mrs x11, fpsr
+    msr fpsr, xzr
+    fcvtzs w9, d0
+    mrs x12, fpsr
+    orr w11, w11, w12
+    msr fpsr, x11
+
+    // Z is set for an exact signed conversion, excluding negative zero.
+    eor x11, x10, #0x8000000000000000
+    cmp x11, #0
+    ccmp w12, #0, #0, ne
+    cset w11, eq
+    lsl w11, w11, #30
+    str w11, [_cpu, #CPU_nzcv]
+    tbz w12, #0, 3f
+
+    // The significand has 52 fraction bits and exponent bias 1023.
+    // Shifts >= 32 give zero modulo 2^32, as do infinities and NaNs.
+    ubfx x11, x10, #52, #11
+    sub w11, w11, #1075
+    ubfx x12, x10, #0, #52
+    orr x12, x12, #0x10000000000000
+    tbnz w11, #31, 1f
+    lsl w9, w12, w11
+    cmp w11, #32
+    csel w9, w9, wzr, lo
+    b 2f
+1:  neg w11, w11
+    lsr x9, x12, x11
+2:  cmp x10, #0
+    cneg w9, w9, mi
+3:  and x8, x8, #31
+    cmp x8, #31
+    b.eq 4f
+    add x11, _cpu, #CPU_x0
+    str x9, [x11, x8, lsl #3]
+4:  gret
+
+// FRINTTS on baseline AdvSIMD. Round quietly before checking the signed
+// range. An invalid lane returns -limit and raises IOC, never IXC for
+// that lane. Valid fractional lanes still raise IXC in the same vector.
+.macro frintts_lanes t
+    tbz x11, #0, 1f
+    frinti v0.\t, v1.\t
+    b 2f
+1:  frintz v0.\t, v1.\t
+2:  fneg v3.\t, v2.\t
+    fcmge v4.\t, v0.\t, v3.\t
+    fcmgt v5.\t, v2.\t, v0.\t
+    and v4.16b, v4.16b, v5.16b
+    fcmeq v5.\t, v0.\t, v1.\t
+    bic v5.16b, v4.16b, v5.16b
+    bif v0.16b, v3.16b, v4.16b
+.endm
+
+simd_inputs frintts, 0, 0
+    // Inactive lanes must not affect the cumulative exceptions.
+    tbnz x11, #4, 3f
+    mov d1, v1.d[0]
+    tbz x11, #3, 3f
+    tbnz x11, #2, 3f
+    mov s1, v1.s[0]
+3:  tbnz x11, #2, 4f
+    mov w9, #0x4f000000                 // 2^31
+    mov w10, #0x5f000000                // 2^63
+    tst x11, #2
+    csel w9, w9, w10, eq
+    dup v2.4s, w9
+    frintts_lanes 4s
+    b 5f
+4:  mov x9, #0x41e0000000000000
+    mov x10, #0x43e0000000000000
+    tst x11, #2
+    csel x9, x9, x10, eq
+    dup v2.2d, x9
+    frintts_lanes 2d
+5:  uminv s4, v4.4s
+    umaxv s5, v5.4s
+    fmov w9, s4
+    fmov w10, s5
+    mvn w9, w9
+    and w9, w9, #1
+    and w10, w10, #16
+    mrs x12, fpsr
+    orr w12, w12, w9
+    orr w12, w12, w10
+    msr fpsr, x12
+    simd_end
+
 // Baseline Armv8.0 implementations of DotProd, I8MM and RDM. A nonzero
 // lane selector broadcasts one element of Vm, including when Vm == Vd.
 .macro simd_accum_inputs name, type, scale
