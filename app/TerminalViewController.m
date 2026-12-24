@@ -480,6 +480,7 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
                 weakSelf.hasHinge = YES;
                 [UserPreferences.shared useFoldableStatusBarDefault];
                 [weakSelf setNeedsStatusBarAppearanceUpdate];
+                [weakSelf.tabBar setNeedsUpdateConstraints];
                 [weakSelf.view setNeedsUpdateConstraints];
             }];
         [self.view addInteraction:hinge];
@@ -603,9 +604,8 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
     [UserPreferences.shared observe:@[@"hideStatusBar"] options:0 owner:self usingBlock:^(typeof(self) self) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self setNeedsStatusBarAppearanceUpdate];
-            // the column's meters under the status bar, or at its top
             dispatch_async(dispatch_get_main_queue(), ^{
-                [self updateMonitorColumn];
+                [self updateStatusBarLayout];
             });
         });
     }];
@@ -680,7 +680,14 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
         if (GCKeyboard.coalescedKeyboard != nil)
             self.keyboardShown = YES;
     }
-    // the status bar's frame is the window's scene's, which it has now
+    [self updateStatusBarLayout];
+}
+
+// On the Duo cover display the camera row can become available after
+// the first layout without changing the 82-point top safe area. Recheck
+// the strip and meters when the scene and its status bar settle.
+- (void)updateStatusBarLayout {
+    [self.tabBar setNeedsUpdateConstraints];
     [self updateMonitorColumn];
 }
 
@@ -1188,11 +1195,8 @@ static NSURL *SavedTabsDirectory(void) {
         [self scheduleKeyboardNotice];
     // The phone may actually have folded while snapshot layouts were ignored.
     [self.termView setNeedsLayout];
-    // The column's meters under the status bar again: in the background (the
-    // scene's snapshots) the status bar is said hidden, and they went under
-    // the tab bar, where it covered them once back. traitCollectionDidChange:
-    // set them again for any trait; the registrations are for some only.
-    [self updateMonitorColumn];
+    // Background snapshots can report different status bar geometry.
+    [self updateStatusBarLayout];
     // What the tab shown did while the app was away is in sight now: its
     // agent's stop too
     if (self.selectedSession.agentStoppedUnseen)
@@ -1313,9 +1317,8 @@ static const char *SceneActivationStateName(UISceneActivationState state) {
 // A rotation, or the phone folded or unfolded, changes the home indicator's room
 - (void)viewSafeAreaInsetsDidChange {
     [super viewSafeAreaInsetsDidChange];
-    [self.tabBar setNeedsUpdateConstraints];
     [self applyBottomPad];
-    [self updateMonitorColumn];
+    [self updateStatusBarLayout];
 }
 
 - (void)prepareForSegue:(UIStoryboardSegue *)segue sender:(id)sender {
