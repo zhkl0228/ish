@@ -265,7 +265,7 @@ else
     fi
 
     echo
-    section "SQABS (vector) saturates"
+    section "SQABS and SQNEG (vector) saturate"
     if "$CC_GUEST" -static -O0 -Wall -o "$GUEST_ROOT/tmp/regress_sqabs" \
             tests/regress/regress_sqabs.c; then
         out=$("$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_sqabs 2>&1)
