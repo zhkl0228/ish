@@ -1040,3 +1040,19 @@ NAME(fmov_imm_s_table):
   .inst 0x1e3ff000   // fmov s0, #imm8=0xff
   str s0, [x0, #1020]
   ret
+
+// Store full destinations to check the inactive lanes as well.
+.global NAME(fmov_imm_h_table)
+.align 4
+NAME(fmov_imm_h_table):
+  .set imm, 0
+  .rept 256
+    .inst 0x1ee01000 | (imm << 13)
+    str q0, [x0], #16
+    .inst 0x0f00fc00 | ((imm & 224) << 11) | ((imm & 31) << 5)
+    str q0, [x0], #16
+    .inst 0x4f00fc00 | ((imm & 224) << 11) | ((imm & 31) << 5)
+    str q0, [x0], #16
+    .set imm, imm + 1
+  .endr
+  ret

@@ -12047,37 +12047,13 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu
     str xzr, [x14, #8]
     gret
 
-/*
- * FMOV (scalar, immediate) - Load FP constant into register
- * Code stream: [gadget addr][rd | ftype<<8][fpbits_lo][fpbits_hi]
- * ftype: 0=single, 1=double
- */
+// FMOV Hd/Sd/Dd, #imm. The decoder zero-extends the H/S bit pattern.
+// Code stream: [gadget addr][rd][fpbits]
 .gadget fmov_fp_imm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rd
-    ubfx x11, x8, #8, #2    // ftype
-
-    // Load the 64-bit immediate from code stream
-    ldr x16, [_pc]
-    add _pc, _pc, #8
-
-    // Store to destination FP register
-    add x14, _cpu, #CPU_fp
-    lsl x15, x9, #4
-    add x14, x14, x15
-
-    cbz x11, .Lfmov_imm_single
-    // Double: store full 64 bits
-    str x16, [x14]
-    str xzr, [x14, #8]
-    gret
-.Lfmov_imm_single:
-    // Single: store lower 32 bits, zero rest
-    str w16, [x14]
-    str wzr, [x14, #4]
-    str xzr, [x14, #8]
+    ldp x8, x9, [_pc], #16
+    add x10, _cpu, #CPU_fp
+    add x10, x10, x8, lsl #4
+    stp x9, xzr, [x10]
     gret
 
 /*
@@ -16034,7 +16010,7 @@ simd_inputs frintts, 0, 0
     msr fpsr, x12
     simd_end
 
-// Baseline Armv8.0 implementations of DotProd, I8MM and RDM. A nonzero
+// Baseline Armv8.0 implementations of DotProd, I8MM, FHM and RDM. A nonzero
 // lane selector broadcasts one element of Vm, including when Vm == Vd.
 .macro simd_accum_inputs name, type, scale
     simd_inputs \name, 0, 1
@@ -16049,6 +16025,56 @@ simd_inputs frintts, 0, 0
     ld1r {v2.\type}, [x9]
 2:
 .endm
+
+// FHM widens IEEE half inputs without quieting signaling NaNs. Keep
+// the sign and payload intact until the fused operation chooses the NaN.
+// FCVTL would also honor AHP, which does not apply here.
+.macro fhm_widen src
+    ushll v3.4s, \src\().4h, #0
+    ushr v4.4s, v3.4s, #15
+    shl v4.4s, v4.4s, #31
+    bic v3.4s, #0x80, lsl #8
+    ushr v5.4s, v3.4s, #10
+    // Adjust the exponent by 112 for normals or 224 for Inf/NaN.
+    movi v6.4s, #31
+    cmeq v6.4s, v5.4s, v6.4s
+    movi v7.4s, #0x38, lsl #24
+    and v6.16b, v6.16b, v7.16b
+    add v6.4s, v6.4s, v7.4s
+    shl v7.4s, v3.4s, #13
+    add v6.4s, v6.4s, v7.4s
+    // Half subnormals are integer multiples of 2^-24, exact in FP32.
+    cmeq v5.4s, v5.4s, #0
+    ucvtf v3.4s, v3.4s, #24
+    tbz w12, #19, 1f
+    movi v3.4s, #0
+1:  bit v6.16b, v3.16b, v5.16b
+    orr \src\().16b, v6.16b, v4.16b
+.endm
+
+.macro simd_fhm name, op
+    simd_accum_inputs \name, 8h, 1
+    // The upper half starts at H[2] for .2S and H[4] for .4S.
+    // An indexed Vm was already broadcast, so rotating it has no effect.
+    tbz x11, #1, 4f
+    tbnz x11, #0, 3f
+    ext v1.16b, v1.16b, v1.16b, #4
+    ext v2.16b, v2.16b, v2.16b, #4
+    b 4f
+3:  ext v1.16b, v1.16b, v1.16b, #8
+    ext v2.16b, v2.16b, v2.16b, #8
+4:  ldr w12, [_cpu, #CPU_fpcr]
+    fhm_widen v1
+    fhm_widen v2
+    tbz x11, #0, 5f
+    \op v0.4s, v1.4s, v2.4s
+    b 9f
+5:  \op v0.2s, v1.2s, v2.2s
+    simd_end
+.endm
+
+simd_fhm fmlal, fmla
+simd_fhm fmlsl, fmls
 
 // Four groups of four byte products. Mixed products fit in signed
 // halfwords. Unsigned products need zero extension for the first sum.

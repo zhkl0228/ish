@@ -4,6 +4,20 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// VFPExpandImm: the unbiased exponent is the three-bit field with
+// its top bit inverted, minus three. The fraction has four bits.
+static inline uint64_t fp_imm_bits(uint8_t imm8, unsigned width) {
+    unsigned frac = width == 16 ? 10 : width == 32 ? 23 : 52;
+    unsigned bias = width == 16 ? 15 : width == 32 ? 127 : 1023;
+    unsigned exp = bias - 3 + (((imm8 >> 4) & 7) ^ 4);
+    return ((uint64_t)(imm8 >> 7) << (width - 1)) | ((uint64_t)exp << frac) |
+           ((uint64_t)(imm8 & 15) << (frac - 4));
+}
+
+static inline uint8_t simd_imm8(uint32_t x) {
+    return ((x >> 11) & 0xe0) | ((x >> 5) & 31);
+}
+
 // FP data processing (one source). Conversion to and from half is part
 // of base Armv8.0, even without half-precision arithmetic.
 static inline bool fp_one_source_valid(unsigned type, unsigned op) {
@@ -25,6 +39,7 @@ enum simd_feature {
     SIMD_FRINTTS = 8,
     SIMD_JSCVT = 16,
     SIMD_FCMA = 32,
+    SIMD_FHM = 64,
 };
 struct simd_native_op {
     void (*gadget)(void);
@@ -99,6 +114,23 @@ static inline struct simd_native_op simd_native_decode(uint32_t x) {
         case 0x2f80e000: SIMD_ACC(udot, indexed, 31, SIMD_DOTPROD);
         case 0x0f80f000: SIMD_ACC(usdot, indexed, 31, SIMD_I8MM);
         case 0x0f00f000: SIMD_ACC(sudot, indexed, 31, SIMD_I8MM);
+    }
+
+    // FMLAL/FMLSL and their upper-half forms. Bit 20 is part of
+    // the lane for indexed operands, restricting Vm to V0..V15.
+    unsigned vec = x & 0xbf60fc00, elem = x & 0xbfc0b400;
+    bool fhm_indexed = elem == 0x0f800000 || elem == 0x2f808000;
+    if (vec == 0x0e20ec00 || vec == 0x2e20cc00 || fhm_indexed) {
+        unsigned form = q | ((x >> 28) & 2);
+        unsigned mask = 31;
+        if (fhm_indexed) {
+            unsigned lane = 2 * word + ((x >> 20) & 1);
+            form += 4 * (lane + 1);
+            mask = 15;
+        }
+        if ((x >> (fhm_indexed ? 14 : 23)) & 1)
+            SIMD_ACC(fmlsl, form, mask, SIMD_FHM);
+        SIMD_ACC(fmlal, form, mask, SIMD_FHM);
     }
 
     // RDM: H or S, scalar or vector. In an indexed H instruction bit 20

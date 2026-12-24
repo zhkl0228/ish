@@ -139,6 +139,17 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("ccmp, ccmn", 1, 0, 0, "ccmn w1, #31, #10, nv")                                             \
     X("ccmp, ccmn", 1, 0, 0, "ccmn x1, x2, #5, nv")                                               \
     X("ccmp, ccmn", 1, 0, 0, "ccmn x1, #31, #10, nv")                                             \
+    X("FHM, FMOV", 1, 0, 0, ".inst 0x0e22ec20")                     /* fmlal */                   \
+    X("FHM, FMOV", 1, 0, 0, ".inst 0x2e22cc20")                     /* fmlal2 */                  \
+    X("FHM, FMOV", 1, 0, 0, ".inst 0x4ea2ec20")                     /* fmlsl */                   \
+    X("FHM, FMOV", 1, 0, 0, ".inst 0x6ea2cc20")                     /* fmlsl2 */                  \
+    X("FHM, FMOV", 1, 0, 0, ".inst 0x4f800020")                     /* fmlal h[0] */              \
+    X("FHM, FMOV", 1, 0, 0, ".inst 0x6f908020")                     /* fmlal2 h[1] */             \
+    X("FHM, FMOV", 1, 0, 0, ".inst 0x0fb14020")                     /* fmlsl h[3] */              \
+    X("FHM, FMOV", 1, 0, 0, ".inst 0x6fbfc820")                     /* fmlsl2 h[7] */             \
+    X("FHM, FMOV", 1, 0, 0, ".inst 0x1eecf000")                     /* fmov h0 */                 \
+    X("FHM, FMOV", 1, 0, 0, ".inst 0x0f07ff00")                     /* fmov v0.4h */              \
+    X("FHM, FMOV", 1, 0, 0, ".inst 0x4f03fe00")                     /* fmov v0.8h */              \
     X("FCMA", 1, 0, 0, ".inst 0x2e81e400")                          /* fcadd .2s */               \
     X("FCMA", 1, 0, 0, ".inst 0x6e81f400")                          /* fcadd .4s */               \
     X("FCMA", 1, 0, 0, ".inst 0x6ec1e400")                          /* fcadd .2d */               \

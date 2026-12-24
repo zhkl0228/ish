@@ -613,7 +613,7 @@ extern void gadget_fmov_gpr_to_fp_hi(void);   // FMOV Vd.D[1], Xn
 extern void gadget_fmov_fp_to_gpr(void);   // FMOV Wd, Sn / FMOV Xd, Dn
 extern void gadget_fmov_fp_to_gpr_hi(void);   // FMOV Xd, Vn.D[1]
 extern void gadget_fmov_fp_to_fp(void);    // FMOV Sd, Sn / FMOV Dd, Dn (scalar reg copy)
-extern void gadget_fmov_fp_imm(void);     // FMOV Sd/Dd, #imm (FP immediate)
+extern void gadget_fmov_fp_imm(void);     // FMOV Hd/Sd/Dd, #imm (FP immediate)
 extern void gadget_fcmp_scalar(void);      // FCMP/FCMPE Sn, Sm / Dn, Dm
 extern void gadget_fcmp_zero_scalar(void); // FCMP/FCMPE Sn, #0.0 / Dn, #0.0
 extern void gadget_fadd_scalar(void);      // FADD Sn, Sm, Sd / Dn, Dm, Dd
@@ -682,27 +682,6 @@ extern void gadget_st1_single_h(void);     // ST1 {Vt.H}[lane], [Xn]
 extern void gadget_st1_single_s(void);     // ST1 {Vt.S}[lane], [Xn]
 extern void gadget_st1_single_d(void);     // ST1 {Vt.D}[lane], [Xn]
 extern void gadget_addr_add_imm(void);    // _addr += imm (for multi-element single structure)
-
-// Decode ARM64 FP immediate encoding to IEEE bits.
-// Encoding uses imm8 with bit6 inverted in the instruction encoding.
-// Value is: (-1)^sign * (16+frac) * 2^(exp-7)
-static uint64_t arm64_fpimm_to_bits(bool is_double, uint8_t imm8) {
-    int sign = (imm8 >> 7) & 1;
-    int exp = (imm8 >> 4) & 0x7;
-    int frac = imm8 & 0xf;
-    double value = (double)(16 + frac) / (double)(1 << (7 - exp));
-    if (sign)
-        value = -value;
-    if (is_double) {
-        union { double d; uint64_t u; } conv;
-        conv.d = value;
-        return conv.u;
-    } else {
-        union { float f; uint32_t u; } conv;
-        conv.f = (float)value;
-        return (uint64_t)conv.u;
-    }
-}
 
 // Interleaved SIMD load/store gadgets (LD2/LD3/LD4, ST2/ST3/ST4)
 extern void gadget_simd_load_interleaved(void);
@@ -3959,21 +3938,17 @@ static int gen_simd_fp(struct gen_state *state, uint32_t insn) {
         return 1;
     }
 
-    // FMOV (immediate) - scalar floating-point immediate
-    // Pattern: 0b00011110 0/1 1 0 imm8 10000 Rd
-    // Mask 0xffa07fe0 ignores imm8 (bits 20-13), Rd (bits 4-0), and type (bit 22)
-    if ((insn & 0xffa07fe0) == 0x1e201000) {
-        uint32_t rd = insn & 0x1f;
-        bool is_double = (insn & 0x00400000) != 0;  // type bit: 1=double, 0=single
-        uint8_t imm8_raw = (insn >> 13) & 0xff;
-        uint8_t imm8 = imm8_raw ^ 0x40;  // Invert bit6 per ARM FP immediate encoding
-        uint64_t bits = arm64_fpimm_to_bits(is_double, imm8);
-        uint64_t lo = is_double ? bits : (uint64_t)(uint32_t)bits;
-
-        gen(state, (unsigned long) gadget_set_vec_imm);
-        gen(state, rd);
-        gen(state, lo);
-        gen(state, 0);
+    // FMOV Hd/Sd/Dd, #imm. Type 2 is unallocated.
+    if ((insn & 0xff201fe0) == 0x1e201000) {
+        unsigned type = (insn >> 22) & 3;
+        if (type == 2) {
+            gen_interrupt(state, INT_UNDEFINED);
+            return 0;
+        }
+        unsigned width = type == 3 ? 16 : type == 1 ? 64 : 32;
+        gen(state, (unsigned long) gadget_fmov_fp_imm);
+        gen(state, insn & 31);
+        gen(state, fp_imm_bits((insn >> 13) & 255, width));
         return 1;
     }
 
@@ -4769,32 +4744,16 @@ static int gen_simd_fp(struct gen_state *state, uint32_t insn) {
         return 1;
     }
 
-    // MOVI/MVNI - Modified immediate (for zeroing vectors)
-    // Pattern: 0 Q op 0111100000 a b c cmode 01 d e f g h Rd
-    // For MOVI/MVNI with imm=0: the main variants are:
-    // Advanced SIMD modified immediate (MOVI/MVNI/ORR/BIC)
-    // Mask: 0x9ff80c00 - preserves bit 31, 28-19, 11-10; ignores Q(30), op(29), abc(18-16), cmode(15-12), defgh(9-5), Rd(4-0)
-    if ((insn & 0x9ff80c00) == 0x0f000400) {
-        uint32_t Q = (insn >> 30) & 1;
-        uint32_t op = (insn >> 29) & 1;  // 0=MOVI/ORR, 1=MVNI/BIC (except for cmode=0xe/0xf)
-        uint32_t cmode = (insn >> 12) & 0xf;
-        uint32_t rd = insn & 0x1f;
-
-        // Extract immediate from abc:defgh
-        uint32_t a = (insn >> 18) & 1;
-        uint32_t b = (insn >> 17) & 1;
-        uint32_t c = (insn >> 16) & 1;
-        uint32_t d = (insn >> 9) & 1;
-        uint32_t e = (insn >> 8) & 1;
-        uint32_t f = (insn >> 7) & 1;
-        uint32_t g = (insn >> 6) & 1;
-        uint32_t h = (insn >> 5) & 1;
-        uint8_t imm8 = (a << 7) | (b << 6) | (c << 5) | (d << 4) | (e << 3) | (f << 2) | (g << 1) | h;
-
-        // Special handling for cmode=0xe/0xf with op=1:
-        // - cmode=0xe, op=1: MOVI with 64-bit element (byte expansion)
-        // - cmode=0xf, op=0: FMOV (immediate)
-        // - cmode=0xf, op=1: Reserved
+    // Advanced SIMD modified immediate (MOVI/MVNI/ORR/BIC/FMOV).
+    if ((insn & 0x9ff80400) == 0x0f000400) {
+        unsigned Q = (insn >> 30) & 1, op = (insn >> 29) & 1;
+        unsigned cmode = (insn >> 12) & 15, rd = insn & 31;
+        uint8_t imm8 = simd_imm8(insn);
+        bool half = (insn >> 11) & 1;
+        if (half && (op || cmode != 15)) {
+            gen_interrupt(state, INT_UNDEFINED);
+            return 0;
+        }
         if (cmode == 0xe && op == 1) {
             // MOVI (64-bit scalar): Each bit of imm8 is expanded to a byte
             // imm8 bit i (0-7) -> result byte i is 0xFF if set, 0x00 if clear
@@ -4811,43 +4770,20 @@ static int gen_simd_fp(struct gen_state *state, uint32_t insn) {
             return 1;
         }
 
-        if (cmode == 0xf) {
-            // cmode=0xf: FMOV (immediate) for floating-point vectors
-            // VFPExpandImm expands imm8 to a FP constant at compile time.
-            if (op == 0) {
-                // FMOV single-precision: Vd.2S (Q=0) or Vd.4S (Q=1)
-                // VFPExpandImm for single: aBBBBBbcdefgh0..0 (32-bit)
-                uint32_t a = (imm8 >> 7) & 1;
-                uint32_t b = (imm8 >> 6) & 1;
-                uint32_t cdefgh = imm8 & 0x3f;
-                uint32_t exp = ((1 - b) << 7) | ((b * 0x1f) << 2) | ((cdefgh >> 4) & 3);
-                uint32_t frac = (cdefgh & 0xf) << 19;
-                uint32_t fp32 = (a << 31) | (exp << 23) | frac;
-                uint64_t elem64 = ((uint64_t)fp32 << 32) | fp32;
-                gen(state, (unsigned long) gadget_set_vec_imm);
-                gen(state, rd);
-                gen(state, elem64);
-                gen(state, Q ? elem64 : 0);
-                return 1;
-            } else {
-                // op=1: FMOV double-precision: Vd.2D (Q must be 1)
-                if (!Q) {
-                    gen_interrupt(state, INT_UNDEFINED);
-                    return 0;
-                }
-                // VFPExpandImm for double: aBBBBBBBBbcdefgh0..0 (64-bit)
-                uint64_t a = (imm8 >> 7) & 1;
-                uint64_t b = (imm8 >> 6) & 1;
-                uint64_t cdefgh = imm8 & 0x3f;
-                uint64_t exp = ((1 - b) << 10) | ((b * 0xff) << 2) | ((cdefgh >> 4) & 3);
-                uint64_t frac = (cdefgh & 0xfULL) << 48;
-                uint64_t fp64 = (a << 63) | (exp << 52) | frac;
-                gen(state, (unsigned long) gadget_set_vec_imm);
-                gen(state, rd);
-                gen(state, fp64);
-                gen(state, fp64);
-                return 1;
+        if (cmode == 15) {
+            if (op && !Q) {
+                gen_interrupt(state, INT_UNDEFINED);
+                return 0;
             }
+            unsigned width = half ? 16 : op ? 64 : 32;
+            uint64_t pattern = fp_imm_bits(imm8, width);
+            if (width == 16) pattern |= pattern << 16;
+            if (width <= 32) pattern |= pattern << 32;
+            gen(state, (unsigned long) gadget_set_vec_imm);
+            gen(state, rd);
+            gen(state, pattern);
+            gen(state, Q ? pattern : 0);
+            return 1;
         }
 
         // ORR/BIC use odd cmode values for integer immediates (e.g., 0x1/0x3/0x5/0x7/0x9/0xb).
@@ -5879,31 +5815,6 @@ skip_three_different:
                 return 1;
             }
         }
-    }
-
-    // FMOV (scalar, immediate) - load FP constant
-    // Encoding: 000 11110 ftype 1 imm8 100 00000 Rd
-    // ftype: 00=S, 01=D
-    // Mask 0xff201fe0 checks fixed bits, ignores ftype, imm8, Rd
-    if ((insn & 0xff201fe0) == 0x1e201000) {
-        uint32_t ftype = (insn >> 22) & 3;
-        uint32_t imm8_raw = (insn >> 13) & 0xff;
-        uint32_t rd = insn & 0x1f;
-        bool is_double = (ftype == 1);
-
-        // arm64_fpimm_to_bits() expects bit6 already inverted -- see the other
-        // caller in gen_simd_fp(). This path passed the raw imm8 instead, so
-        // every scalar FMOV #imm came out scaled by 8x (e.g. #0.71875 -> 11.5).
-        // V8's ieee754::cos loads its C1/C2 range-reduction constants this way,
-        // which is why cos(x) returned x+15 for |x| just under pi/4.
-        uint32_t imm8 = imm8_raw ^ 0x40;
-        uint64_t fpbits = arm64_fpimm_to_bits(is_double, imm8);
-
-        gen(state, (unsigned long) gadget_fmov_fp_imm);
-        gen(state, rd | (ftype << 8));
-        // Emit the 64-bit FP value as a single unsigned long
-        gen(state, (unsigned long) fpbits);
-        return 1;
     }
 
     // FCMP/FCMPE (scalar)

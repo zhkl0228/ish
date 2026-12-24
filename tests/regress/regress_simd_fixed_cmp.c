@@ -154,6 +154,29 @@ static void check_integer_accumulators(void) {
     CHECK(".inst 0x7fc1d020", q0, 0, 0, 0, 0, 0, 0, -1); // indexed RDM with D elements
 }
 
+static void check_fhm(void) {
+    // V1 holds half values 1 through 8. FMLAL2 selects H[2:3] or H[4:7].
+    const uint64_t lo = 0x4400420040003c00, hi = 0x4800470046004500;
+    CHECK(".inst 0x0e21ec20", q0, 0, ~0ULL, lo, hi, 0x408000003f800000, 0, 0);
+    CHECK(".inst 0x2e21cc20", q0, 0, ~0ULL, lo, hi, 0x4180000041100000, 0, 0);
+    CHECK(".inst 0x4e21ec20", q0, 0, 0, lo, hi, 0x408000003f800000, 0x4180000041100000, 0);
+    CHECK(".inst 0x6ea1cc20", q0, 0, 0, lo, hi, 0xc2100000c1c80000, 0xc2800000c2440000, 0);
+    CHECK(".inst 0x6fb18820", q0, 0, 0, lo, hi, 0x4240000042200000, 0x4280000042600000, 0); // H[7]
+    CHECK(".inst 0x0fb14020", q0, 0, ~0ULL, lo, hi, 0xc1000000c0800000, 0, 0); // H[3]
+    // The indexed source aliases the destination. Its upper half is read before clearing.
+    CHECK(".inst 0x0fa00820", q0, 0, lo, lo, hi, 0x40c0000040400000, 0, 0);
+    CHECK(".inst 0x0e21ec20", q0, 0, 0, 0x7c017c0104000001, ~0ULL, 0x3180000027800000, 0, 0);
+    // A signaling half NaN takes priority over a quiet accumulator NaN.
+    CHECK(".inst 0x0e21ec20", q0, 0x7fc000017fc00002, 0, 0x7c017c02, 0,
+          0x7fc020007fc04000, 0, IOC);
+    CHECK(".inst 0x0e62ec20", q0, 0, 0, 0, 0, 0, 0, -1); // reserved size
+    CHECK(".inst 0x2fc28020", q0, 0, 0, 0, 0, 0, 0, -1); // reserved indexed size
+    CHECK(".inst 0x4f03fe1f", q31, ~0ULL, ~0ULL, 0, 0, // GCC: fmov v31.8h, #1.0
+          0x3c003c003c003c00, 0x3c003c003c003c00, 0);
+    CHECK(".inst 0x1ea01000", q0, 0, 0, 0, 0, 0, 0, -1); // FMOV type 2
+    CHECK(".inst 0x6f00fc00", q0, 0, 0, 0, 0, 0, 0, -1); // FMOV op=1 and o2=1
+}
+
 static void check_fcma(void) {
     // The first pair is (1 + 2i, 3 + 4i), the second (5 + 6i, 7 + 8i).
     const uint64_t a = 0x400000003f800000, b = 0x4080000040400000;
@@ -248,6 +271,7 @@ int main(void) {
     sigemptyset(&sa.sa_mask);
     sigaction(SIGILL, &sa, NULL);
 
+    check_fhm();
     check_fcma();
     check_frintts();
     check_fjcvtzs();

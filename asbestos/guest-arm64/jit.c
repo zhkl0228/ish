@@ -1597,8 +1597,21 @@ static bool emit_simd(struct em *e, uint32_t x) {
         writeback(e, rd);
         return true;
     }
+    // Build half constants with baseline MOVZ and FMOV or DUP. No
+    // FP16 arithmetic instruction can leak into a portable recording.
+    bool scalar_half = (x & 0xFFE01FE0u) == 0x1EE01000u;
+    if (scalar_half || (x & 0xBFF8FC00u) == 0x0F00FC00u) {
+        uint8_t imm = scalar_half ? (x >> 13) & 255 : simd_imm8(x);
+        unsigned vd = vdst(e, rd);
+        put(e, 0x52800000u | ((uint32_t)fp_imm_bits(imm, 16) << 5) | T_P);
+        uint32_t op = scalar_half ? 0x1E270000u : 0x0E020C00u | (x & 0x40000000u);
+        put(e, op | (T_P << 5) | vd);
+        vdone(e, rd);
+        return true;
+    }
     bool three = false;
-    if ((x & 0x9FF80400u) == 0x0F000400u) {                                   // modified immediate (movi/mvni/orr/bic/fmov)
+    if ((x & 0x9FF80C00u) == 0x0F000400u) {                                   // modified immediate (movi/mvni/orr/bic/fmov)
+        if ((x & 0x6000F000u) == 0x2000F000u) return false;                    // reserved .1d
         int vd = vsrc(e, rd);
         put(e, (x & ~0x1Fu) | (uint32_t) vd);
         vdone(e, rd);
@@ -6091,6 +6104,7 @@ static unsigned host_simd_features(void) {
         {"hw.optional.arm.FEAT_FRINTTS", SIMD_FRINTTS},
         {"hw.optional.arm.FEAT_JSCVT", SIMD_JSCVT},
         {"hw.optional.arm.FEAT_FCMA", SIMD_FCMA},
+        {"hw.optional.arm.FEAT_FHM", SIMD_FHM},
     };
     for (unsigned i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
         int enabled;
@@ -6104,6 +6118,9 @@ static unsigned host_simd_features(void) {
 #endif
 #ifdef HWCAP_ASIMDRDM
     if (getauxval(AT_HWCAP) & HWCAP_ASIMDRDM) features |= SIMD_RDM;
+#endif
+#ifdef HWCAP_ASIMDFHM
+    if (getauxval(AT_HWCAP) & HWCAP_ASIMDFHM) features |= SIMD_FHM;
 #endif
 #ifdef HWCAP_FCMA
     if (getauxval(AT_HWCAP) & HWCAP_FCMA) features |= SIMD_FCMA;

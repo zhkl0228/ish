@@ -1,10 +1,7 @@
 // Regression test for the scalar FMOV (immediate) decode bug.
 //
-// gen.c has two call sites that expand an 8-bit AArch64 FP immediate via
-// arm64_fpimm_to_bits(). That helper expects imm8 with bit6 ALREADY inverted.
-// gen_simd_fp() did that (`imm8_raw ^ 0x40`); the scalar FMOV path did not, and
-// passed the raw imm8 straight through. Every scalar `FMOV Dd/Sd, #imm` was
-// therefore mis-scaled by 8x -- #0.71875 decoded as 11.5, #1.0 as 16.
+// Previously two paths expanded the same immediate, but only one
+// inverted bit 6. The other scaled values by 16 (#0.71875 became 11.5).
 //
 // V8's ieee754::cos loads its C1/C2 range-reduction constants with exactly
 // this instruction (fmov d0,#0.71875 / fmov d30,#0.28125, which sum to 1.0).
@@ -24,6 +21,7 @@
 #include <stdint.h>
 #include <string.h>
 
+void fmov_imm_h_table(uint16_t out[256][3][8]);
 void fmov_imm_d_table(double *out);  // 256 x  fmov d0, #imm
 void fmov_imm_s_table(float  *out);  // 256 x  fmov s0, #imm
 
@@ -182,6 +180,29 @@ int main(void) {
     for (int i = 0; i < 256; i++)
         check_s(i, s[i]);
     printf("  single form: %d/256 correct\n", 256 - (fails - before));
+
+    // Every constant is exactly representable in half precision.
+    // Narrow the hardware reference table, independently of the imm8 decoder.
+    static uint16_t h[256][3][8];
+    fmov_imm_h_table(h);
+    before = fails;
+    for (int i = 0; i < 256; i++) {
+        uint32_t bits = expect_s[i];
+        uint16_t half = ((bits >> 16) & 0x8000) | (((bits & 0x7fffffff) - 0x38000000) >> 13);
+        const int active[] = {1, 4, 8};
+        for (int form = 0; form < 3; form++) {
+            for (int lane = 0; lane < 8; lane++) {
+                uint16_t want = lane < active[form] ? half : 0;
+                if (h[i][form][lane] != want) {
+                    printf("  FAIL  fmov %dh imm8=0x%02x lane=%d got=%04x want=%04x\n",
+                           active[form], i, lane, h[i][form][lane], want);
+                    fails++;
+                    break;
+                }
+            }
+        }
+    }
+    printf("  half forms: %d/768 correct\n", 768 - (fails - before));
 
     // The exact constants V8's ieee754::cos loads for |x| just under pi/4.
     // 0.71875 + 0.28125 == 1.0; decoded 8x too large they sum to 16, which is
