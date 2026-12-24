@@ -3413,6 +3413,80 @@ msub_store:
     str _tmp, [x13, x9, lsl #3]
 3:  gret
 
+// FEAT_CSSC on baseline Armv8.0. The argument is the original word.
+// All register fields use ZR, and no operation writes the guest NZCV.
+.macro cssc_begin name
+.gadget cssc_\name
+    ldr x8, [_pc], #8
+    add x9, _cpu, #CPU_x0
+    ubfx x10, x8, #5, #5
+    cmp x10, #31
+    mov x11, #0
+    b.eq 1f
+    ldr x11, [x9, x10, lsl #3]
+1:
+.endm
+
+.macro cssc_end
+    and x10, x8, #31
+    cmp x10, #31
+    b.eq 9f
+    str x11, [x9, x10, lsl #3]
+9:  gret
+.endm
+
+cssc_begin ctz
+    tbz x8, #31, 2f
+    rbit x11, x11
+    clz x11, x11
+    b 3f
+2:  rbit w11, w11
+    clz w11, w11
+3:  cssc_end
+
+cssc_begin cnt
+    tbnz x8, #31, 2f
+    mov w11, w11
+2:  fmov d0, x11
+    cnt v0.8b, v0.8b
+    addv b0, v0.8b
+    fmov w11, s0
+    cssc_end
+
+cssc_begin abs
+    tbz x8, #31, 2f
+    cmp x11, #0
+    cneg x11, x11, mi
+    b 3f
+2:  cmp w11, #0
+    cneg w11, w11, mi
+3:  cssc_end
+
+.macro cssc_minmax name, extract, cond
+    cssc_begin \name
+    // Bit 27 distinguishes register from immediate.
+    tbnz x8, #27, 2f
+    \extract x12, x8, #10, #8
+    b 3f
+2:  ubfx x10, x8, #16, #5
+    cmp x10, #31
+    mov x12, #0
+    b.eq 3f
+    ldr x12, [x9, x10, lsl #3]
+3:  tbz x8, #31, 4f
+    cmp x11, x12
+    csel x11, x11, x12, \cond
+    b 5f
+4:  cmp w11, w12
+    csel w11, w11, w12, \cond
+5:  cssc_end
+.endm
+
+cssc_minmax smax, sbfx, ge
+cssc_minmax umax, ubfx, hs
+cssc_minmax smin, sbfx, lt
+cssc_minmax umin, ubfx, lo
+
 // CLZ - Count Leading Zeros
 .gadget clz
     ldr x8, [_pc]

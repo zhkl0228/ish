@@ -459,6 +459,21 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("SHA1, SHA256", 1, 0, 0, "sha1su0 v5.4s, v6.4s, v7.4s")                                     \
     X("SHA1, SHA256", 1, 0, 0, "sha1h s7, s0")                                                    \
     X("SHA1, SHA256", 1, 0, 0, "sha1su1 v1.4s, v2.4s")                                            \
+    X("CSSC", 1, 0, 0, ".inst 0x5ac01821")                          /* ctz */                     \
+    X("CSSC", 1, 0, 0, ".inst 0xdac01bed")                          /* ctz xzr */                 \
+    X("CSSC", 1, 0, 0, ".inst 0xdac01c21")                          /* cnt */                     \
+    X("CSSC", 1, 0, 0, ".inst 0x5ac01c2d")                          /* cnt */                     \
+    X("CSSC", 2, 0, 0, ".inst 0xdac02021\n cset w11, eq")           /* abs */                     \
+    X("CSSC", 2, 0, 0, ".inst 0x1ac26022\n cset w11, eq")           /* smax */                    \
+    X("CSSC", 1, 0, 0, ".inst 0x9ac2642d")                          /* umax */                    \
+    X("CSSC", 1, 0, 0, ".inst 0x9ac2682d")                          /* smin */                    \
+    X("CSSC", 1, 0, 0, ".inst 0x1ac26c2d")                          /* umin */                    \
+    X("CSSC", 1, 0, 0, ".inst 0x91c2002d")                          /* smax #-128 */              \
+    X("CSSC", 2, 0, 0, ".inst 0x11ca0021\n cset w11, eq")           /* smin #-128 */              \
+    X("CSSC", 1, 0, 0, ".inst 0x11c7fc2d")                          /* umax #255 */               \
+    X("CSSC", 1, 0, 0, ".inst 0x91ce002d")                          /* umin #128 */               \
+    X("CSSC", 1, 0, 0, ".inst 0x9ac2603f")                          /* smax xzr */                \
+    X("CSSC", 1, 0, 0, ".inst 0x11cc203f")                          /* umin wzr */                \
     X("CRC32", 1, 0, 0, "crc32x w9, w10, x11")                                                    \
     X("CRC32", 1, 0, 0, "crc32cx w15, w16, x17")                                                  \
     X("CRC32", 1, 0, 0, "crc32b w1, w2, w3")                                                      \

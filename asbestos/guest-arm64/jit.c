@@ -2293,6 +2293,50 @@ static void tc_after(struct em *e, uint32_t x) {
         e->tc_g = -1;
 }
 
+// Lower CSSC to baseline instructions so the same translation works in
+// portable AOT images. CMP only changes host flags; reload guest NZCV on demand.
+static bool emit_cssc(struct em *e, uint32_t x, enum arm64_cssc_op op) {
+    unsigned rd = ARM64_RD(x), rn = ARM64_RN(x), rm = ARM64_RM(x);
+    if (rd == 31) return true;
+    unsigned n = rn == 31 ? 31 : hreg(e, rn);
+    // Read both sources before allocating an aliased destination.
+    unsigned m = 31;
+    if (op >= CSSC_SMAX && !arm64_cssc_immediate(x) && rm != 31)
+        m = hreg(e, rm);
+    unsigned d = hdst(e, rd);
+    uint32_t sf = x & 0x80000000u;
+    if (op == CSSC_CTZ) {
+        put(e, sf | 0x5AC00000u | (n << 5) | d);          // rbit
+        put(e, sf | 0x5AC01000u | (d << 5) | d);          // clz
+    } else if (op == CSSC_CNT) {
+        put(e, (sf ? 0x9E670010u : 0x1E270010u) | (n << 5)); // fmov d16, xn / s16, wn
+        put(e, 0x0E205A10u);                               // cnt v16.8b, v16.8b
+        put(e, 0x0E31BA10u);                               // addv b16, v16.8b
+        put(e, 0x1E260200u | d);                           // fmov wd, s16
+    } else if (op == CSSC_ABS) {
+        put(e, sf | 0x6B1F001Fu | (n << 5));              // cmp rn, zr
+        put(e, sf | 0x5A805400u | (n << 16) | (n << 5) | d); // cneg rd, rn, mi
+        e->hflags = false;
+    } else {
+        static const unsigned cond[] = {
+            [CSSC_SMAX] = COND_GE, [CSSC_UMAX] = COND_CS,
+            [CSSC_SMIN] = COND_LT, [CSSC_UMIN] = COND_CC,
+        };
+        if (arm64_cssc_immediate(x)) {
+            unsigned imm = (x >> 10) & 255;
+            bool neg = (op == CSSC_SMAX || op == CSSC_SMIN) && imm >= 128;
+            // MOVN for negative signed bytes, MOVZ otherwise.
+            put(e, sf | (neg ? 0x12800000u : 0x52800000u) | ((neg ? 255 - imm : imm) << 5) | T_P);
+            m = T_P;
+        }
+        put(e, sf | 0x6B00001Fu | (m << 16) | (n << 5));  // cmp rn, rm
+        put(e, sf | 0x1A800000u | (m << 16) | (cond[op] << 12) | (n << 5) | d);
+        e->hflags = false;
+    }
+    writeback(e, rd);
+    return !e->fail;
+}
+
 // Translate one guest instruction. has_mem: set if it may bail out.
 static bool emit_insn1(struct em *e, uint32_t x, uint64_t pc, unsigned spos, bool *has_mem);
 static bool emit_insn(struct em *e, uint32_t x, uint64_t pc, unsigned spos, bool *has_mem) {
@@ -2383,6 +2427,9 @@ static bool emit_insn1(struct em *e, uint32_t x, uint64_t pc, unsigned spos, boo
         if (read && rt != 31) writeback(e, rt);
         return true;
     }
+    enum arm64_cssc_op cssc = arm64_cssc_decode(x);
+    if (cssc != CSSC_NONE)
+        return emit_cssc(e, x, cssc);
     uint32_t out;
     bool rflags = false, wflags = false;
     if ((x & 0x1F800000u) == 0x11000000u) {                // add/sub immediate

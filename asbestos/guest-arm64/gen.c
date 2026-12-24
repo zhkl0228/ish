@@ -1484,10 +1484,27 @@ static int try_fuse_subs_reg_bcond(struct gen_state *state, uint32_t rd, uint32_
     return 0;
 }
 
+static int gen_cssc(struct gen_state *state, uint32_t insn, enum arm64_cssc_op op) {
+    extern void gadget_cssc_ctz(void), gadget_cssc_cnt(void), gadget_cssc_abs(void);
+    extern void gadget_cssc_smax(void), gadget_cssc_umax(void), gadget_cssc_smin(void), gadget_cssc_umin(void);
+    static void (*const gadgets[])(void) = {
+        [CSSC_CTZ] = gadget_cssc_ctz, [CSSC_CNT] = gadget_cssc_cnt, [CSSC_ABS] = gadget_cssc_abs,
+        [CSSC_SMAX] = gadget_cssc_smax, [CSSC_UMAX] = gadget_cssc_umax,
+        [CSSC_SMIN] = gadget_cssc_smin, [CSSC_UMIN] = gadget_cssc_umin,
+    };
+    gen(state, (unsigned long) gadgets[op]);
+    gen(state, insn);
+    return 1;
+}
+
 /*
  * Data Processing (Immediate)
  */
 static int gen_dp_imm(struct gen_state *state, uint32_t insn) {
+    enum arm64_cssc_op cssc = arm64_cssc_decode(insn);
+    if (cssc != CSSC_NONE)
+        return gen_cssc(state, insn, cssc);
+
     uint32_t op0 = (insn >> 23) & 0x7;
 
     // PC-relative addressing (ADR, ADRP)
@@ -3432,6 +3449,10 @@ static int gen_ldst(struct gen_state *state, uint32_t insn) {
  * Data Processing (Register)
  */
 static int gen_dp_reg(struct gen_state *state, uint32_t insn) {
+    enum arm64_cssc_op cssc = arm64_cssc_decode(insn);
+    if (cssc != CSSC_NONE)
+        return gen_cssc(state, insn, cssc);
+
     uint32_t op0 = (insn >> 30) & 1;
     uint32_t op1 = (insn >> 28) & 1;
     uint32_t op2 = (insn >> 21) & 0xf;

@@ -33,6 +33,30 @@
 // Instruction size (sf bit, bit 31)
 #define ARM64_SF(insn)  (((insn) >> 31) & 0x1)   // 0=32-bit, 1=64-bit
 
+// FEAT_CSSC. The four min/max operations have the same order in
+// the two-register and immediate encodings.
+enum arm64_cssc_op {
+    CSSC_NONE, CSSC_CTZ, CSSC_CNT, CSSC_ABS,
+    CSSC_SMAX, CSSC_UMAX, CSSC_SMIN, CSSC_UMIN,
+};
+
+static inline bool arm64_cssc_immediate(uint32_t x) {
+    return (x & 0x7ff00000u) == 0x11c00000u;
+}
+
+static inline enum arm64_cssc_op arm64_cssc_decode(uint32_t x) {
+    if (arm64_cssc_immediate(x))
+        return CSSC_SMAX + ((x >> 18) & 3);
+    if ((x & 0x7fe0f000u) == 0x1ac06000u)
+        return CSSC_SMAX + ((x >> 10) & 3);
+    if ((x & 0x7fff0000u) == 0x5ac00000u) {
+        unsigned op = (x >> 10) & 63;
+        if (op >= 6 && op <= 8)
+            return CSSC_CTZ + (op - 6);
+    }
+    return CSSC_NONE;
+}
+
 // LDAPUR/STLUR: imm9 byte offset, no writeback. Sign extension is
 // defined for byte/halfword to W or X and word to X only.
 static inline bool arm64_is_rcpc_unscaled(uint32_t insn) {

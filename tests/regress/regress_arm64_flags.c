@@ -78,7 +78,46 @@ static void test_clrex(void) {
     }
 }
 
+// CSSC leaves NZCV unchanged, even when lowered to CMP and CSEL.
+// Read all 64 bits of X0 to catch W writes that leave stale high bits.
+#define CSSC(word, a, b, expected) do { \
+    uint64_t result, flags, want = (expected); \
+    __asm__ volatile("mov x0, #-1\n mov x1, %2\n mov x2, %3\n msr nzcv, %4\n" \
+                     ".inst " #word "\n mrs %0, nzcv\n mov %1, x0" \
+                     : "=r"(flags), "=r"(result) \
+                     : "r"((uint64_t)(a)), "r"((uint64_t)(b)), "r"((uint64_t)f << 28) \
+                     : "x0", "x1", "x2", "cc"); \
+    check(#word, f, (a), flags, f); \
+    if (result == want) passed++; \
+    else if (failed++ < 10) \
+        printf("FAIL CSSC " #word " got=%" PRIx64 " want=%" PRIx64 "\n", result, want); \
+} while (0)
+
+static void test_cssc(void) {
+    for (unsigned f = 0; f < 16; f++) {
+        CSSC(0x5ac01820, 1ULL << 40, 0, 32);           // ctz w0, w1
+        CSSC(0xdac01820, 1ULL << 40, 0, 40);           // ctz x0, x1
+        CSSC(0xdac01be0, 0, 0, 64);                   // ctz x0, xzr
+        CSSC(0x5ac01c20, UINT64_MAX, 0, 32);          // cnt w0, w1
+        CSSC(0xdac01c20, UINT64_MAX, 0, 64);          // cnt x0, x1
+        CSSC(0x5ac02020, INT32_MIN, 0, 1ULL << 31);   // abs w0, w1
+        CSSC(0xdac02020, INT64_MIN, 0, 1ULL << 63);   // abs x0, x1
+        CSSC(0xdac02020, -15, 0, 15);
+        CSSC(0x1ac26020, -1, 2, 2);                   // smax w0, w1, w2
+        CSSC(0x9ac26420, -1, 2, UINT64_MAX);          // umax x0, x1, x2
+        CSSC(0x9ac26820, -2, 1, UINT64_MAX - 1);      // smin x0, x1, x2
+        CSSC(0x1ac26c20, -1, 2, 2);                   // umin w0, w1, w2
+        CSSC(0x91c20020, -129, 0, -128);              // smax x0, x1, #-128
+        CSSC(0x11cbfc20, 0, 0, UINT32_MAX);           // smin w0, w1, #-1
+        CSSC(0x11c7fc20, 1, 0, 255);                  // umax w0, w1, #255
+        CSSC(0x91ce0020, -1, 0, 128);                 // umin x0, x1, #128
+        CSSC(0x9ac16be0, 1, 0, 0);                    // smin x0, xzr, x1
+        CSSC(0x9adf6c20, 1, 0, 0);                    // umin x0, x1, xzr
+    }
+}
+
 int main(void) {
+    test_cssc();
     test_flags();
     test_clrex();
     printf("%u passed, %u failed\n", passed, failed);
