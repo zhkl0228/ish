@@ -306,6 +306,12 @@ void handle_interrupt(int interrupt) {
         if (current->group->doing_group_exit)
             do_exit(current->group->group_exit_code);
         ISH_SIGNPOST_SCOPE_END(syscall, "syscall", _sc_spid);
+    } else if (interrupt == INT_ALIGNMENT) {
+        gpf_use_precise_pc(cpu);
+        force_signal(current, SIGBUS_, (struct siginfo_) {
+            .code = BUS_ADRALN_,
+            .fault.addr = cpu->segfault_addr,
+        }, false);
     } else if (interrupt == INT_GPF) {
         if (ish_exec_trace())
             fprintf(stderr, "INT_GPF pid=%d pc=0x%llx fault=0x%llx write=%d\n",

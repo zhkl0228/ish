@@ -125,7 +125,7 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
 // The instructions under test: group, the instructions (1 or 2), and the
 // registers holding an address into the memory (0: none): p at its set's
 // offset, p2 at 8 bytes past it. q0..q7 are the only V registers compared.
-// Use raw LDAPR encodings so the test still assembles for the baseline target.
+// Use raw RCpc encodings so the test still assembles for the baseline target.
 #define INSNS(X)                                                                                  \
     X("ldapr", 1, 2, 0, ".inst 0xf8bfc049")                                                       \
     X("ldapr", 1, 2, 0, ".inst 0xb8bfc04a")                                                       \
@@ -154,6 +154,21 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("ldtr, sttr", 2, 2, 0, "sub x2, x2, #255\n sttr x3, [x2, #255]")                            \
     X("ldtr, sttr", 1, 16, 0, "ldtr xzr, [x16, #4]")                                              \
     X("ldtr, sttr", 1, 2, 0, "sttr xzr, [x2, #-8]")                                               \
+    X("ldapur, stlur", 1, 2, 0, ".inst 0x19401049")                                               \
+    X("ldapur, stlur", 1, 16, 0, ".inst 0x595fe20a")                                              \
+    X("ldapur, stlur", 1, 2, 0, ".inst 0x99404043")                                               \
+    X("ldapur, stlur", 1, 16, 0, ".inst 0xd95f820b")                                              \
+    X("ldapur, stlur", 1, 2, 0, ".inst 0x19dfb04c")                                               \
+    X("ldapur, stlur", 1, 16, 0, ".inst 0x19803204")                                              \
+    X("ldapur, stlur", 1, 2, 0, ".inst 0x59c0204d")                                               \
+    X("ldapur, stlur", 1, 16, 0, ".inst 0x599fe20e")                                              \
+    X("ldapur, stlur", 2, 2, 0, "add x2, x2, #256\n .inst 0x99900049")                            \
+    X("ldapur, stlur", 1, 16, 0, ".inst 0x191ff205")                                              \
+    X("ldapur, stlur", 1, 2, 0, ".inst 0x5900a04a")                                               \
+    X("ldapur, stlur", 1, 16, 0, ".inst 0x991fc20b")                                              \
+    X("ldapur, stlur", 2, 2, 0, "sub x2, x2, #255\n .inst 0xd90ff043")                            \
+    X("ldapur, stlur", 1, 16, 0, ".inst 0xd940021f")                                              \
+    X("ldapur, stlur", 1, 2, 0, ".inst 0xd91f805f")                                               \
     X("ldar, stlr", 1, 2, 0, "ldar x9, [x2]")                                                     \
     X("ldar, stlr", 1, 2, 0, "ldar w10, [x2]")                                                    \
     X("ldar, stlr", 1, 16, 0, "ldarb w11, [x16]")                                                 \
@@ -183,6 +198,11 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("LSE atomics", 1, 2, 0, "staddl x10, [x2]")                                                 \
     X("LSE atomics", 1, 16, 0, "ldsetb w12, w13, [x16]")                                          \
     X("LSE atomics", 1, 2, 0, "swph w9, w10, [x2]")                                               \
+    X("LSE atomics", 1, 2, 0, "ldsmaxalb w9, w10, [x2]")                                          \
+    X("LSE atomics", 1, 16, 0, "ldsminh w12, w13, [x16]")                                         \
+    X("LSE atomics", 1, 2, 0, "ldumaxa w9, w9, [x2]")                                             \
+    X("LSE atomics", 1, 16, 0, "lduminl x12, x13, [x16]")                                         \
+    X("LSE atomics", 1, 2, 0, "stsmax x9, [x2]")                                                  \
     X("FP and SIMD register offset", 1, 2, 0, "ldr d0, [x2, x3, lsl #3]")                         \
     X("FP and SIMD register offset", 1, 2, 0, "ldr s5, [x2, w17, uxtw #2]")                       \
     X("FP and SIMD register offset", 1, 2, 0, "ldr q4, [x2, x3, lsl #4]")                         \

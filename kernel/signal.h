@@ -73,6 +73,7 @@ struct sigaction_ {
 #define CLD_STOPPED_ 5
 #define CLD_CONTINUED_ 6
 #define TRAP_TRACE_ 2
+#define BUS_ADRALN_ 1
 #define SEGV_MAPERR_ 1
 #define SEGV_ACCERR_ 2
 

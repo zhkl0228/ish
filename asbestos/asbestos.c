@@ -1658,7 +1658,7 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         in_jit = 0;
         jit_frame = NULL;
         frame->cpu.segfault_precise_pc = 0;
-        if (interrupt == INT_GPF)
+        if (interrupt == INT_GPF || interrupt == INT_ALIGNMENT)
             fiber_fix_fault_pc(asbestos, frame, tlb);
 #ifdef ISH_JIT
         // a block hot, at its start (cpu->pc): translated, then run on

@@ -11,6 +11,7 @@
 #define INT_FPU 7 // do not try to use the fpu. instead, try to realize the truth: there is no fpu.
 #define INT_DOUBLE 8 // interrupt during interrupt, i.e. interruptception
 #define INT_GPF 13
+#define INT_ALIGNMENT 17
 #define INT_TIMER 32
 #define INT_SYSCALL 0x80
 #define INT_JIT_CRASH 0x100  // JIT SIGSEGV recovery (stale TLB after CoW)

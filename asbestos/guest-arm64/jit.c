@@ -1999,6 +1999,15 @@ static bool emit_ldst_structure(struct em *e, uint32_t x, unsigned spos) {
     return true;
 }
 
+// Let the gadget deliver SIGBUS at the guest PC before an ordered
+// access crosses a 16-byte boundary. The following TLB lookup sets NZCV.
+static void check_ordered(struct em *e, unsigned size, unsigned spos) {
+    if (size == 0) return;
+    put(e, 0x12000C00u | (T_A << 5) | T_P);                         // and w8, w9, #15
+    put(e, 0x7100001Fu | ((16 - (1u << size)) << 10) | (T_P << 5)); // cmp w8, #limit
+    branch_stub(e, spos, 2);                                        // b.hi stub
+}
+
 static void clear_exclusive(struct em *e) {
     unsigned off = (unsigned) offsetof(struct cpu_state, excl_addr);
     put(e, 0x92800000u | T_P);                                          // movn x8, #0
@@ -2019,6 +2028,7 @@ static bool emit_excl(struct em *e, uint32_t x, unsigned spos) {
         bool load = (x >> 22) & 1;
         int ht = rt == 31 ? 31 : hreg(e, rt);
         put(e, 0xAA0003E0u | ((uint32_t) hreg(e, gn) << 16) | T_A);         // mov x9, xn
+        check_ordered(e, size, spos);
         tlb_lookup(e, 1u << size, !load, spos, gn);
         put(e, (x & ~0x3FFu) | (T_A << 5) | (uint32_t) ht);                // ldar/stlr wt, [x9]
         if (load && rt != 31) writeback(e, rt);
@@ -2073,6 +2083,7 @@ static bool emit_excl(struct em *e, uint32_t x, unsigned spos) {
         int ht = rt == 31 ? 31 : hreg(e, rt);
         int hs = rs == 31 ? 31 : hreg(e, rs);
         put(e, 0xAA0003E0u | ((uint32_t) hreg(e, gn) << 16) | T_A);         // mov x9, xn
+        check_ordered(e, size, spos);
         tlb_lookup(e, 1u << size, true, spos, gn);
         put(e, (x & ~0x001F03FFu) | ((uint32_t) hs << 16) | (T_A << 5) | (uint32_t) ht);   // cas ws, wt, [x9]
         if (rs != 31) writeback(e, rs);
@@ -2085,14 +2096,15 @@ static bool emit_ldst(struct em *e, uint32_t x, unsigned spos) {
     if (x & (1u << 26))
         return simd_on && emit_ldst_fp(e, x, spos);
     if ((x & 0x3F200C00u) == 0x38200000u) {                     // LSE atomics (b, h, w, x; acquire, release)
-        // ldadd, ldclr, ldeor, ldset, swp: those claude.exe's hot blocks had
+        // LDADD through LDUMIN (0..7) and SWP (8).
         unsigned op = (x >> 12) & 15;
-        if (!(op <= 3 || op == 8)) return false;
+        if (op > 8) return false;
         unsigned size = x >> 30;
         int rt = x & 31, rn = (x >> 5) & 31, rs = (x >> 16) & 31;
         int ht = rt == 31 ? 31 : hreg(e, rt);
         int hs = rs == 31 ? 31 : hreg(e, rs);
         put(e, 0xAA0003E0u | ((uint32_t) hreg(e, rn == 31 ? G_SP : rn) << 16) | T_A);   // mov x9, xn
+        check_ordered(e, size, spos);
         tlb_lookup(e, 1u << size, true, spos, rn == 31 ? G_SP : rn);
         put(e, (x & ~0x001F03FFu) | ((uint32_t) hs << 16) | (T_A << 5) | (uint32_t) ht);   // ldadd ws, wt, [x9]
         if (rt != 31) writeback(e, rt);
@@ -2135,7 +2147,10 @@ static bool emit_ldst(struct em *e, uint32_t x, unsigned spos) {
     int64_t imm = 0;
     int wbmode = 0;   // 0 none, 1 post, 2 pre
     bool regoff = false;
-    if ((x & 0x3B000000u) == 0x39000000u) {                       // unsigned offset
+    bool ordered = arm64_is_rcpc_unscaled(x);
+    if (ordered) {
+        imm = sext((x >> 12) & 0x1ff, 9);
+    } else if ((x & 0x3B000000u) == 0x39000000u) {                // unsigned offset
         imm = (int64_t) ((x >> 10) & 0xfff) << size;
     } else if ((x & 0x3B200000u) == 0x38000000u) {                // imm9 forms
         unsigned k = (x >> 10) & 3;
@@ -2170,10 +2185,16 @@ static bool emit_ldst(struct em *e, uint32_t x, unsigned spos) {
     }
     if (prfm)
         goto writeback_base;
+    if (ordered) {
+        check_ordered(e, size, spos);
+        // Keep the access next to the TLB check for access_exit().
+        if (!load) put(e, 0xD5033BBFu);                          // dmb ish
+    }
     tlb_lookup_offset(e, 1u << size, !load, spos, regoff ? -1 : gn);
     {
         int ht = rt == 31 ? 31 : map_gpr(e, rt, !load);
         put(e, (x & LDST_SIZE_OPC) | LDST_INDEXED | (uint32_t) ht);
+        if (ordered && load) put(e, 0xD5033BBFu);                // dmb ish
         if (load && rt != 31)
             writeback(e, rt);
     }

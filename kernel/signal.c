@@ -501,12 +501,19 @@ static void setup_sigframe(struct siginfo_ *info, struct sigframe_ *frame) {
 #define ESR_WNR (1u << 6)
 #define ESR_FSC_TRANSLATION_L3 0x07
 #define ESR_FSC_PERMISSION_L3 0x0f
+#define ESR_FSC_ALIGNMENT 0x21
 static void setup_esr_context(struct sigcontext_ *sc, struct siginfo_ *info, struct cpu_state *cpu) {
-    if (info->sig != SIGSEGV_ || (info->code != SEGV_MAPERR_ && info->code != SEGV_ACCERR_))
+    unsigned fsc;
+    if (info->sig == SIGBUS_ && info->code == BUS_ADRALN_)
+        fsc = ESR_FSC_ALIGNMENT;
+    else if (info->sig == SIGSEGV_ && info->code == SEGV_MAPERR_)
+        fsc = ESR_FSC_TRANSLATION_L3;
+    else if (info->sig == SIGSEGV_ && info->code == SEGV_ACCERR_)
+        fsc = ESR_FSC_PERMISSION_L3;
+    else
         return;
-    bool fetch = sc->fault_address == sc->pc;
-    uint64_t esr = (uint64_t) (fetch ? ESR_EC_IABT_LOW : ESR_EC_DABT_LOW) << 26 | ESR_IL |
-        (info->code == SEGV_MAPERR_ ? ESR_FSC_TRANSLATION_L3 : ESR_FSC_PERMISSION_L3);
+    bool fetch = fsc != ESR_FSC_ALIGNMENT && sc->fault_address == sc->pc;
+    uint64_t esr = (uint64_t) (fetch ? ESR_EC_IABT_LOW : ESR_EC_DABT_LOW) << 26 | ESR_IL | fsc;
     if (!fetch && cpu->segfault_was_write)
         esr |= ESR_WNR;
     // in place of the terminator after the FPSIMD context, which goes after it

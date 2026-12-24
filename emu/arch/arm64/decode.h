@@ -33,6 +33,15 @@
 // Instruction size (sf bit, bit 31)
 #define ARM64_SF(insn)  (((insn) >> 31) & 0x1)   // 0=32-bit, 1=64-bit
 
+// LDAPUR/STLUR: imm9 byte offset, no writeback. Sign extension is
+// defined for byte/halfword to W or X and word to X only.
+static inline bool arm64_is_rcpc_unscaled(uint32_t insn) {
+    if ((insn & 0x3f200c00u) != 0x19000000u)
+        return false;
+    unsigned size = insn >> 30, opc = (insn >> 22) & 3;
+    return opc < 2 || size < 2 || (size == 2 && opc == 2);
+}
+
 // LDAPR (RCpc) can use the stronger LDAR (RCsc) acquire, preserving size and registers.
 static inline uint32_t arm64_strengthen_acquire(uint32_t insn) {
     if ((insn & 0x3ffffc00u) == 0x38bfc000u)

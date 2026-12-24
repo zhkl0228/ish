@@ -45,6 +45,20 @@
     and _addr, x27, #0xffffffffffff
     gret
 
+// LSE2: an ordered access must fit in one aligned 16-byte block.
+// Parameter: last valid starting offset, write flag in bit 8.
+.gadget check_ordered
+    ldr x8, [_pc], #8
+    and w9, w7, #15
+    cmp w9, w8, uxtb
+    b.hi 1f
+    gret
+1:  str _addr, [_cpu, #CPU_segfault_addr]
+    lsr w8, w8, #8
+    strb w8, [_cpu, #CPU_segfault_was_write]
+    mov w0, #INT_ALIGNMENT
+    b fiber_exit
+
 // Fast path: calculate address from base reg + immediate, no SP, no writeback save.
 // Condition: rn != 31. Used when the consumer load/store does not need the
 // guest address preserved across read_prep (i.e., no pre-indexed LDP/STP).

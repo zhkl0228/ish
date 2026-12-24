@@ -802,6 +802,7 @@ extern void gadget_store32(void);
 extern void gadget_store16(void);
 extern void gadget_store8(void);
 extern void gadget_calc_addr_imm(void);
+extern void gadget_check_ordered(void);
 extern void gadget_calc_addr_reg(void);
 extern void gadget_calc_addr_base(void);
 extern void gadget_calc_addr_pc_rel(void);
@@ -2336,10 +2337,47 @@ static void gen_sxtw_reg(struct gen_state *state, uint32_t r) {
     gen(state, r);
 }
 
+static void gen_ordered_addr(struct gen_state *state, unsigned rn, int offset, unsigned size, bool write) {
+    gen(state, (unsigned long) gadget_calc_addr_imm);
+    gen(state, rn | ((uint64_t) offset << 8));
+    if (size) {
+        gen(state, (unsigned long) gadget_check_ordered);
+        gen(state, (16 - (1u << size)) | (write << 8));
+    }
+}
+
+// Use the same barriers for RCpc and the stronger LDAR/STLR ordering.
+static void gen_ordered(struct gen_state *state, unsigned rn, unsigned rt, int offset,
+                        unsigned size, unsigned opc) {
+    static void (*const access[4][4])(void) = {
+        {gadget_store8, gadget_store16, gadget_store32, gadget_store64},
+        {gadget_load8, gadget_load16, gadget_load32, gadget_load64},
+        {gadget_load8_sx64, gadget_load16_sx64, gadget_load32_sx},
+        {gadget_load8_sx32, gadget_load16_sx32},
+    };
+    gen_ordered_addr(state, rn, offset, size, opc == 0);
+    if (opc == 0) {
+        gen(state, (unsigned long) gadget_load_reg);
+        gen(state, rt);
+        gen(state, (unsigned long) gadget_dmb);
+    }
+    gen(state, (unsigned long) access[opc][size]);
+    if (opc != 0) {
+        gen(state, (unsigned long) gadget_dmb);
+        gen(state, (unsigned long) gadget_store_reg);
+        gen(state, rt);
+    }
+}
+
 /*
  * Loads and Stores
  */
 static int gen_ldst(struct gen_state *state, uint32_t insn) {
+    if (arm64_is_rcpc_unscaled(insn)) {
+        int offset = (int32_t) (insn << 11) >> 23;
+        gen_ordered(state, ARM64_RN(insn), ARM64_RT(insn), offset, insn >> 30, (insn >> 22) & 3);
+        return 1;
+    }
     insn = arm64_strengthen_acquire(insn);
     uint32_t op0 = (insn >> 28) & 0xf;
 
@@ -2361,10 +2399,7 @@ static int gen_ldst(struct gen_state *state, uint32_t insn) {
             return 0;
         }
 
-        // Generate address from Rn
-        gen(state, (unsigned long) gadget_calc_addr_imm);
-        gen(state, rn | (0ULL << 8));  // offset = 0
-
+        gen_ordered_addr(state, rn, 0, size, true);
         if (R) gen(state, (unsigned long) gadget_dmb);  // release barrier before
         // Perform atomic RMW (returns old value in _tmp)
         gen(state, (unsigned long) gadget_atomic_rmw);
@@ -2445,10 +2480,7 @@ static int gen_ldst(struct gen_state *state, uint32_t insn) {
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t rt = insn & 0x1f;          // new value
 
-        // Generate address from Rn
-        gen(state, (unsigned long) gadget_calc_addr_imm);
-        gen(state, rn | (0ULL << 8));  // offset = 0
-
+        gen_ordered_addr(state, rn, 0, size, true);
         if (R) gen(state, (unsigned long) gadget_dmb);  // release barrier before
         // Perform CAS (returns old value in _tmp)
         gen(state, (unsigned long) gadget_atomic_cas);
@@ -3316,41 +3348,7 @@ static int gen_ldst(struct gen_state *state, uint32_t insn) {
         // for non-pair, but some compilers emit non-standard values).
 
         if (o2 == 1) {
-            // STLR/LDAR/LDLAR/STLLR — non-exclusive, non-pair
-            // With acquire/release memory ordering via DMB barriers.
-            // Guest threads share host memory, so real barriers are required.
-            if (L) {
-                // LDAR (load-acquire): load + DMB after
-                gen(state, (unsigned long) gadget_calc_addr_imm);
-                gen(state, rn | (0ULL << 8));
-                void (*load_gadget)(void) = NULL;
-                switch (size) {
-                case 0: load_gadget = gadget_load8; break;
-                case 1: load_gadget = gadget_load16; break;
-                case 2: load_gadget = gadget_load32; break;
-                case 3: load_gadget = gadget_load64; break;
-                }
-                gen(state, (unsigned long) load_gadget);
-                gen(state, (unsigned long) gadget_dmb);
-                gen(state, (unsigned long) gadget_store_reg);
-                gen(state, rt);
-            } else {
-                // STLR (store-release): DMB before + store
-                gen(state, (unsigned long) gadget_load_reg);
-                gen(state, rt);
-                gen(state, (unsigned long) gadget_calc_addr_imm);
-                gen(state, rn | (0ULL << 8));
-                gen(state, (unsigned long) gadget_dmb);
-                void (*store_gadget)(void) = NULL;
-                switch (size) {
-                case 0: store_gadget = gadget_store8; break;
-                case 1: store_gadget = gadget_store16; break;
-                case 2: store_gadget = gadget_store32; break;
-                case 3: store_gadget = gadget_store64; break;
-                }
-                gen(state, (unsigned long) store_gadget);
-                // No Rs writeback for STLR/STLLR (non-exclusive)
-            }
+            gen_ordered(state, rn, rt, 0, size, L);
         } else if (L) {
             // LDXR/LDAXR - Load exclusive
             gen(state, (unsigned long) gadget_calc_addr_imm);
