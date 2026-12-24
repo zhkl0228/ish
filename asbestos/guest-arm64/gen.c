@@ -753,6 +753,12 @@ extern void gadget_mrs_tpidr(void);
 extern void gadget_mrs_sysreg(void);
 extern void gadget_mrs_nzcv(void);
 extern void gadget_msr_nzcv(void);
+extern void gadget_cfinv(void);
+extern void gadget_axflag(void);
+extern void gadget_xaflag(void);
+extern void gadget_rmif(void);
+extern void gadget_setf8(void);
+extern void gadget_setf16(void);
 extern void gadget_msr_fpcr(void);
 extern void gadget_msr_fpsr(void);
 extern void gadget_msr_daif(void);
@@ -840,6 +846,7 @@ extern void gadget_atomic_casp32(void);
 
 // Memory barrier (DMB ISH) for acquire/release semantics
 extern void gadget_dmb(void);
+extern void gadget_clrex(void);
 extern void gadget_dc_zva(void);          // DC ZVA: zero a 64-byte block
 extern void gadget_ic_ivau(void);          // IC IVAU: invalidate translated code for a page (SMC)
 
@@ -1541,7 +1548,7 @@ static int gen_dp_imm(struct gen_state *state, uint32_t insn) {
     }
 
     // Add/subtract (immediate)
-    if ((op0 & 0x6) == 0x2) {
+    if (op0 == 0x2) {
         uint32_t sf = (insn >> 31) & 1;       // 0=32-bit, 1=64-bit
         uint32_t op = (insn >> 30) & 1;       // 0=ADD, 1=SUB
         uint32_t S = (insn >> 29) & 1;        // Set flags
@@ -1624,8 +1631,8 @@ static int gen_dp_imm(struct gen_state *state, uint32_t insn) {
     }
 
     // EXTR - Extract register (concatenate and shift)
-    // Matches: 0b10010011110xxxxx (64-bit) / 0b00010011110xxxxx (32-bit)
-    if ((insn & 0xffe00000) == 0x93c00000 || (insn & 0xffe00000) == 0x13800000) {
+    // N equals sf. The 32-bit form has only five shift bits.
+    if ((insn & 0xffe00000) == 0x93c00000 || (insn & 0xffe08000) == 0x13800000) {
         uint32_t sf = (insn >> 31) & 1;
         uint32_t rm = (insn >> 16) & 0x1f;
         uint32_t imm = (insn >> 10) & 0x3f;
@@ -2125,7 +2132,7 @@ static int gen_branch(struct gen_state *state, uint32_t insn) {
         // CLREX — Clear Exclusive Monitor
         // Encoding: 1101 0101 0000 0011 0011 CRm 0101 1111 = 0xd503305f | (CRm << 8)
         if ((insn & 0xfffff0ff) == 0xd503305f) {
-            // NOP — exclusive monitor is cleared by STXR/STLXR in our implementation
+            gen(state, (unsigned long) gadget_clrex);
             return 1;
         }
 
@@ -2164,6 +2171,13 @@ static int gen_branch(struct gen_state *state, uint32_t insn) {
             (insn & 0xffffffe0) == 0xd50b7b20 ||  // DC CVAU
             (insn & 0xffffffe0) == 0xd50b7a20) {  // DC CVAC
             return 1;  // NOP — no cache to maintain
+        }
+
+        // FlagM and FlagM2 manipulate NZCV without reading a general register.
+        if (insn == 0xd500401f || insn == 0xd500403f || insn == 0xd500405f) {
+            gen(state, (unsigned long) (insn == 0xd500401f ? gadget_cfinv :
+                                        insn == 0xd500403f ? gadget_xaflag : gadget_axflag));
+            return 1;
         }
 
         // MRS/MSR NZCV (condition flags register)
@@ -3602,7 +3616,7 @@ static int gen_dp_reg(struct gen_state *state, uint32_t insn) {
 
     // Add/subtract (extended register)
     // Pattern: sf:op:S:01011:00:1:Rm:option:imm3:Rn:Rd
-    if ((insn & 0x1f200000) == 0x0b200000) {
+    if ((insn & 0x1fe00000) == 0x0b200000) {
         uint32_t sf = (insn >> 31) & 1;
         uint32_t op = (insn >> 30) & 1;  // 0=ADD, 1=SUB
         uint32_t S = (insn >> 29) & 1;
@@ -3611,6 +3625,11 @@ static int gen_dp_reg(struct gen_state *state, uint32_t insn) {
         uint32_t imm3 = (insn >> 10) & 0x7;
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t rd = insn & 0x1f;
+
+        if (imm3 > 4) {
+            gen_interrupt(state, INT_UNDEFINED);
+            return 0;
+        }
 
         // Select gadget based on op and S bits
         void *gadget;
@@ -3623,6 +3642,21 @@ static int gen_dp_reg(struct gen_state *state, uint32_t insn) {
         gen(state, (unsigned long) gadget);
         // Pack: rd | rn<<8 | rm<<16 | option<<24 | imm3<<27 | sf<<30
         gen(state, rd | (rn << 8) | (rm << 16) | ((uint64_t)option << 24) | ((uint64_t)imm3 << 27) | ((uint64_t)sf << 30));
+        return 1;
+    }
+
+    // FlagM. Use the normal register load to handle XZR/WZR.
+    if ((insn & 0xffe07c10) == 0xba000400) { // RMIF Xn, #shift, #mask
+        gen(state, (unsigned long) gadget_load_reg);
+        gen(state, (insn >> 5) & 31);
+        gen(state, (unsigned long) gadget_rmif);
+        gen(state, ((insn >> 15) & 63) | ((uint64_t)(insn & 15) << 28));
+        return 1;
+    }
+    if ((insn & 0xffffbc1f) == 0x3a00080d) { // SETF8 / SETF16
+        gen(state, (unsigned long) gadget_load_reg);
+        gen(state, (insn >> 5) & 31);
+        gen(state, (unsigned long) (insn & (1u << 14) ? gadget_setf16 : gadget_setf8));
         return 1;
     }
 
@@ -3682,8 +3716,8 @@ static int gen_dp_reg(struct gen_state *state, uint32_t insn) {
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t rd = insn & 0x1f;
 
-        if (S != 0) {
-            // S must be 0 for conditional select
+        if (S != 0 || op2_sel >= 2) {
+            // S and bit 11 are fixed at zero.
             gen_interrupt(state, INT_UNDEFINED);
             return 0;
         }
@@ -3718,6 +3752,12 @@ static int gen_dp_reg(struct gen_state *state, uint32_t insn) {
             return 0;
         }
 
+        // CRC32 and CRC32C take an X register only for an eight-byte input.
+        if ((opcode & 0x38) == 0x10 && sf != ((opcode & 3) == 3)) {
+            gen_interrupt(state, INT_UNDEFINED);
+            return 0;
+        }
+
         // Try 64-bit fast path for shifts (sf=1, rd/rn/rm != 31)
         bool shift_fast = sf && rd != 31 && rn != 31 && rm != 31;
         if (shift_fast) {
@@ -3746,11 +3786,11 @@ static int gen_dp_reg(struct gen_state *state, uint32_t insn) {
             case 0x10: gadget = gadget_crc32b; break;
             case 0x11: gadget = gadget_crc32h; break;
             case 0x12: gadget = gadget_crc32w; break;
-            case 0x13: if (!sf) { gen_interrupt(state, INT_UNDEFINED); return 0; } gadget = gadget_crc32x; break;
+            case 0x13: gadget = gadget_crc32x; break;
             case 0x14: gadget = gadget_crc32cb; break;
             case 0x15: gadget = gadget_crc32ch; break;
             case 0x16: gadget = gadget_crc32cw; break;
-            case 0x17: if (!sf) { gen_interrupt(state, INT_UNDEFINED); return 0; } gadget = gadget_crc32cx; break;
+            case 0x17: gadget = gadget_crc32cx; break;
             default:
                 gen_interrupt(state, INT_UNDEFINED);
                 return 0;
@@ -3844,14 +3884,14 @@ static int gen_dp_reg(struct gen_state *state, uint32_t insn) {
             } else if (sf == 1 && op31 == 1) {
                 // SMADDL/SMSUBL (signed 32x32->64)
                 gadget = o0 ? gadget_smsubl : gadget_smaddl;
-            } else if (sf == 1 && op31 == 2) {
+            } else if (sf == 1 && op31 == 2 && !o0) {
                 // SMULH (signed high multiply)
                 gadget = gadget_smulh;
                 // For SMULH, ra is not used but we still pack rd, rn, rm
             } else if (sf == 1 && op31 == 5) {
                 // UMADDL/UMSUBL (unsigned 32x32->64)
                 gadget = o0 ? gadget_umsubl : gadget_umaddl;
-            } else if (sf == 1 && op31 == 6) {
+            } else if (sf == 1 && op31 == 6 && !o0) {
                 // UMULH (unsigned high multiply)
                 gadget = gadget_umulh;
                 // For UMULH, ra is not used but we still pack rd, rn, rm

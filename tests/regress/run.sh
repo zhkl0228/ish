@@ -152,6 +152,17 @@ else
     fi
 
     echo
+    section "ARM64 condition flags and CLREX"
+    if "$CC_GUEST" -static -O2 -Wall -o "$GUEST_ROOT/tmp/regress_arm64_flags" \
+            tests/regress/regress_arm64_flags.c; then
+        ISH_JIT_PIC=1 "$ISH" "$MOUNT_FLAG" "$ROOTFS" /tmp/regress_arm64_flags || status=1
+        rm -f "$GUEST_ROOT/tmp/regress_arm64_flags"
+    else
+        echo "failed to build regress_arm64_flags" >&2
+        status=1
+    fi
+
+    echo
     section "SIMD/FP instruction semantics"
     if "$CC_GUEST" -static -O1 -Wall -o "$GUEST_ROOT/tmp/regress_simd_insns" \
             tests/regress/regress_simd_insns.c tests/regress/regress_simd_insns.S; then

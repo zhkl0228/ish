@@ -1393,6 +1393,12 @@ atomic_cas_segfault:
     mov w0, #INT_GPF
     b fiber_exit
 
+// CLREX cancels both single and pair reservations in the guest monitor.
+.gadget clrex
+    mov x8, #-1
+    str x8, [_cpu, #CPU_excl_addr]
+    gret
+
 /*
  * Memory barrier gadget for DMB/DSB/ISB and acquire/release semantics.
  * Since guest threads run as real host threads sharing the same physical

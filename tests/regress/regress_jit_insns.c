@@ -334,6 +334,11 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("ldr literal", 1, 0, 0, "ldr s1, . + 4")                                                    \
     X("ldr literal", 1, 0, 0, "ldr d0, . - 60")                                                   \
     X("ldr literal", 1, 0, 0, "ldr q2, . + 16")                                                   \
+    X("NZCV", 1, 0, 0, "mrs x10, nzcv")                                                           \
+    X("NZCV", 2, 0, 0, "adds x11, x9, x10\n mrs x1, nzcv")                                        \
+    X("NZCV", 2, 0, 0, "msr nzcv, x9\n mrs x9, nzcv")                                             \
+    X("NZCV", 2, 0, 0, "msr nzcv, x1\n adc x11, x9, x10")                                         \
+    X("NZCV", 2, 0, 0, "msr nzcv, xzr\n mrs x12, nzcv")                                           \
     X("barriers, cntfrq_el0, FPCR", 1, 0, 0, "isb")                                               \
     X("barriers, cntfrq_el0, FPCR", 1, 0, 0, "dsb ish")                                           \
     X("barriers, cntfrq_el0, FPCR", 1, 0, 0, "dsb sy")                                            \

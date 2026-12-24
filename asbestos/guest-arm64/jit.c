@@ -1999,6 +1999,12 @@ static bool emit_ldst_structure(struct em *e, uint32_t x, unsigned spos) {
     return true;
 }
 
+static void clear_exclusive(struct em *e) {
+    unsigned off = (unsigned) offsetof(struct cpu_state, excl_addr);
+    put(e, 0x92800000u | T_P);                                          // movn x8, #0
+    put(e, 0xF9000000u | ((off / 8) << 10) | (1u << 5) | T_P);         // str x8, [x1, #excl_addr]
+}
+
 // Exclusives, load-acquire and store-release, compare and swap: as the
 // gadgets do them (gen.c), with their exclusive monitor, cpu->excl_addr and
 // cpu->excl_val. The registers are read before the TLB lookup, so that the
@@ -2059,8 +2065,7 @@ static bool emit_excl(struct em *e, uint32_t x, unsigned spos) {
         e->buf[bne] = 0x54000001u | ((uint32_t) (e->n - bne) & 0x7ffff) << 5;
         if (rs != 31) put(e, 0x52800020u | (uint32_t) hs);                  // failed: mov ws, #1
         e->buf[b] = 0x14000000u | ((e->n - b) & 0x3ffffff);
-        put(e, 0x92800000u | T_P);                                           // done: movn x8, #0
-        put(e, 0xF9000000u | ((excl_addr / 8) << 10) | (1u << 5) | T_P);     // str x8, [x1, #excl_addr]: cleared
+        clear_exclusive(e);
         if (rs != 31) writeback(e, rs);
         return true;
     }
@@ -2230,7 +2235,7 @@ static void tc_after(struct em *e, uint32_t x) {
     if (g < 0)
         return;
     unsigned r = g == G_SP ? 31 : (unsigned) g, rd = x & 31, rn = (x >> 5) & 31;
-    if ((x & 0x1F000000u) == 0x11000000u && rd == rn && !((x >> 22) & 1))       // add/sub xg, xg, #imm
+    if ((x & 0x1F800000u) == 0x11000000u && rd == rn && !((x >> 22) & 1))       // add/sub xg, xg, #imm
         return;
     bool moved;
     if ((x & 0x0A000000u) == 0x08000000u) {                                     // loads and stores
@@ -2243,7 +2248,7 @@ static void tc_after(struct em *e, uint32_t x) {
     } else if (g == G_SP) {
         // what can write sp: add/sub (immediate, extended register) and the
         // logical immediates, but the flag-setting ones (whose 31 is xzr)
-        moved = rd == 31 && (((x & 0x1F000000u) == 0x11000000u && !((x >> 29) & 1)) ||
+        moved = rd == 31 && (((x & 0x1F800000u) == 0x11000000u && !((x >> 29) & 1)) ||
                              ((x & 0x1FE00000u) == 0x0B200000u && !((x >> 29) & 1)) ||
                              ((x & 0x1F800000u) == 0x12000000u && ((x >> 29) & 3) != 3));
     } else {
@@ -2271,6 +2276,27 @@ static bool emit_insn1(struct em *e, uint32_t x, uint64_t pc, unsigned spos, boo
     if ((x & 0xFFFFF0FFu) == 0xD50330BFu || (x & 0xFFFFF0FFu) == 0xD503309Fu ||
         (x & 0xFFFFF0FFu) == 0xD50330DFu) {                // dmb, dsb, isb: same barrier on the host
         put(e, x);
+        return true;
+    }
+    if ((x & 0xFFFFF0FFu) == 0xD503305Fu) {                // clrex
+        clear_exclusive(e);
+        return true;
+    }
+    if ((x & 0xFFFFFFE0u) == 0xD53B4200u) {                // mrs xt, nzcv
+        int rt = x & 31;
+        if (rt == 31) return true;
+        if (!e->hflags) load_flags(e);
+        int h = hdst(e, rt);
+        put(e, 0xD53B4200u | (uint32_t) h);
+        writeback(e, rt);
+        return true;
+    }
+    if ((x & 0xFFFFFFE0u) == 0xD51B4200u) {                // msr nzcv, xt
+        int rt = x & 31;
+        int h = rt == 31 ? 31 : hreg(e, rt);
+        put(e, 0xD51B4200u | (uint32_t) h);
+        store_flags(e);
+        e->hflags = true;
         return true;
     }
     if (simd_on && emit_fp(e, x)) return !e->fail;                         // scalar FP
@@ -2324,7 +2350,7 @@ static bool emit_insn1(struct em *e, uint32_t x, uint64_t pc, unsigned spos, boo
     }
     uint32_t out;
     bool rflags = false, wflags = false;
-    if ((x & 0x1F000000u) == 0x11000000u) {                // add/sub immediate
+    if ((x & 0x1F800000u) == 0x11000000u) {                // add/sub immediate
         bool S = (x >> 29) & 1;
         out = remap(e, x, S ? F_ZR : F_SP, F_SP, F_NONE, F_NONE, false, &wrote);
         wflags = S;
@@ -2338,7 +2364,7 @@ static bool emit_insn1(struct em *e, uint32_t x, uint64_t pc, unsigned spos, boo
         wflags = S;
     } else if ((x & 0x1F800000u) == 0x12800000u) {         // move wide
         unsigned opc = (x >> 29) & 3;
-        if (opc == 1) return false;
+        if (opc == 1 || (!(x >> 31) && (x & (1u << 22)))) return false;
         out = remap(e, x, F_ZR, F_NONE, F_NONE, F_NONE, opc == 3, &wrote);
     } else if ((x & 0x1F800000u) == 0x13000000u) {         // bitfield
         unsigned opc = (x >> 29) & 3;
@@ -2349,18 +2375,21 @@ static bool emit_insn1(struct em *e, uint32_t x, uint64_t pc, unsigned spos, boo
         if (N != sf || (!sf && ((x >> 10) & 0x820) != 0))
             return false;
         out = remap(e, x, F_ZR, F_ZR, F_NONE, F_NONE, opc == 1, &wrote);
-    } else if ((x & 0x7FA00000u) == 0x13800000u) {         // extr
+    } else if ((x & 0xFFE00000u) == 0x93C00000u || (x & 0xFFE08000u) == 0x13800000u) { // extr
         out = remap(e, x, F_ZR, F_ZR, F_ZR, F_NONE, false, &wrote);
     } else if ((x & 0x1F000000u) == 0x0A000000u) {         // logical shifted register
+        if (!(x >> 31) && (x & 0x8000u)) return false;
         bool S = ((x >> 29) & 3) == 3;
         out = remap(e, x, F_ZR, F_ZR, F_ZR, F_NONE, false, &wrote);
         wflags = S;
     } else if ((x & 0x1F200000u) == 0x0B000000u) {         // add/sub shifted register
+        if (!(x >> 31) && (x & 0x8000u)) return false;
         if (((x >> 22) & 3) == 3) return false;
         bool S = (x >> 29) & 1;
         out = remap(e, x, F_ZR, F_ZR, F_ZR, F_NONE, false, &wrote);
         wflags = S;
     } else if ((x & 0x1FE00000u) == 0x0B200000u) {         // add/sub extended register
+        if (((x >> 10) & 7) > 4) return false;
         bool S = (x >> 29) & 1;
         out = remap(e, x, S ? F_ZR : F_SP, F_SP, F_ZR, F_NONE, false, &wrote);
         wflags = S;
@@ -2369,22 +2398,28 @@ static bool emit_insn1(struct em *e, uint32_t x, uint64_t pc, unsigned spos, boo
         rflags = true;
         wflags = S;
         out = remap(e, x, F_ZR, F_ZR, F_ZR, F_NONE, false, &wrote);
-    } else if ((x & 0x1FE00800u) == 0x1A800000u) {         // conditional select
+    } else if ((x & 0x3FE00800u) == 0x1A800000u) {         // conditional select
         rflags = true;
         out = remap(e, x, F_ZR, F_ZR, F_ZR, F_NONE, false, &wrote);
-    } else if ((x & 0x1FE00010u) == 0x1A400000u) {         // conditional compare (reg / imm)
+    } else if ((x & 0x3FE00410u) == 0x3A400000u) {         // conditional compare (reg / imm)
         rflags = wflags = true;
         bool immf = (x >> 11) & 1;
         out = remap(e, x, F_NONE, F_ZR, immf ? F_NONE : F_ZR, F_NONE, false, &wrote);
     } else if ((x & 0x7FE00000u) == 0x1AC00000u) {         // dp 2 source (32 and 64 bit)
         unsigned op = (x >> 10) & 0x3f;
+        if ((op & 0x38) == 0x10 && (x >> 31) != ((op & 3) == 3)) return false;
         // udiv sdiv lslv lsrv asrv rorv crc32*; not pacga/subp/etc.
         if (!((op >= 2 && op <= 3) || (op >= 8 && op <= 11) || (op >= 16 && op <= 23))) return false;
         out = remap(e, x, F_ZR, F_ZR, F_ZR, F_NONE, false, &wrote);
     } else if ((x & 0x7FFF0000u) == 0x5AC00000u) {         // dp 1 source (opcode2 = 0: rbit/rev/clz/cls)
-        if (((x >> 10) & 0x3f) > 5) return false;
+        unsigned op = (x >> 10) & 0x3f;
+        if (op > 5 || (op == 3 && !(x >> 31))) return false;
         out = remap(e, x, F_ZR, F_ZR, F_NONE, F_NONE, false, &wrote);
     } else if ((x & 0x1F000000u) == 0x1B000000u) {         // data-processing 3 source
+        unsigned op = (x >> 21) & 7;
+        if ((x >> 29) & 3) return false;
+        if (op != 0 && (!(x >> 31) || (op != 1 && op != 2 && op != 5 && op != 6))) return false;
+        if ((op & 3) == 2 && (x & 0x8000u)) return false;   // smulh/umulh
         out = remap(e, x, F_ZR, F_ZR, F_ZR, F_ZR, false, &wrote);
     } else if ((x & 0x0A000000u) == 0x08000000u) {         // loads and stores
         *has_mem = true;

@@ -3545,9 +3545,8 @@ msub_store:
     add x9, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    // Zero-extend to 64-bit and store
-    mov x11, x10
-    str x11, [x9, x8, lsl #3]
+    and w10, w10, #0xf0000000
+    str x10, [x9, x8, lsl #3]
 1:  gret
 
 // MSR NZCV, Xt - write condition flags register
@@ -3564,6 +3563,69 @@ msub_store:
     b 2f
 1:  mov x10, #0
 2:
+    and w10, w10, #0xf0000000
+    str w10, [_cpu, #CPU_nzcv]
+    gret
+
+// Implement FlagM and FlagM2 with baseline instructions on all hosts.
+.gadget cfinv
+    ldr w8, [_cpu, #CPU_nzcv]
+    eor w8, w8, #0x20000000
+    str w8, [_cpu, #CPU_nzcv]
+    gret
+
+// Convert Arm FP flags to external flags: Z' = Z | V, C' = C & ~V.
+.gadget axflag
+    ldr w8, [_cpu, #CPU_nzcv]
+    and w9, w8, #0x10000000
+    orr w8, w8, w9, lsl #2
+    bic w8, w8, w9, lsl #1
+    and w8, w8, #0x60000000
+    str w8, [_cpu, #CPU_nzcv]
+    gret
+
+// Convert external flags to Arm FP flags. Index by Z:C. The four
+// results are less (8), greater (2), unordered (3) and equal (6).
+.gadget xaflag
+    ldr w8, [_cpu, #CPU_nzcv]
+    ubfx w8, w8, #29, #2
+    lsl w8, w8, #2
+    mov w9, #0x6328
+    lsr w9, w9, w8
+    lsl w9, w9, #28
+    str w9, [_cpu, #CPU_nzcv]
+    gret
+
+// RMIF: bits 5:0 of the parameter rotate Xn; bits 31:28 select flags.
+.gadget rmif
+    ldr x8, [_pc], #8
+    ror x9, _tmp, x8
+    lsl w9, w9, #28
+    ldr w10, [_cpu, #CPU_nzcv]
+    bic w10, w10, w8
+    and w9, w9, w8
+    orr w10, w10, w9
+    str w10, [_cpu, #CPU_nzcv]
+    gret
+
+// SETF: N and Z describe the narrow result, C is unchanged and V
+// is the XOR of the sign bit and the bit immediately above it.
+.gadget setf8
+    lsl w8, w0, #24
+    lsr w9, w0, #8
+    b setf_flags
+.gadget setf16
+    lsl w8, w0, #16
+    lsr w9, w0, #16
+setf_flags:
+    eor w9, w9, w8, lsr #31
+    ldr w10, [_cpu, #CPU_nzcv]
+    and w10, w10, #0x20000000
+    bfi w10, w9, #28, #1
+    cmp w8, #0
+    mrs x8, nzcv
+    and w8, w8, #0xc0000000
+    orr w10, w10, w8
     str w10, [_cpu, #CPU_nzcv]
     gret
 

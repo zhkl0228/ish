@@ -27,6 +27,7 @@
 //     with a 6-bit immr or imms in a 32-bit form (libcrypto's data words,
 //     from the same run), with valid neighbours; and logical immediates
 //     whose bitmask is reserved, which native JIT must not hand the host.
+//   - reserved ADD/SUB, EXTR, CSEL, SMULH/UMULH and CRC32 encodings.
 //   - OpenSSL's probes of extensions iSH does not have: SVE's EOR Z0.D and
 //     XAR Z0.D (SVE, SVE2), SM4E and SM3PARTW1. iSH decoded these words and
 //     nothing else of their extensions, so a libcrypto that probes (a static
