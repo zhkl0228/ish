@@ -9,14 +9,15 @@
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
 #include <mach/mach_error.h>
+#include <sys/sysctl.h>
 #if !TARGET_OS_OSX
 #include <os/proc.h>
-#include <sys/sysctl.h>
 #endif
 #else
 // Linux maps the code region twice from one memfd, writable and executable
 // (map_dual), as iOS does with vm_remap: no MAP_JIT, no debugger to ask.
 #define _GNU_SOURCE
+#include <sys/auxv.h>
 #define TARGET_OS_OSX 0
 #endif
 #include <errno.h>
@@ -73,6 +74,7 @@ static bool jit_on;       // ISH_JIT=0 turns the translator off
 static bool link_off;     // ISH_JIT_LINK=0: no direct links between blocks
 static bool loop_off;     // ISH_JIT_LOOP=0: no register promotion in self-loops
 static bool ss_off;       // ISH_JIT_SS=0: calls and returns without the frame's shadow stack (emit_ss_call())
+static unsigned simd_features;
 static bool simd_on;      // ISH_JIT_SIMD=0: leave SIMD/FP instructions to the gadgets
 static bool pin_on;       // ISH_JIT_PIN=0: no guest registers pinned in host registers
 static bool pic_on;       // ISH_JIT_PIC=1: position-independent code (see "PIC" below)
@@ -1649,6 +1651,9 @@ static bool emit_simd_more(struct em *e, uint32_t x) {
     bool m = false, d_in = false;
     struct simd_native_op native = simd_native_decode(x);
     if (native.gadget) {
+        // A recorded translation can be installed on an older CPU.
+        if (native.feature && (e->record || !(simd_features & native.feature)))
+            return false;
         d_in = native.reads_rd;
         if (native.rm_mask == 15) {
             // H lanes use bit 20 for the index. Copy Rm into v2 outside
@@ -6017,6 +6022,37 @@ void jit_set_region_mb(unsigned mb) {
     __atomic_store_n(&region_mb_wanted, mb, __ATOMIC_RELAXED);
 }
 
+static unsigned host_simd_features(void) {
+    unsigned features = 0;
+#ifdef __APPLE__
+    static const struct {
+        const char *key;
+        unsigned bit;
+    } probes[] = {
+        {"hw.optional.arm.FEAT_DotProd", SIMD_DOTPROD},
+        {"hw.optional.arm.FEAT_I8MM", SIMD_I8MM},
+        {"hw.optional.arm.FEAT_RDM", SIMD_RDM},
+    };
+    for (unsigned i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
+        int enabled;
+        size_t size = sizeof(enabled);
+        if (sysctlbyname(probes[i].key, &enabled, &size, NULL, 0) == 0 && enabled)
+            features |= probes[i].bit;
+    }
+#else
+#ifdef HWCAP_ASIMDDP
+    if (getauxval(AT_HWCAP) & HWCAP_ASIMDDP) features |= SIMD_DOTPROD;
+#endif
+#ifdef HWCAP_ASIMDRDM
+    if (getauxval(AT_HWCAP) & HWCAP_ASIMDRDM) features |= SIMD_RDM;
+#endif
+#ifdef HWCAP2_I8MM
+    if (getauxval(AT_HWCAP2) & HWCAP2_I8MM) features |= SIMD_I8MM;
+#endif
+#endif
+    return features;
+}
+
 static void jit_init(void) {
     if (env_off("ISH_JIT"))
         return;
@@ -6042,6 +6078,7 @@ static void jit_init(void) {
     loop_off = env_off("ISH_JIT_LOOP");
     ss_off = env_off("ISH_JIT_SS");
     simd_on = !env_off("ISH_JIT_SIMD");
+    simd_features = host_simd_features();
     pin_on = !env_off("ISH_JIT_PIN");
     // AOT images are PIC code, so PIC is the default once one is linked in.
     const char *pic = getenv("ISH_JIT_PIC");

@@ -125,7 +125,7 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
 // The instructions under test: group, the instructions (1 or 2), and the
 // registers holding an address into the memory (0: none): p at its set's
 // offset, p2 at 8 bytes past it. q0..q7 are the only V registers compared.
-// Use raw RCpc encodings so the test still assembles for the baseline target.
+// Use raw RCpc, DotProd, I8MM and RDM encodings so the test still assembles for the baseline target.
 #define INSNS(X)                                                                                  \
     X("ldapr", 1, 2, 0, ".inst 0xf8bfc049")                                                       \
     X("ldapr", 1, 2, 0, ".inst 0xb8bfc04a")                                                       \
@@ -139,6 +139,17 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("ccmp, ccmn", 1, 0, 0, "ccmn w1, #31, #10, nv")                                             \
     X("ccmp, ccmn", 1, 0, 0, "ccmn x1, x2, #5, nv")                                               \
     X("ccmp, ccmn", 1, 0, 0, "ccmn x1, #31, #10, nv")                                             \
+    X("DotProd, I8MM", 1, 0, 0, ".inst 0x4fa2e820")                  /* sdot */                   \
+    X("DotProd, I8MM", 1, 0, 0, ".inst 0x2e819400")                  /* udot */                   \
+    X("DotProd, I8MM", 1, 0, 0, ".inst 0x0f83f824")                  /* usdot */                  \
+    X("DotProd, I8MM", 1, 0, 0, ".inst 0x4f21f041")                  /* sudot */                  \
+    X("DotProd, I8MM", 1, 0, 0, ".inst 0x4e82a420")                  /* smmla */                  \
+    X("DotProd, I8MM", 1, 0, 0, ".inst 0x6e83a421")                  /* ummla */                  \
+    X("DotProd, I8MM", 1, 0, 0, ".inst 0x4e83ac03")                  /* usmmla */                 \
+    X("RDM", 1, 0, 0, ".inst 0x6f72d862")                            /* sqrdmlah */               \
+    X("RDM", 1, 0, 0, ".inst 0x2fa6f0a4")                            /* sqrdmlsh */               \
+    X("RDM", 1, 0, 0, ".inst 0x7f64d821")                            /* sqrdmlah */               \
+    X("RDM", 1, 0, 0, ".inst 0x7e828c20")                            /* sqrdmlsh */               \
     X("ldtr, sttr", 1, 2, 0, "ldtrb w9, [x2, #1]")                                                \
     X("ldtr, sttr", 1, 16, 0, "ldtrh w10, [x16, #-3]")                                            \
     X("ldtr, sttr", 1, 2, 0, "ldtr w3, [x2, #7]")                                                 \

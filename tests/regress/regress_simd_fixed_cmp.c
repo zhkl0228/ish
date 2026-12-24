@@ -120,11 +120,46 @@ static void check_indexed_multiply(void) {
     CHECK(".inst 0x2fc29020", q0, 0, 0, 0, 0, 0, 0, -1); // FMULX .1d
 }
 
+// Raw encodings keep the guest compiler on the baseline ISA. Expected
+// vectors and FPSR were obtained on hardware with DotProd, I8MM and RDM.
+static void check_integer_accumulators(void) {
+    // SDOT, UDOT (indexed), USDOT, SUDOT (indexed). Vm can alias Vd.
+#define DOT(word, lo, hi) CHECK(".inst " #word, q0, 0x0101010101010101, ~0ULL, \
+                                0x8080808080808080, 0x0202020202020202, lo, hi, 0)
+    DOT(0x0e819420, 0x0102010101020101, 0);
+    DOT(0x6fa0e820, 0x0102ff010102ff01, 0x000007f7000007f7);
+    DOT(0x4e809c20, 0x0101030101010301, 0xfffffff7fffffff7);
+    DOT(0x0f01f800, 0x0101010901010109, 0);
+
+    // SMMLA, UMMLA and USMMLA. Distinct rows and columns check lane order.
+    DOT(0x4e80a420, 0x010105010100fd01, 0xffffffef0000000f);
+    DOT(0x6e80a420, 0x0104fd0101010501, 0x00000fef0000000f);
+    DOT(0x4e80ac20, 0x0100fd0101010501, 0xffffffef0000000f);
+#undef DOT
+
+    // SQRDMLAH H: the product alone would saturate, the sum is zero.
+    // Check SQRDMLSH S, indexed H/S, and QC from active lanes only.
+    CHECK(".inst 0x7e418420", q0, 0x7fff8000, ~0ULL, 0x80008000, ~0ULL, 0, 0, 0);
+    CHECK(".inst 0x7e818c20", q0, 0x80000000, 0, 0x80000000, 0, 0x80000000, 0, QC);
+    CHECK(".inst 0x2f70d820", q0, 0x40000000, 0x80007fff7fff7fff, 0x80000000c0004000, 0x8000800080008000,
+          0x7fff00007fffc000, 0, QC);
+    CHECK(".inst 0x6fbef820", q0, 0x1234567812345678, ~0ULL, 0x8000000080000000, 0x40000000c0000000,
+          0x5234567852345678, 0xdfffffff1fffffff, 0);
+    CHECK(".inst 0x6e418420", q0, 0, 0x7fff000000000000, 0, 0x4000000000000000, 0, 0x7fff000000000000, QC);
+    CHECK(".inst 0x2e818c20", q0, 0, 0x8000000080000000, 0x4000000040000000, 0x8000000080000000,
+          0xe0000000e0000000, 0, 0);
+
+    CHECK(".inst 0x0e80a420", q0, 0, 0, 0, 0, 0, 0, -1); // SMMLA with Q clear
+    CHECK(".inst 0x2e018420", q0, 0, 0, 0, 0, 0, 0, -1); // RDM with byte elements
+    CHECK(".inst 0x7fc1d020", q0, 0, 0, 0, 0, 0, 0, -1); // indexed RDM with D elements
+}
+
 int main(void) {
     struct sigaction sa = {.sa_handler = on_ill};
     sigemptyset(&sa.sa_mask);
     sigaction(SIGILL, &sa, NULL);
 
+    check_integer_accumulators();
     check_saturation_and_shifts();
     check_scalar_conversions();
     check_indexed_multiply();

@@ -15774,12 +15774,11 @@ make_widening_accum umlsl, umlsl
     gret
 
 /*
- * AdvSIMD variants selected by simd_native_decode. Each slot is a native
- * instruction and a branch to the store. Read all inputs before writing
+ * AdvSIMD variants selected by simd_native_decode. Read all inputs before writing
  * the result, including the old destination of accumulating operations.
  * Code stream: [gadget addr][rd | rn<<5 | rm<<16 | slot<<32]
  */
-.macro simd_begin name, rm=0, accum=0
+.macro simd_inputs name, rm, accum
 .gadget simd_\name
     ldr x8, [_pc], #8
     add x13, _cpu, #CPU_fp
@@ -15795,6 +15794,10 @@ make_widening_accum umlsl, umlsl
     ldr q0, [x14]
 .endif
     lsr x11, x8, #32
+.endm
+
+.macro simd_begin name, rm=0, accum=0
+    simd_inputs \name, \rm, \accum
     adr x12, 8f
     add x12, x12, x11, lsl #3
     br x12
@@ -15806,6 +15809,99 @@ make_widening_accum umlsl, umlsl
     str q0, [x14]
     gret
 .endm
+
+// Baseline Armv8.0 implementations of DotProd, I8MM and RDM. A nonzero
+// lane selector broadcasts one element of Vm, including when Vm == Vd.
+.macro simd_accum_inputs name, type, scale
+    simd_inputs \name, 0, 1
+    ubfx x9, x8, #16, #5
+    add x9, x13, x9, lsl #4
+    lsr x12, x11, #2
+    cbnz x12, 1f
+    ldr q2, [x9]
+    b 2f
+1:  sub x12, x12, #1
+    add x9, x9, x12, lsl #\scale
+    ld1r {v2.\type}, [x9]
+2:
+.endm
+
+// Four groups of four byte products. Mixed products fit in signed
+// halfwords. Unsigned products need zero extension for the first sum.
+.macro dot_groups lhs, rhs, src, dst
+.ifc \lhs,\rhs
+    \lhs\()mull v3.8h, \src\().8b, v2.8b
+    \lhs\()mull2 v4.8h, \src\().16b, v2.16b
+    \lhs\()addlp v3.4s, v3.8h
+    \lhs\()addlp v4.4s, v4.8h
+.else
+    \lhs\()xtl v3.8h, \src\().8b
+    \lhs\()xtl2 v4.8h, \src\().16b
+    \rhs\()xtl v5.8h, v2.8b
+    \rhs\()xtl2 v6.8h, v2.16b
+    mul v3.8h, v3.8h, v5.8h
+    mul v4.8h, v4.8h, v6.8h
+    saddlp v3.4s, v3.8h
+    saddlp v4.4s, v4.8h
+.endif
+    addp \dst\().4s, v3.4s, v4.4s
+.endm
+
+.macro simd_dot name, lhs, rhs
+    simd_accum_inputs \name, 4s, 2
+    dot_groups \lhs, \rhs, v1, v3
+    tbz x11, #0, 3f
+    add v0.4s, v0.4s, v3.4s
+    b 9f
+3:  add v0.2s, v0.2s, v3.2s
+    simd_end
+.endm
+
+simd_dot sdot, s, s
+simd_dot udot, u, u
+simd_dot usdot, u, s
+simd_dot sudot, s, u
+
+// The two eight-byte rows of Vn multiply the two columns of Vm.
+// Each adjacent pair of four-byte sums gives one output element.
+.macro simd_mmla name, lhs, rhs
+    simd_inputs \name, 1, 1
+    dup v7.2d, v1.d[0]
+    dot_groups \lhs, \rhs, v7, v7
+    dup v1.2d, v1.d[1]
+    dot_groups \lhs, \rhs, v1, v3
+    addp v3.4s, v7.4s, v3.4s
+    add v0.4s, v0.4s, v3.4s
+    simd_end
+.endm
+
+simd_mmla smmla, s, s
+simd_mmla ummla, u, u
+simd_mmla usmmla, u, s
+
+// Round and saturate only after the full-precision multiply-add.
+// Inactive lanes must never raise FPSR.QC in scalar or D forms.
+.macro simd_rdm name, op, t, lo, full, wide, shift, scale
+    simd_accum_inputs \name, \full, \scale
+    tbz x11, #1, 2f
+    mov \t\()0, v0.\t[0]
+    mov \t\()1, v1.\t[0]
+2:  sshll v3.\wide, v0.\lo, #\shift
+    \op v3.\wide, v1.\lo, v2.\lo
+    tbz x11, #0, 3f
+    sshll2 v4.\wide, v0.\full, #\shift
+    \op\()2 v4.\wide, v1.\full, v2.\full
+    sqrshrn v0.\lo, v3.\wide, #\shift
+    sqrshrn2 v0.\full, v4.\wide, #\shift
+    b 9f
+3:  sqrshrn v0.\lo, v3.\wide, #\shift
+    simd_end
+.endm
+
+simd_rdm sqrdmlah_h, smlal, h, 4h, 8h, 4s, 15, 1
+simd_rdm sqrdmlsh_h, smlsl, h, 4h, 8h, 4s, 15, 1
+simd_rdm sqrdmlah_s, smlal, s, 2s, 4s, 2d, 31, 2
+simd_rdm sqrdmlsh_s, smlsl, s, 2s, 4s, 2d, 31, 2
 
 .macro simd_unary_slot name, t
     \name \t\()0, \t\()1

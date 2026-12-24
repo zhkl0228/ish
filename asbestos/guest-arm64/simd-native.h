@@ -15,14 +15,20 @@ static inline bool fp_one_source_valid(unsigned type, unsigned op) {
            (op >= 8 && op <= 15 && op != 13);
 }
 
-// These AdvSIMD operations run as a single host instruction in both backends.
-// The gadget selects a preassembled variant by slot. The JIT keeps the same
-// size, lane and immediate bits and replaces only the register fields.
+// The JIT keeps the size, lane and immediate bits and replaces only the
+// register fields. Optional instructions have baseline AdvSIMD gadgets.
+enum simd_feature {
+    SIMD_BASE = 0,
+    SIMD_DOTPROD = 1,
+    SIMD_I8MM = 2,
+    SIMD_RDM = 4,
+};
 struct simd_native_op {
     void (*gadget)(void);
     uint16_t slot;
     uint8_t rm_mask;  // 0 for two registers, 15 for indexed H, 31 otherwise
     bool reads_rd;
+    uint8_t feature;
 };
 
 static inline struct simd_native_op simd_native_decode(uint32_t x) {
@@ -33,10 +39,60 @@ static inline struct simd_native_op simd_native_decode(uint32_t x) {
 
 #define SIMD_OP(name, index, mask, accum) do { \
         extern void gadget_simd_##name(void); \
-        return (struct simd_native_op){gadget_simd_##name, index, mask, accum}; \
+        return (struct simd_native_op){gadget_simd_##name, index, mask, accum, SIMD_BASE}; \
     } while (0)
 
     unsigned size = (x >> 22) & 3, q = (x >> 30) & 1;
+    // Accumulator slot: 0 for a D vector, 1 for Q, 2 for a scalar.
+    // An indexed source adds (lane + 1) << 2. Zero uses the whole source.
+#define SIMD_ACC(name, form, mask, ext) do { \
+        extern void gadget_simd_##name(void); \
+        return (struct simd_native_op){gadget_simd_##name, form, mask, true, ext}; \
+    } while (0)
+    switch (x & 0xbfe0fc00) {
+        case 0x0e809400: SIMD_ACC(sdot, q, 31, SIMD_DOTPROD);
+        case 0x2e809400: SIMD_ACC(udot, q, 31, SIMD_DOTPROD);
+        case 0x0e809c00: SIMD_ACC(usdot, q, 31, SIMD_I8MM);
+    }
+    switch (x & 0xffe0fc00) {
+        case 0x4e80a400: SIMD_ACC(smmla, q, 31, SIMD_I8MM);
+        case 0x6e80a400: SIMD_ACC(ummla, q, 31, SIMD_I8MM);
+        case 0x4e80ac00: SIMD_ACC(usmmla, q, 31, SIMD_I8MM);
+    }
+    unsigned word = ((x >> 10) & 2) | ((x >> 21) & 1);
+    unsigned indexed = q + 4 * (word + 1);
+    switch (x & 0xbfc0f400) {
+        case 0x0f80e000: SIMD_ACC(sdot, indexed, 31, SIMD_DOTPROD);
+        case 0x2f80e000: SIMD_ACC(udot, indexed, 31, SIMD_DOTPROD);
+        case 0x0f80f000: SIMD_ACC(usdot, indexed, 31, SIMD_I8MM);
+        case 0x0f00f000: SIMD_ACC(sudot, indexed, 31, SIMD_I8MM);
+    }
+
+    // RDM: H or S, scalar or vector. In an indexed H instruction bit 20
+    // belongs to the lane, so only the low sixteen registers are sources.
+    bool rdm = (x & 0xaf20f400) == 0x2e008400;
+    bool rdm_indexed = (x & 0xaf00d400) == 0x2f00d000;
+    if ((size == 1 || size == 2) && (rdm || rdm_indexed)) {
+        unsigned form = (x & (1u << 28)) ? 2 : q;
+        unsigned mask = 31;
+        bool sub = (x >> (rdm_indexed ? 13 : 11)) & 1;
+        if (rdm_indexed) {
+            unsigned lane = word;
+            if (size == 1) {
+                lane = 2 * word + ((x >> 20) & 1);
+                mask = 15;
+            }
+            form += 4 * (lane + 1);
+        }
+        if (size == 1) {
+            if (sub) SIMD_ACC(sqrdmlsh_h, form, mask, SIMD_RDM);
+            SIMD_ACC(sqrdmlah_h, form, mask, SIMD_RDM);
+        }
+        if (sub) SIMD_ACC(sqrdmlsh_s, form, mask, SIMD_RDM);
+        SIMD_ACC(sqrdmlah_s, form, mask, SIMD_RDM);
+    }
+#undef SIMD_ACC
+
     // Scalar two-register miscellaneous. Narrowing has no D destination.
     switch (x & 0xff3ffc00) {
         case 0x5e207800: SIMD_OP(sqabs, size, 0, false);
