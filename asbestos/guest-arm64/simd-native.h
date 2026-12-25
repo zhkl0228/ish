@@ -50,6 +50,19 @@ struct simd_native_op {
     uint8_t feature;
 };
 
+// The scalar and vector forms share the same rounding operations.
+// Form 0 is 4H, 1 is 8H, and 2 is a scalar.
+static inline struct simd_native_op half_round(unsigned op, unsigned form) {
+    extern void gadget_simd_half_round(void);
+    return (struct simd_native_op){gadget_simd_half_round, op | (form << 3), 0, false, SIMD_FP16};
+}
+
+static inline struct simd_native_op half_minmax(unsigned op, unsigned form, unsigned pair) {
+    extern void gadget_simd_half_minmax(void);
+    unsigned slot = op | (form << 2) | (pair << 4);
+    return (struct simd_native_op){gadget_simd_half_minmax, slot, 31, false, SIMD_FP16};
+}
+
 // Half-precision AdvSIMD after excluding scalar Q=0.
 static inline struct simd_native_op simd_half_decode(uint32_t x) {
     unsigned q = (x >> 30) & 1;
@@ -58,8 +71,31 @@ static inline struct simd_native_op simd_half_decode(uint32_t x) {
         extern void gadget_simd_half_sign(void);
         return (struct simd_native_op){gadget_simd_half_sign, q | (u << 1), 0, false, SIMD_FP16};
     }
-    // Compare slots: operation, register form (4H, 8H, H), zero operand.
+    // Scalar FP encodes the rounding mode differently from AdvSIMD.
+    switch (x & 0xbffffc00) {
+        case 0x0e798800: return half_round(0, q); // FRINTN
+        case 0x0ef98800: return half_round(1, q); // FRINTP
+        case 0x0e799800: return half_round(2, q); // FRINTM
+        case 0x0ef99800: return half_round(3, q); // FRINTZ
+        case 0x2e798800: return half_round(4, q); // FRINTA
+        case 0x2e799800: return half_round(5, q); // FRINTX
+        case 0x2ef99800: return half_round(6, q); // FRINTI
+    }
+    // Operation order: FMAX, FMIN, FMAXNM, FMINNM. U selects pairwise.
+    unsigned is_min = (x >> 23) & 1;
+    switch (x & 0x9f60fc00) {
+        case 0x0e403400: return half_minmax(is_min, q, u);
+        case 0x0e400400: return half_minmax(2 | is_min, q, u);
+    }
+    // Across 4H/8H, or scalar pairwise from 2H.
     unsigned form = (x & (1u << 28)) ? 2 : q;
+    unsigned reduction = x & 0xaf7ffc00;
+    if (reduction == 0x0e30f800 || reduction == 0x0e30c800) {
+        extern void gadget_simd_half_reduce(void);
+        unsigned slot = is_min | (reduction == 0x0e30c800 ? 2 : 0) | (form << 2);
+        return (struct simd_native_op){gadget_simd_half_reduce, slot, 0, false, SIMD_FP16};
+    }
+    // Compare slots: operation, register form (4H, 8H, H), zero operand.
 #define HALF_CMP(op, mask) do { \
         extern void gadget_simd_half_compare(void); \
         unsigned slot = (op) | (form << 3) | ((mask) ? 0 : 32); \
@@ -116,6 +152,14 @@ static inline struct simd_native_op simd_native_decode(uint32_t x) {
         extern void gadget_simd_half_bits(void);
         return (struct simd_native_op){gadget_simd_half_bits, (x >> 15) & 63, 0, false, SIMD_FP16};
     }
+    if ((x & 0xfffc7c00) == 0x1ee44000) {
+        unsigned op = (x >> 15) & 7;
+        if (op == 5) return none; // reserved between FRINTA and FRINTX
+        return half_round(op > 5 ? op - 1 : op, 2);
+    }
+    if ((x & 0xffe0cc00) == 0x1ee04800)
+        return half_minmax((x >> 12) & 3, 2, 0);
+
     // FRINT32Z/X and FRINT64Z/X. Slot bits: current rounding (X),
     // 64-bit range, double precision, scalar, full vector.
     if ((x & 0xffbe7c00) == 0x1e284000 || (x & 0x9fbfec00) == 0x0e21e800) {

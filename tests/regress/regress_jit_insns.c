@@ -158,6 +158,28 @@ extern const uint32_t insn_template[], insn_template_slot[], insn_template_end[]
     X("FP16 conversions", 1, 0, 0, ".inst 0x7e79d820")              /* ucvtf h0, h1 */             \
     X("FP16 conversions", 1, 0, 0, ".inst 0x5f10e420")              /* scvtf h0, h1, #16 */        \
     X("FP16 conversions", 1, 0, 0, ".inst 0x7f1fe420")              /* ucvtf h0, h1, #1 */         \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x1ee44020")        /* frintn h0, h1 */            \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x1ee4c020")        /* frintp h0, h1 */            \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x1ee54020")        /* frintm h0, h1 */            \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x1ee5c020")        /* frintz h0, h1 */            \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x6e798820")        /* frinta v0.8h */             \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x6e799800")        /* frintx v0.8h */             \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x2ef99800")        /* frinti v0.4h */             \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x1ee14800")        /* fmax h0, h0, h1 */          \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x1ee05820")        /* fmin h0, h1, h0 */          \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x1ee06820")        /* fmaxnm h0, h1, h0 */        \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x1ee17800")        /* fminnm h0, h0, h1 */        \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x5e30f820")        /* fmaxp h0, v1.2h */          \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x5eb0c820")        /* fminnmp h0, v1.2h */        \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x0e413400")        /* fmax v0.4h */               \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x4ec00420")        /* fminnm v0.8h */             \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x2e413400")        /* fmaxp v0.4h */              \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x6ec13400")        /* fminp v0.8h */              \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x6e400420")        /* fmaxnmp v0.8h */            \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x0e30f820")        /* fmaxv h0, v1.4h */          \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x4eb0f820")        /* fminv h0, v1.8h */          \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x4e30c820")        /* fmaxnmv h0, v1.8h */        \
+    X("FP16 round and min/max", 1, 0, 0, ".inst 0x0eb0c820")        /* fminnmv h0, v1.4h */        \
     X("FP16 comparisons", 1, 0, 0, ".inst 0x1ee22020")              /* fcmp h1, h2 */              \
     X("FP16 comparisons", 1, 0, 0, ".inst 0x1ee02038")              /* fcmpe h1, #0.0 */           \
     X("FP16 comparisons", 1, 0, 0, ".inst 0x1ee2042f")              /* fccmp eq */                 \

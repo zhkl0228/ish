@@ -15839,10 +15839,40 @@ simd_inputs frintts, 0, 0
 2:
 .endm
 
-// FHM widens IEEE half inputs without quieting signaling NaNs. Keep
-// the sign and payload intact until the fused operation chooses the NaN.
-// FCVTL would also honor AHP, which does not apply here.
-.macro fhm_widen src
+// Integral results of FRINT on a half are exactly representable in
+// half precision. FCVTL quiets signaling NaNs with IOC as FRINT does.
+// FRINTX alone raises IXC on a fractional input.
+simd_inputs half_round, 0, 0
+    tbnz x11, #4, 1f
+    tbnz x11, #3, 2f
+    mov d1, v1.d[0]
+    b 2f
+1:  mov h1, v1.h[0]
+2:  ieee_half_begin
+    tbz w12, #19, 3f
+    flush_half v1
+3:  fcvtl2 v2.4s, v1.8h
+    fcvtl v1.4s, v1.4h
+    and x9, x11, #7
+    adr x10, 4f
+    add x9, x9, x9, lsl #1
+    add x10, x10, x9, lsl #2
+    br x10
+4:
+.irp op, frintn,frintp,frintm,frintz,frinta,frintx,frinti
+    \op v1.4s, v1.4s
+    \op v2.4s, v2.4s
+    b 5f
+.endr
+5:  fcvtn v0.4h, v1.4s
+    fcvtn2 v0.8h, v2.4s
+    ieee_half_end
+    simd_end
+
+// Widen four IEEE halves without quieting signaling NaNs. FHM and
+// min/max need the original sign and payload for NaN selection.
+// w12 holds the guest FPCR. Honor FZ16 but ignore AHP.
+.macro widen_half src
     ushll v3.4s, \src\().4h, #0
     ushr v4.4s, v3.4s, #15
     shl v4.4s, v4.4s, #31
@@ -15865,11 +15895,89 @@ simd_inputs frintts, 0, 0
     orr \src\().16b, v6.16b, v4.16b
 .endm
 
+// Min/max must distinguish signaling NaNs from quiet ones, especially
+// when FMAXNM/FMINNM would discard a quiet NaN in favor of a number.
+// Widen without quieting, then narrow the selected value exactly.
+simd_inputs half_minmax, 1, 0
+    tbz x11, #4, 3f
+    // Pairwise forms compare even lanes with the following odd lanes.
+    tbnz x11, #2, 1f
+    uzp1 v0.4h, v1.4h, v2.4h
+    uzp2 v2.4h, v1.4h, v2.4h
+    b 2f
+1:  uzp1 v0.8h, v1.8h, v2.8h
+    uzp2 v2.8h, v1.8h, v2.8h
+2:  mov v1.16b, v0.16b
+3:  tbnz x11, #3, 4f
+    tbz x11, #2, 5f
+    umov x15, v1.d[1]
+    umov x16, v2.d[1]
+    b 6f
+4:  mov h1, v1.h[0]
+    mov h2, v2.h[0]
+    b 6f
+5:  mov d1, v1.d[0]
+    mov d2, v2.d[0]
+6:  adr x13, .Lhalf_extrema
+    and x9, x11, #3
+    add x13, x13, x9, lsl #3
+    b .Lhalf_widen_pair
+
+simd_inputs half_reduce, 0, 0
+    ext v2.16b, v1.16b, v1.16b, #8
+    adr x13, .Lhalf_reductions
+    and x9, x11, #3
+    add x13, x13, x9, lsl #2
+.Lhalf_widen_pair:
+    ieee_half_begin
+.Lhalf_compare_group:
+    widen_half v1
+    widen_half v2
+    br x13
+
+.Lhalf_extrema:
+.irp op, fmax,fmin,fmaxnm,fminnm
+    \op v1.4s, v1.4s, v2.4s
+    b .Lhalf_narrow
+.endr
+
+// Preserve the reduction tree: adjacent pairs first, then the four
+// intermediate results. A scalar pair only consumes the first two lanes.
+.Lhalf_reductions:
+.irp op, fmax,fmin,fmaxnm,fminnm
+    b .Lreduce_\op
+.endr
+.irp op, fmax,fmin,fmaxnm,fminnm
+.Lreduce_\op:
+    tbnz x11, #3, 2f
+    tbz x11, #2, 1f
+    \op\()p v1.4s, v1.4s, v2.4s
+1:  \op\()v s1, v1.4s
+    b .Lhalf_scalar_result
+2:  \op\()p s1, v1.2s
+    b .Lhalf_scalar_result
+.endr
+.Lhalf_scalar_result:
+    fcvt h0, s1
+    b 9f
+.Lhalf_narrow:
+    tbnz x11, #5, 8f
+    fcvtn v0.4h, v1.4s
+    tbz x11, #2, 9f
+    // Reuse the same four-lane operation for the high half of 8H.
+    fmov d1, x15
+    fmov d2, x16
+    orr x11, x11, #32
+    b .Lhalf_compare_group
+8:  fcvtn2 v0.8h, v1.4s
+9:  ieee_half_end
+    simd_end
+
 // Integer conversions also ignore AHP and honor FZ16. Widen exactly
 // before the existing S conversion and select its table with type 0.
 .Lhalf_to_single:
     ldr w12, [_cpu, #CPU_fpcr]
-    fhm_widen v0
+    widen_half v0
     bic x8, x8, #(3 << 16)
     br x16
 
@@ -15885,8 +15993,8 @@ simd_inputs frintts, 0, 0
 3:  ext v1.16b, v1.16b, v1.16b, #8
     ext v2.16b, v2.16b, v2.16b, #8
 4:  ldr w12, [_cpu, #CPU_fpcr]
-    fhm_widen v1
-    fhm_widen v2
+    widen_half v1
+    widen_half v2
     tbz x11, #0, 5f
     \op v0.4s, v1.4s, v2.4s
     b 9f

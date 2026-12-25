@@ -239,6 +239,45 @@ static void check_half_comparisons(void) {
     CHECK(".inst 0x1ea02020", q0, 0, 0, 0, 0, 0, 0, -1); // reserved type
 }
 
+static void check_half_rounding_and_minmax(void) {
+    // Ties to even vs ties away. Only FRINTX signals inexact.
+    CHECK(".inst 0x1ee44020", q0, ~0ULL, ~0ULL, 0x7c014100, ~0ULL, 0x4000, 0, 0);
+    CHECK(".inst 0x1ee64020", q0, 0, 0, 0x4100, 0, 0x4200, 0, 0);
+    CHECK(".inst 0x1ee5c020", q0, 0, 0, 0xb800, 0, 0x8000, 0, 0);
+    CHECK(".inst 0x1ee74020", q0, 0, 0, 0xbe00, 0, 0xc000, 0, IXC);
+    CHECK(".inst 0x1ee7c020", q0, 0, 0, 0xbe00, 0, 0xc000, 0, 0);
+    CHECK(".inst 0x0e798820", q0, 0, ~0ULL, 0x41003e00b8003800, 0x7c01, 0x4000400080000000, 0, 0);
+    CHECK(".inst 0x6e799800", q0, 0x7c01, 0x3800be00, 0, 0, 0x7e01, 0xc000, IOC | IXC);
+
+    // Signed zero and NaN priority. FMAXNM ignores a quiet NaN but
+    // must quiet a signaling one, even with a numeric second operand.
+    CHECK(".inst 0x1ee14800", q0, 0x8000, ~0ULL, 0, ~0ULL, 0, 0, 0);
+    CHECK(".inst 0x1ee05820", q0, 0, ~0ULL, 0x8000, ~0ULL, 0x8000, 0, 0);
+    CHECK(".inst 0x1ee06820", q0, 0x3c00, 0, 0xfe03, 0, 0x3c00, 0, 0);
+    CHECK(".inst 0x1ee06820", q0, 0x3c00, 0, 0xfc03, 0, 0xfe03, 0, IOC);
+    CHECK(".inst 0x1ee17800", q0, 0x7e01, 0, 0xfc02, 0, 0xfe02, 0, IOC);
+
+    // Adjacent pairs in Vn precede those in Vm, even when Vd aliases Vn.
+    const uint64_t low = 0x4400420040003c00, high = 0x4800470046004500; // 1..8
+    CHECK(".inst 0x5e30f820", q0, ~0ULL, ~0ULL, 0x7c0140003c00, ~0ULL, 0x4000, 0, 0);
+    CHECK(".inst 0x2e413400", q0, low, 0x7c01, high, 0x7c01, 0x4800460044004000, 0, 0);
+    CHECK(".inst 0x6ec13400", q0, low, high, 0xc400c200c000bc00, 0xc800c700c600c500,
+          0x4700450042003c00, 0xc800c600c400c000, 0);
+    CHECK(".inst 0x0e30f820", q0, 0, ~0ULL, low, 0x7c01, 0x4400, 0, 0);
+    CHECK(".inst 0x4eb0f820", q0, 0, ~0ULL, high, low, 0x3c00, 0, 0);
+    // The first pair produces a quiet NaN; the next pair wins over it.
+    CHECK(".inst 0x4e30c820", q0, 0, ~0ULL, 0x470046007c014800, low, 0x4700, 0, IOC);
+
+    // AHP does not apply. FZ16 flushes half inputs before rounding.
+    uint64_t saved;
+    __asm__ volatile("mrs %0, fpcr\n\tmsr fpcr, %1" : "=&r"(saved) : "r"((1ULL << 26) | (1ULL << 19)));
+    CHECK(".inst 0x1ee4c020", q0, 0, 0, 1, 0, 0, 0, 0);
+    CHECK(".inst 0x1ee05820", q0, 0, 0, 0x8001, 0, 0x8000, 0, 0);
+    CHECK(".inst 0x1ee06820", q0, 0x3c00, 0, 0x7c01, 0, 0x7e01, 0, IOC);
+    CHECK("fcvt h0, d1", q0, 0, 0, 0x40f0000000000000, 0, 0x7c00, 0, 0);
+    __asm__ volatile("msr fpcr, %0" : : "r"(saved));
+}
+
 static void check_indexed_multiply(void) {
     // FMULX defines zero times infinity as signed two, without IOC.
     CHECK("fmulx s0, s0, v30.s[3]", q0, 0, ~0ULL, 0, 0x7f80000000000000, 0x40000000, 0, 0);
@@ -412,6 +451,7 @@ int main(void) {
     check_half_conversions();
     check_simd_half_conversions();
     check_half_comparisons();
+    check_half_rounding_and_minmax();
     check_indexed_multiply();
 
     CHECK("fcvtns s0, s1", q0, 0, ~0ULL, 0x40200000, 0, 2, 0, IXC);
