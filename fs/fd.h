@@ -30,9 +30,10 @@ struct fd {
 
     // fd data
     union {
-        // pidfd (pidfd_open): references a process by pid
+        // pidfd (pidfd_open): identifies one lifetime of a pid.
         struct {
             pid_t_ pid;
+            uint64_t generation;
             // Set true by pidfd_notify_exit when `pid` becomes a zombie. Read
             // lock-free by pidfd_poll so polling never takes pids_lock (which
             // would create a poll->lock <-> pids_lock ABBA against the exit

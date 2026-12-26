@@ -375,6 +375,8 @@ static inline bool task_orphaned(struct task *task) {
 
 struct pid {
     dword_t id;
+    // Distinguish successive owners of the same number, even within a tick.
+    uint64_t generation;
     struct task *task;
     struct list session;
     struct list pgroup;

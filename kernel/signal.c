@@ -1238,19 +1238,67 @@ static int kill_task(struct task *task, dword_t sig, const struct siginfo_ *give
     return 0;
 }
 
-static int kill_group(pid_t_ pgid, dword_t sig) {
+static int kill_group(pid_t_ pgid, dword_t sig, const struct siginfo_ *info) {
     // do_kill drops pids_lock: dropped here too, it was unlocked twice
     struct pid *pid = pid_get(pgid);
-    if (pid == NULL)
+    if (pid == NULL || list_empty(&pid->pgroup))
         return _ESRCH;
     struct tgroup *tgroup;
     int err = _EPERM;
     list_for_each_entry(&pid->pgroup, tgroup, pgroup) {
-        int kill_err = kill_task(tgroup->leader, sig, NULL, true);
+        int kill_err = kill_task(tgroup->leader, sig, info, true);
         // killing a group should return an error only if no process can be signaled
         if (err == _EPERM)
             err = kill_err;
     }
+    return err;
+}
+
+#define PIDFD_SIGNAL_THREAD_ 1
+#define PIDFD_SIGNAL_THREAD_GROUP_ 2
+#define PIDFD_SIGNAL_PROCESS_GROUP_ 4
+
+int_t sys_pidfd_send_signal(fd_t f, int_t sig, addr_t info_addr, uint_t flags) {
+    STRACE("pidfd_send_signal(%d, %d, %#llx, %#x)", f, sig, (unsigned long long) info_addr, flags);
+    if (flags != 0 && flags != PIDFD_SIGNAL_THREAD_ && flags != PIDFD_SIGNAL_THREAD_GROUP_ &&
+            flags != PIDFD_SIGNAL_PROCESS_GROUP_)
+        return _EINVAL;
+    struct fd *fd = f_get_retained(f);
+    if (fd == NULL)
+        return _EBADF;
+    if (fd->ops != &pidfd_ops) {
+        fd_close(fd);
+        return _EBADF;
+    }
+    pid_t_ id = fd->pidfd.pid;
+    uint64_t generation = fd->pidfd.generation;
+    fd_close(fd);
+
+    if (sig < 0 || sig >= NUM_SIGS)
+        return _EINVAL;
+    struct siginfo_ info;
+    if (info_addr) {
+        if (user_get(info_addr, info))
+            return _EFAULT;
+        if (info.sig != sig)
+            return _EINVAL;
+        if ((info.code >= 0 || info.code == SI_TKILL_) &&
+                (id != current->pid || flags == PIDFD_SIGNAL_PROCESS_GROUP_))
+            return _EPERM;
+    }
+
+    // Validate identity and deliver under the same lock. A numeric kill
+    // after dropping it could target a new owner of the pid.
+    lock(&pids_lock);
+    struct pid *pid = pid_get(id);
+    int err = _ESRCH;
+    if (pid != NULL && pid->generation == generation) {
+        if (flags == PIDFD_SIGNAL_PROCESS_GROUP_)
+            err = kill_group(id, sig, info_addr ? &info : NULL);
+        else if (pid->task != NULL)
+            err = kill_task(pid->task, sig, info_addr ? &info : NULL, flags != PIDFD_SIGNAL_THREAD_);
+    }
+    unlock(&pids_lock);
     return err;
 }
 
@@ -1280,7 +1328,7 @@ static int do_kill(pid_t_ pid, dword_t sig, pid_t_ tgid, bool process_directed, 
     if (pid == -1) {
         err = kill_everything(sig);
     } else if (pid < 0) {
-        err = kill_group(-pid, sig);
+        err = kill_group(-pid, sig, info);
     } else {
         struct task *task = pid_get_task(pid);
         if (task == NULL) {

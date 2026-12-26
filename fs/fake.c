@@ -406,7 +406,8 @@ static inode_t bind_mount_ensure_inode(struct fakefs_db *fs, struct mount *mount
 // this exists only to override readdir to fix the returned inode numbers
 static struct fd_ops fakefs_fdops;
 
-static struct fd *fakefs_open(struct mount *mount, const char *path, int flags, int mode) {
+static struct fd *fakefs_open_at(struct mount *mount, const char *path, int flags, int mode,
+                                 const struct realfs_at *at) {
     struct fakefs_db *fs = &mount->fakefs;
 
     /* Reject any write-intent open under a read-only bind mount.
@@ -424,6 +425,10 @@ static struct fd *fakefs_open(struct mount *mount, const char *path, int flags, 
     bool via_hook = false;
     bool via_bind = bind_mount_translate_path_ex(path, host_abs, sizeof(host_abs), &via_hook);
     if (via_bind) {
+        // The translation would discard the pinned parent and open an
+        // unrelated absolute host path. Never do that for a scoped walk.
+        if (at)
+            return ERR_PTR(_EXDEV);
         int real_flags = 0;
         if (flags & O_RDONLY_) real_flags |= O_RDONLY;
         if (flags & O_WRONLY_) real_flags |= O_WRONLY;
@@ -455,7 +460,8 @@ static struct fd *fakefs_open(struct mount *mount, const char *path, int flags, 
         fd->real_fd = fd_no;
         fd->dir = NULL;
     } else {
-        fd = realfs.open(mount, path, flags, 0666);
+        fd = at ? realfs.open_scoped(mount, path, flags, 0666, at) :
+                realfs.open(mount, path, flags, 0666);
         if (IS_ERR(fd))
             return fd;
     }
@@ -538,6 +544,10 @@ static struct fd *fakefs_open(struct mount *mount, const char *path, int flags, 
         return ERR_PTR(_ENOMEM);
     }
     return fd;
+}
+
+static struct fd *fakefs_open(struct mount *mount, const char *path, int flags, int mode) {
+    return fakefs_open_at(mount, path, flags, mode, NULL);
 }
 
 // WARNING: giant hack, just for file providerws
@@ -1748,6 +1758,7 @@ const struct fs_ops fakefs = {
     .umount = fakefs_umount,
     .statfs = realfs_statfs,
     .open = fakefs_open,
+    .open_scoped = fakefs_open_at,
     .readlink = fakefs_readlink,
     .readlink_or_stat = fakefs_readlink_or_stat,
     .link = fakefs_link,

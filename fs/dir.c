@@ -60,7 +60,7 @@ int_t sys_getdents_common(fd_t f, addr_t dirents, dword_t count,
     fprintf(stderr, "getdents: fd=%d dirents=%#x count=%d\n", f, dirents, count);
 #endif
     struct fd *fd = f_get(f);
-    if (fd == NULL) {
+    if (fd == NULL || (fd->flags & O_PATH_)) {
 #if DENTS_DEBUG
         fprintf(stderr, "getdents: fd %d -> EBADF\n", f);
 #endif

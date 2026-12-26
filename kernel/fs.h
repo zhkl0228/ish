@@ -49,6 +49,7 @@ struct attr {
 
 struct fd *generic_open(const char *path, int flags, int mode);
 struct fd *generic_openat(struct fd *at, const char *path, int flags, int mode);
+struct fd *generic_openat_resolve(struct fd *at, const char *path, int flags, int mode, unsigned resolve);
 int generic_getpath(struct fd *fd, char *buf);
 #define AT_SYMLINK_FOLLOW_ 0x400
 int generic_linkat(struct fd *src_at, const char *src_raw, struct fd *dst_at, const char *dst_raw, bool follow_src);
@@ -140,6 +141,8 @@ bool mount_param_flag(const char *info, const char *flag);
 #define FIONCLEX_ 0x5450
 #define FIOCLEX_ 0x5451
 
+struct realfs_at;
+
 // All operations are optional unless otherwise specified
 struct fs_ops {
     const char *name;
@@ -150,6 +153,9 @@ struct fs_ops {
     int (*statfs)(struct mount *mount, struct statfsbuf *stat);
 
     struct fd *(*open)(struct mount *mount, const char *path, int flags, int mode); // required
+    // Host-backed filesystems can open a checked leaf relative to its
+    // pinned parent while still using the guest path for metadata.
+    struct fd *(*open_scoped)(struct mount *mount, const char *path, int flags, int mode, const struct realfs_at *at);
     ssize_t (*readlink)(struct mount *mount, const char *path, char *buf, size_t bufsize);
     // Optional, for the path walk (path_normalize()), readlink and stat in
     // one: a symlink's target as readlink gives it; for anything else

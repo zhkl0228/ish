@@ -403,6 +403,31 @@ final class TerminalIOTests: XCTestCase {
     }
 
     #if !ISH_TERMINAL_BASELINE
+    func testForegroundRepaintsWithoutNewOutput() async throws {
+        let fixture = TTYFixture()
+        defer { window?.isHidden = true }
+        let bridge = try await attach(fixture)
+        let scene = try XCTUnwrap(window?.windowScene)
+        fixture.writeOutput(Data("still here".utf8) + title("ready"))
+        try await until { fixture.title == "ready" }
+        func hasFrame() -> Bool {
+            bridge.view.layer.sublayers?.contains { $0.contents is IOSurface } == true
+        }
+        try await until { hasFrame() }
+        let center = NotificationCenter.default
+        center.post(name: UIScene.didEnterBackgroundNotification, object: scene)
+        // Simulate losing the presented contents, without taking a snapshot
+        // or holding a reference to the renderer's surface.
+        for layer in bridge.view.layer.sublayers ?? [] where layer.contents is IOSurface {
+            layer.contents = nil
+        }
+        XCTAssertFalse(hasFrame())
+        center.post(name: UIScene.willEnterForegroundNotification, object: scene)
+        center.post(name: UIScene.didActivateNotification, object: scene)
+        try await until { hasFrame() }
+        XCTAssertEqual(bridge.scrollbackText(), "still here")
+    }
+
     func testBackgroundSnapshot() async throws {
         let fixture = TTYFixture()
         defer { window?.isHidden = true }
@@ -439,6 +464,10 @@ final class TerminalIOTests: XCTestCase {
         XCTAssertEqual(bridge.scrollbackText(), lines.joined(separator: "\n"))
         let cursor = bridge.cursorRect
 
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            bridge.setTerminalFrame(wide, sceneState: .foregroundInactive)
+            XCTAssertEqual(bridge.view.frame, portrait)
+        }
         bridge.setTerminalFrame(wide, sceneState: .background)
         XCTAssertEqual(bridge.view.frame, portrait)
         bridge.setTerminalFrame(portrait, sceneState: .background)

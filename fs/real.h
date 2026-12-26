@@ -17,6 +17,7 @@ struct realfs_at {
     const char *path;
 };
 int realfs_at_begin(int root_fd, const char *path, struct realfs_at *at);
+int realfs_at_scoped(int root_fd, const char *path, struct realfs_at *at);
 void realfs_at_end(struct realfs_at *at);
 
 struct fd *realfs_open(struct mount *mount, const char *path, int flags, int mode);

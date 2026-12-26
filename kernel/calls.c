@@ -736,7 +736,7 @@ static inline int fast_read(struct cpu_state *cpu) {
     if (inotify_wants(IN_ACCESS_))
         return -1;
     struct fd *fd = f_get(fd_no);
-    if (fd == NULL || fd->ops != &realfs_fdops || S_ISFIFO(fd->type))
+    if (fd == NULL || fd->ops != &realfs_fdops || (fd->flags & O_PATH_) || S_ISFIFO(fd->type))
         return -1;
 
     // Direct host read (with EINTR retry)
@@ -771,7 +771,7 @@ static inline int fast_write(struct cpu_state *cpu) {
     if (inotify_wants(IN_MODIFY_))
         return -1;
     struct fd *fd = f_get(fd_no);
-    if (fd == NULL || fd->ops != &realfs_fdops || S_ISFIFO(fd->type))
+    if (fd == NULL || fd->ops != &realfs_fdops || (fd->flags & O_PATH_) || S_ISFIFO(fd->type))
         return -1;
 
     // Copy from guest memory

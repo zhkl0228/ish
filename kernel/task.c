@@ -123,6 +123,7 @@ struct task *task_create_(struct task *parent, struct fdtable *files) {
     } while (!pid_empty(&pids[cur_pid]));
     struct pid *pid = &pids[cur_pid];
     pid->id = cur_pid;
+    pid->generation++;
     list_init(&pid->session);
     list_init(&pid->pgroup);
 

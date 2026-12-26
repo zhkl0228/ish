@@ -77,6 +77,36 @@ int realfs_at_begin(int root_fd, const char *path, struct realfs_at *at) {
     return 0;
 }
 
+// A guest openat2 walk already expanded all allowed links. Pin each
+// parent without following replacements, even on paths short enough for
+// a single host openat. The final component is opened with O_NOFOLLOW.
+int realfs_at_scoped(int root_fd, const char *path, struct realfs_at *at) {
+    *at = (struct realfs_at) {.root = root_fd, .fd = root_fd, .path = fix_path(path)};
+    const char *slash;
+    while ((slash = strchr(at->path, '/')) != NULL) {
+        char name[MAX_NAME];
+        size_t len = slash - at->path;
+        if (len >= sizeof(name)) {
+            realfs_at_end(at);
+            return _ENAMETOOLONG;
+        }
+        memcpy(name, at->path, len);
+        name[len] = '\0';
+#ifdef O_SEARCH
+        int access = O_SEARCH;
+#else
+        int access = O_RDONLY;
+#endif
+        int fd = openat(at->fd, name, access | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        realfs_at_end(at);
+        if (fd < 0)
+            return errno_map();
+        at->fd = fd;
+        at->path = slash + 1;
+    }
+    return 0;
+}
+
 void realfs_at_end(struct realfs_at *at) {
     if (at->fd != at->root) {
         int saved = errno;
@@ -216,8 +246,19 @@ static int open_flags_real_from_fake(int flags) {
     // too, and what is none is none on the host either.
     if (flags & O_DIRECTORY_) real_flags |= O_DIRECTORY;
 #endif
-    /* O_PATH/O_DIRECT have no Darwin equivalent (F_NOCACHE is the closest to
-     * O_DIRECT and is advisory), so they stay guest-side only. */
+    if (flags & O_PATH_) {
+#ifdef O_PATH
+        real_flags |= O_PATH;
+#else
+        // Do not wait for a writer when naming a FIFO. O_SYMLINK lets
+        // Darwin open a final symlink itself for O_PATH | O_NOFOLLOW.
+        real_flags |= O_NONBLOCK;
+#ifdef O_SYMLINK
+        if (flags & O_NOFOLLOW_)
+            real_flags = (real_flags & ~O_NOFOLLOW) | O_SYMLINK;
+#endif
+#endif
+    }
     return real_flags;
 }
 
@@ -270,26 +311,35 @@ static bool realfs_exact_mode(struct mount *mount) {
     return mount->fs == &realfs;
 }
 
+static struct fd *realfs_open_at(struct mount *mount, const char *path, int flags, int mode,
+                                 const struct realfs_at *at);
+
 struct fd *realfs_open(struct mount *mount, const char *path, int flags, int mode) {
-    int real_flags = open_flags_real_from_fake(flags);
     struct realfs_at at;
     int err = realfs_at_begin(mount->root_fd, path, &at);
     if (err < 0)
         return ERR_PTR(err);
+    struct fd *fd = realfs_open_at(mount, path, flags, mode, &at);
+    realfs_at_end(&at);
+    return fd;
+}
+
+static struct fd *realfs_open_at(struct mount *mount, const char *path, int flags, int mode,
+                                 const struct realfs_at *at) {
+    int real_flags = open_flags_real_from_fake(flags);
     int fd_no;
     if (flags & O_CREAT_ && realfs_exact_mode(mount)) {
         // made with O_EXCL to know it is made here, then given its mode; one
         // there already is opened as asked (made meanwhile by another, it
         // has the host's umask, as before)
-        fd_no = openat(at.fd, at.path, real_flags | O_EXCL, mode);
+        fd_no = openat(at->fd, at->path, real_flags | O_EXCL, mode);
         if (fd_no >= 0)
             fchmod(fd_no, mode & 07777);
         else if (errno == EEXIST && !(flags & O_EXCL_))
-            fd_no = openat(at.fd, at.path, real_flags, mode);
+            fd_no = openat(at->fd, at->path, real_flags, mode);
     } else {
-        fd_no = openat(at.fd, at.path, real_flags, mode);
+        fd_no = openat(at->fd, at->path, real_flags, mode);
     }
-    realfs_at_end(&at);
     if (fd_no < 0)
         return ERR_PTR(errno_map());
     struct fd *fd = fd_create(&realfs_fdops);
@@ -1424,6 +1474,8 @@ int realfs_fsync(struct fd *fd) {
 }
 
 int realfs_getflags(struct fd *fd) {
+    if (fd->flags & O_PATH_)
+        return fd->flags & ~O_CLOEXEC_;
     int flags = fcntl(fd->real_fd, F_GETFL);
     if (flags < 0)
         return errno_map();
@@ -1531,6 +1583,7 @@ const struct fs_ops realfs = {
     .statfs = realfs_statfs,
 
     .open = realfs_open,
+    .open_scoped = realfs_open_at,
     .readlink = realfs_readlink,
     .link = realfs_link,
     .unlink = realfs_unlink,

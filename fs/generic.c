@@ -35,7 +35,7 @@ bool contains_mount_point(const char *path) {
     return false;
 }
 
-static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int flags, int mode, bool *via_procfs);
+static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int flags, int mode, unsigned resolve, bool *via_procfs);
 
 // "name/": the name of a directory, as Linux takes it
 static bool path_ends_in_slash(const char *path) {
@@ -81,11 +81,15 @@ struct fd *generic_fd_link(struct fd *at, const char *path_raw) {
 }
 
 struct fd *generic_openat(struct fd *at, const char *path_raw, int flags, int mode) {
+    return generic_openat_resolve(at, path_raw, flags, mode, 0);
+}
+
+struct fd *generic_openat_resolve(struct fd *at, const char *path_raw, int flags, int mode, unsigned resolve) {
     if (flags & O_RDWR_ && flags & O_WRONLY_)
         return ERR_PTR(_EINVAL);
     bool via_procfs;
-    struct fd *fd = generic_openat_path(at, path_raw, flags, mode, &via_procfs);
-    if (!IS_ERR(fd) || !via_procfs)
+    struct fd *fd = generic_openat_path(at, path_raw, flags, mode, resolve, &via_procfs);
+    if (resolve || (flags & O_PATH_) || !IS_ERR(fd) || !via_procfs)
         return fd;
     // only when the path did not open, through a procfs link: no cost to
     // the others
@@ -117,16 +121,19 @@ struct fd *generic_openat(struct fd *at, const char *path_raw, int flags, int mo
     return fd;
 }
 
-static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int flags, int mode, bool *via_procfs) {
+static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int flags, int mode, unsigned resolve, bool *via_procfs) {
     // TODO really, really, seriously reconsider what I'm doing with the strings
     char path[MAX_PATH];
     // O_NOFOLLOW has to be honored here rather than by handing the flag to the
     // host open(): path_normalize resolves the final component itself, so by
     // the time the fs open() runs the symlink is already gone. Leaving it
     // unresolved makes the S_ISLNK check below return ELOOP, as Linux does.
-    int err = path_normalize_via(at, path_raw, path,
-            (flags & O_NOFOLLOW_ ? N_SYMLINK_NOFOLLOW : N_SYMLINK_FOLLOW) |
-            (flags & O_CREAT_ ? N_PARENT_DIR_WRITE : 0), via_procfs);
+    bool exclusive = (flags & (O_CREAT_ | O_EXCL_)) == (O_CREAT_ | O_EXCL_);
+    int walk = (flags & O_NOFOLLOW_ || exclusive ? N_SYMLINK_NOFOLLOW : N_SYMLINK_FOLLOW) |
+            (flags & O_CREAT_ ? N_PARENT_DIR_WRITE : 0);
+    size_t prefix = 0;
+    int err = resolve ? path_normalize_scoped(at, path_raw, path, walk, resolve, &prefix) :
+            path_normalize_via(at, path_raw, path, walk, via_procfs);
     if (err < 0)
         return ERR_PTR(err);
     // O_CREAT of a directory's name ("new/") is EISDIR, as Linux's
@@ -143,6 +150,8 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
         while (len > 1 && parent[len - 1] == '/')
             parent[--len] = '\0';
         char *last = strrchr(parent, '/');
+        if (last == NULL)
+            return ERR_PTR(_EISDIR);
         if (last == parent)
             last[1] = '\0';
         else
@@ -154,6 +163,15 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
         return ERR_PTR(S_ISDIR(stat.mode) ? _EISDIR : _ENOTDIR);
     }
     struct mount *mount = find_mount_and_trim_path(path);
+    // A fakefs symlink may be backed by a regular file containing its
+    // target. Do not truncate that file before the final type check.
+    if ((flags & O_NOFOLLOW_) && (flags & O_TRUNC_) && !exclusive && mount->fs == &fakefs) {
+        struct statbuf before;
+        if (mount->fs->stat(mount, path, &before) == 0 && S_ISLNK(before.mode)) {
+            mount_release(mount);
+            return ERR_PTR(_ELOOP);
+        }
+    }
     // For inotify: whether the open makes the file (IN_CREATE) or empties
     // one that was there (IN_MODIFY)
     bool existed = true;
@@ -163,7 +181,28 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     }
     // before a reader's open of a FIFO waits for a writer (fifo_opened)
     uint64_t fifo_epoch = fifo_open_epoch();
-    struct fd *fd = mount->fs->open(mount, path, flags, mode);
+    struct fd *fd;
+    if ((resolve & RESOLVE_NO_XDEV_) && mount != at->mount) {
+        mount_release(mount);
+        return ERR_PTR(_EXDEV);
+    }
+    if (resolve && mount->fs->open_scoped) {
+        // Start at the retained dirfd for confined walks. Its old name
+        // may already refer to a different directory.
+        bool anchored = (resolve & (RESOLVE_BENEATH_ | RESOLVE_IN_ROOT_)) && mount == at->mount;
+        int root = anchored ? at->real_fd : mount->root_fd;
+        const char *relative = anchored ? path + (prefix - strlen(mount->point)) : path;
+        struct realfs_at parent;
+        err = realfs_at_scoped(root, relative, &parent);
+        if (err < 0) {
+            mount_release(mount);
+            return ERR_PTR(err);
+        }
+        fd = mount->fs->open_scoped(mount, path, flags | O_NOFOLLOW_, mode, &parent);
+        realfs_at_end(&parent);
+    } else {
+        fd = mount->fs->open(mount, path, flags, mode);
+    }
     if (IS_ERR(fd)) {
         // if an error happens after this point, fd_close will release the
         // mount, but right now we need to do it manually
@@ -217,6 +256,11 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     err = _ENOTDIR;
     if (!S_ISDIR(fd->type) && flags & O_DIRECTORY_)
         goto error;
+
+    // A path descriptor names the object without opening its device,
+    // waiting for a FIFO peer or requiring read permission.
+    if ((flags & O_PATH_) && (!S_ISLNK(fd->type) || (flags & O_NOFOLLOW_)))
+        return fd;
 
     int accmode;
     if (flags & O_RDWR_) accmode = AC_R | AC_W;

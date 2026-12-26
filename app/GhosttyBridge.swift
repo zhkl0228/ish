@@ -351,12 +351,19 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     public var attachedOutput: GhosttyOutput? { outputReady && terminal.surface != nil ? output : nil }
     public var acceptsOutput: Bool { attachedOutput?.acceptsOutput == true }
 
+    // On the phone the keyboard and safe area can already change during
+    // deactivation. On iPad an inactive multiwindow scene can stay visible.
+    @objc(shouldDeferLayoutForSceneState:)
+    public static func shouldDeferLayout(_ state: UIScene.ActivationState) -> Bool {
+        state == .background || (state == .foregroundInactive && UIDevice.current.userInterfaceIdiom == .phone)
+    }
+
     // UIKit can lay out a background scene at several sizes for app switcher
     // snapshots. Resizing a live grid even briefly can shift rows that an
     // incremental redraw will leave untouched. Allow the first frame so a
     // new terminal can still consume output in the background.
     public func setTerminalFrame(_ frame: CGRect, sceneState: UIScene.ActivationState) {
-        guard sceneState != .background || terminal.surface == nil else { return }
+        guard terminal.surface == nil || !Self.shouldDeferLayout(sceneState) else { return }
         terminal.frame = frame
     }
 

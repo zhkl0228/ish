@@ -293,7 +293,7 @@ syscall_t syscall_table[] = {
     // to the older ABI; the few that we actually implement unblock specific
     // CLIs that hit hard-error paths instead of falling back.
     [292 ... 423] = (syscall_t) syscall_silent_stub,    // io_pgetevents/rseq/etc.
-    [424] = (syscall_t) syscall_stub, // pidfd_send_signal
+    [424] = (syscall_t) sys_pidfd_send_signal,
     [425] = (syscall_t) syscall_silent_stub, // io_uring_setup (Node fallback to epoll)
     [426] = (syscall_t) syscall_silent_stub, // io_uring_enter
     [427] = (syscall_t) syscall_silent_stub, // io_uring_register
@@ -301,7 +301,7 @@ syscall_t syscall_table[] = {
     [434] = (syscall_t) sys_pidfd_open, // pidfd_open
     [435] = (syscall_t) sys_clone3, // clone3 (bun/JSC uses it directly)
     [436] = (syscall_t) sys_close_range,    // *** unblocks Anthropic claude-cli ***
-    [437] = (syscall_t) syscall_stub, // openat2 (glibc falls back to openat)
+    [437] = (syscall_t) sys_openat2,
     [438] = (syscall_t) syscall_stub, // pidfd_getfd
     [439] = (syscall_t) sys_faccessat,      // *** unblocks Google gemini-cli (faccessat2 reuses sys_faccessat) ***
     [440] = (syscall_t) syscall_silent_stub, // process_madvise

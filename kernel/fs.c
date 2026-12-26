@@ -84,6 +84,8 @@ fd_t sys_openat(fd_t at_f, addr_t path_addr, dword_t flags, mode_t_ mode) {
         return _EFAULT;
     STRACE("openat(%d, \"%s\", 0x%x, 0x%x)", at_f, path, flags, mode);
 
+    if (flags & O_PATH_)
+        flags &= O_PATH_ | O_DIRECTORY_ | O_NOFOLLOW_ | O_CLOEXEC_;
     if (flags & O_CREAT_)
         apply_umask(&mode);
 
@@ -96,6 +98,90 @@ fd_t sys_openat(fd_t at_f, addr_t path_addr, dword_t flags, mode_t_ mode) {
         return PTR_ERR(fd);
     }
     return f_install(fd, flags);
+}
+
+struct open_how_ {
+    uint64_t flags;
+    uint64_t mode;
+    uint64_t resolve;
+};
+
+#define O_DSYNC_ (1 << 12)
+#define O_ASYNC_ (1 << 13)
+#define O_SYNC_ (1 << 20)
+#define O_TMPFILE_BIT_ (1 << 22)
+
+fd_t sys_openat2(fd_t at_f, addr_t path_addr, addr_t how_addr, qword_t size) {
+    struct open_how_ how;
+    if (size < sizeof(how))
+        return _EINVAL;
+    if (size > PAGE_SIZE)
+        return _E2BIG;
+    if (user_get(how_addr, how))
+        return _EFAULT;
+    // Newer callers may append fields only when all their bytes are zero.
+    if (size > sizeof(how)) {
+        unsigned char extra[PAGE_SIZE - sizeof(how)];
+        size_t n = size - sizeof(how);
+        if (user_read(how_addr + sizeof(how), extra, n))
+            return _EFAULT;
+        for (size_t i = 0; i < n; i++)
+            if (extra[i])
+                return _E2BIG;
+    }
+
+    const uint64_t valid_flags = O_ACCMODE_ | O_CREAT_ | O_EXCL_ | O_NOCTTY_ | O_TRUNC_ | O_APPEND_ |
+            O_NONBLOCK_ | O_DSYNC_ | O_ASYNC_ | O_DIRECTORY_ | O_NOFOLLOW_ | O_DIRECT_ | O_LARGEFILE_ |
+            O_NOATIME_ | O_CLOEXEC_ | O_SYNC_ | O_PATH_ | O_TMPFILE_BIT_;
+    const uint64_t valid_resolve = RESOLVE_NO_XDEV_ | RESOLVE_NO_MAGICLINKS_ | RESOLVE_NO_SYMLINKS_ |
+            RESOLVE_BENEATH_ | RESOLVE_IN_ROOT_ | RESOLVE_CACHED_;
+    if ((how.flags & ~valid_flags) || (how.resolve & ~valid_resolve))
+        return _EINVAL;
+    unsigned resolve = how.resolve;
+    int flags = how.flags;
+    if ((resolve & RESOLVE_BENEATH_) && (resolve & RESOLVE_IN_ROOT_))
+        return _EINVAL;
+    if ((flags & O_PATH_) && (flags & ~(O_PATH_ | O_DIRECTORY_ | O_NOFOLLOW_ | O_CLOEXEC_)))
+        return _EINVAL;
+    uint64_t allowed_mode = flags & (O_CREAT_ | O_TMPFILE_BIT_) ? 07777 : 0;
+    if (how.mode & ~allowed_mode)
+        return _EINVAL;
+    if ((flags & O_CREAT_) && (flags & O_DIRECTORY_))
+        return _EINVAL;
+    if (flags & O_TMPFILE_BIT_) {
+        if (!(flags & O_DIRECTORY_) || !(flags & O_ACCMODE_))
+            return _EINVAL;
+        return _EOPNOTSUPP;
+    }
+    // iSH caches normalized names, not the final filesystem lookup.
+    if (resolve & RESOLVE_CACHED_)
+        return _EAGAIN;
+
+    char path[MAX_PATH];
+    if (user_read_string(path_addr, path, sizeof(path)))
+        return _EFAULT;
+    if (!memchr(path, '\0', sizeof(path)))
+        return _ENAMETOOLONG;
+    STRACE("openat2(%d, \"%s\", flags=%#x, mode=%#o, resolve=%#x)", at_f, path, flags, (unsigned) how.mode, resolve);
+    if (path[0] == '/' && (resolve & RESOLVE_BENEATH_))
+        return _EXDEV;
+    bool absolute = path[0] == '/' && !(resolve & RESOLVE_IN_ROOT_);
+    struct fd *at;
+    if (absolute || at_f == AT_FDCWD_) {
+        lock(&current->fs->lock);
+        at = fd_retain(absolute ? current->fs->root : current->fs->pwd);
+        unlock(&current->fs->lock);
+    } else {
+        at = f_get_retained(at_f);
+        if (!at)
+            return _EBADF;
+    }
+    mode_t_ mode = how.mode;
+    if (flags & O_CREAT_)
+        apply_umask(&mode);
+    struct fd *fd = generic_openat_resolve(at, path, flags, mode, resolve);
+    fd_close(at);
+    return IS_ERR(fd) ? PTR_ERR(fd) : f_install(fd, flags);
 }
 
 fd_t sys_open(addr_t path_addr, dword_t flags, mode_t_ mode) {
@@ -248,7 +334,7 @@ dword_t sys_mknod(addr_t path_addr, mode_t_ mode, dev_t_ dev) {
 }
 
 static ssize_t sys_read_buf(struct fd *fd, void *buf, size_t size) {
-    if (fd == NULL)
+    if (fd == NULL || (fd->flags & O_PATH_))
         return _EBADF;
     if (S_ISDIR(fd->type))
         return _EISDIR;
@@ -302,6 +388,10 @@ static ssize_t sys_write_buf(struct fd *fd, void *buf, size_t size) {
         return _EBADF;
 
     ssize_t res;
+    if (fd->flags & O_PATH_) {
+        fd_close(fd);
+        return _EBADF;
+    }
     if (fd->ops->write) {
         res = fd->ops->write(fd, buf, size);
     } else if (fd->ops->pwrite) {
@@ -515,7 +605,7 @@ dword_t sys_lseek(fd_t f, dword_t off, dword_t whence) {
 // Returns the new file position directly (not via pointer like _llseek)
 qword_t sys_lseek64(fd_t f, sqword_t off, dword_t whence) {
     struct fd *fd = f_get(f);
-    if (fd == NULL)
+    if (fd == NULL || (fd->flags & O_PATH_))
         return _EBADF;
     if (!fd->ops->lseek)
         return _ESPIPE;
@@ -530,7 +620,7 @@ qword_t sys_lseek64(fd_t f, sqword_t off, dword_t whence) {
 dword_t sys_pread(fd_t f, addr_t buf_addr, dword_t size, off_t_ off) {
     STRACE("pread(%d, 0x%x, %d, %d)", f, buf_addr, size, off);
     struct fd *fd = f_get(f);
-    if (fd == NULL)
+    if (fd == NULL || (fd->flags & O_PATH_))
         return _EBADF;
     _Alignas(16) char small[IO_INLINE];
     char *buf = size <= sizeof(small) ? small : malloc(size);
@@ -571,7 +661,7 @@ out:
 dword_t sys_pwrite(fd_t f, addr_t buf_addr, dword_t size, off_t_ off) {
     STRACE("pwrite(%d, 0x%x, %d, %d)", f, buf_addr, size, off);
     struct fd *fd = f_get(f);
-    if (fd == NULL)
+    if (fd == NULL || (fd->flags & O_PATH_))
         return _EBADF;
     _Alignas(16) char small[IO_INLINE];
     char *buf = size <= sizeof(small) ? small : malloc(size);
@@ -619,7 +709,7 @@ dword_t sys_preadv(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count,
     off_t_ off = rw_pos(pos_l, pos_h);
     STRACE("preadv(%d, %#x, %d, %lld)", fd_no, iovec_addr, iovec_count, (long long)off);
     struct fd *fd = f_get(fd_no);
-    if (fd == NULL)
+    if (fd == NULL || (fd->flags & O_PATH_))
         return _EBADF;
     struct io_vec io;
     int err = io_vec_init(&io, iovec_addr, iovec_count);
@@ -656,7 +746,7 @@ dword_t sys_pwritev(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count,
     off_t_ off = rw_pos(pos_l, pos_h);
     STRACE("pwritev(%d, %#x, %d, %lld)", fd_no, iovec_addr, iovec_count, (long long)off);
     struct fd *fd = f_get(fd_no);
-    if (fd == NULL)
+    if (fd == NULL || (fd->flags & O_PATH_))
         return _EBADF;
     struct io_vec io;
     int err = io_vec_init(&io, iovec_addr, iovec_count);

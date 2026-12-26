@@ -293,13 +293,16 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     }
     // kind=, blocked's alone: Claude's permission and Antigravity's auth,
     // question and permission, the ones recorded
+    // pts/0, 2026-12-26: ESC ] 7501 ; state=error:app=codex ST.
+    // Only the two-field form was recorded.
+    BOOL codexError = [report isEqualToString:@"state=error:app=codex"];
     BOOL blocked = [state isEqualToString:@"blocked"];
     BOOL agyBlocked = [pairs[@"app"] isEqualToString:@"antigravity"] &&
         ([pairs[@"kind"] isEqualToString:@"auth"] || [pairs[@"kind"] isEqualToString:@"question"] ||
          [pairs[@"kind"] isEqualToString:@"permission"]);
     BOOL knownBlockedKind = ([pairs[@"app"] isEqualToString:@"claude-code"] && [pairs[@"kind"] isEqualToString:@"permission"]) || agyBlocked;
     if (![reportKeys isSubsetOfSet:keys] ||
-            (clear ? pairs.count != 1 : ![states[pairs[@"app"]] containsObject:state]) ||
+            (clear ? pairs.count != 1 : !codexError && ![states[pairs[@"app"]] containsObject:state]) ||
             (blocked ? !knownBlockedKind : pairs[@"kind"] != nil)) {
         unrecognized(@"a recorded program, state and fields");
         return;

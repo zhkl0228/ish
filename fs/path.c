@@ -134,7 +134,8 @@ static void path_cache_set(const char *full_path, int flags, const char *normali
 // `*uncacheable` is set when the walk followed a procfs symlink. Those name
 // the calling process or a pid that comes and goes (/proc/self,
 // /proc/<pid>/exe, /proc/<pid>/fd/N), so the result must not be cached.
-static int __path_normalize(const char *at_path, const char *path, char *out, int flags, int levels, bool *uncacheable) {
+static int __path_normalize(const char *at_path, const char *path, char *out, int flags, bool *uncacheable,
+                            unsigned resolve, struct mount *base_mount) {
     // you must choose one
     if (flags & N_SYMLINK_FOLLOW)
         assert(!(flags & N_SYMLINK_NOFOLLOW));
@@ -167,6 +168,11 @@ static int __path_normalize(const char *at_path, const char *path, char *out, in
         o += at_len;
     }
 
+    // A scoped walk starts at the actual dirfd. Retain its prefix when an
+    // absolute link restarts an IN_ROOT walk or ".." reaches the boundary.
+    size_t floor = resolve & (RESOLVE_BENEATH_ | RESOLVE_IN_ROOT_) ? (size_t) (o - out) : 0;
+    int links = 0;
+    char pending[MAX_PATH];
     while (*p == '/')
         p++;
 
@@ -180,7 +186,12 @@ static int __path_normalize(const char *at_path, const char *path, char *out, in
                 continue;
             } else if (p[1] == '.' && (p[2] == '\0' || p[2] == '/')) {
                 // double dot path component, delete the last component
-                if (o != out) {
+                if ((size_t) (o - out) == floor) {
+                    if (resolve & RESOLVE_BENEATH_)
+                        return _EXDEV;
+                } else {
+                    if ((resolve & RESOLVE_NO_XDEV_) && (size_t) (o - out) == strlen(base_mount->point))
+                        return _EXDEV;
                     do {
                         o--;
                         n++;
@@ -216,15 +227,21 @@ static int __path_normalize(const char *at_path, const char *path, char *out, in
         if (n <= 0)
             return _ENAMETOOLONG;
 
-        if ((flags & N_SYMLINK_FOLLOW) || *p != '\0') {
-            // this buffer is used to store the path that we're readlinking, then
-            // if it turns out to point to a symlink it's reused as the buffer
-            // passed to the next path_normalize call
+        bool follow = (flags & N_SYMLINK_FOLLOW) || *p != '\0' || (resolve && p[-1] == '/');
+        if (follow || (resolve & RESOLVE_NO_XDEV_)) {
             char possible_symlink[MAX_PATH];
             *o = '\0';
             strcpy(possible_symlink, out);
             struct mount *mount = find_mount_and_trim_path(possible_symlink);
             assert(path_is_normalized(possible_symlink));
+            if ((resolve & RESOLVE_NO_XDEV_) && mount != base_mount) {
+                mount_release(mount);
+                return _EXDEV;
+            }
+            if (!follow) {
+                mount_release(mount);
+                continue;
+            }
             int res = _EINVAL;
             // the stat below, if the file system gives it with the readlink
             // (readlink_or_stat): its result, 1 if not
@@ -242,23 +259,44 @@ static int __path_normalize(const char *at_path, const char *path, char *out, in
             if (!answered && mount->fs->readlink)
                 res = mount->fs->readlink(mount, possible_symlink, c, MAX_PATH - (c - out));
             if (res >= 0) {
-                if (mount->fs == &procfs)
-                    *uncacheable = true;
+                bool proc = mount->fs == &procfs;
                 mount_release(mount);
-                if (levels >= 5)
+                // /proc/self is an ordinary relative link. Process fd,
+                // exe, cwd and map_files entries refer to kernel objects.
+                if ((resolve & RESOLVE_NO_SYMLINKS_) ||
+                        (proc && (resolve & (RESOLVE_NO_MAGICLINKS_ | RESOLVE_BENEATH_ | RESOLVE_IN_ROOT_)) &&
+                         strcmp(possible_symlink, "/self") != 0))
                     return _ELOOP;
-                // readlink does not null terminate
-                c[res] = '\0';
-                // if we should restart from the root, copy down
-                if (*c == '/')
-                    memmove(out, c, strlen(c) + 1);
-                char *expanded_path = possible_symlink;
-                strcpy(expanded_path, out);
-                if (strcmp(p, "") != 0) {
-                    strcat(expanded_path, "/");
-                    strcat(expanded_path, p);
-                }
-                return __path_normalize(NULL, expanded_path, out, flags, levels + 1, uncacheable);
+                if (proc)
+                    *uncacheable = true;
+                if (++links > 40)
+                    return _ELOOP;
+                if ((size_t) res >= MAX_PATH - (size_t) (c - out))
+                    return _ENAMETOOLONG;
+
+                // Splice the target before the remaining components. Resume
+                // at the link's parent without walking its prefix a second
+                // time. p may already point into pending.
+                bool absolute = res && *c == '/';
+                if (absolute && (resolve & RESOLVE_BENEATH_))
+                    return _EXDEV;
+                if (absolute && (resolve & RESOLVE_NO_XDEV_) && !(resolve & RESOLVE_IN_ROOT_) &&
+                        base_mount->point[0] != '\0')
+                    return _EXDEV;
+                size_t slash = p[-1] == '/';
+                size_t tail = strlen(p);
+                if (res + slash + tail >= sizeof(pending))
+                    return _ENAMETOOLONG;
+                memmove(pending + res + slash, p, tail + 1);
+                memcpy(pending, c, res);
+                if (slash)
+                    pending[res] = '/';
+                o = absolute ? out + floor : c - 1;
+                n = MAX_PATH - 1 - (o - out);
+                p = pending;
+                while (*p == '/')
+                    p++;
+                continue;
             }
 
             // if there's a slash after this component, ensure that if it
@@ -291,6 +329,21 @@ static int __path_normalize(const char *at_path, const char *path, char *out, in
     assert(path_is_normalized(out));
 
     return 0;
+}
+
+// Normal cache entries do not record traversed mounts, links or the
+// dirfd boundary. Always inspect the actual components for openat2.
+int path_normalize_scoped(struct fd *base, const char *path, char *out, int flags, unsigned resolve,
+                          size_t *prefix) {
+    if (!S_ISDIR(base->type))
+        return _ENOTDIR;
+    char at_path[MAX_PATH];
+    int err = generic_getpath(base, at_path);
+    if (err < 0)
+        return err;
+    *prefix = strcmp(at_path, "/") == 0 ? 0 : strlen(at_path);
+    bool via_procfs = false;
+    return __path_normalize(at_path, path, out, flags, &via_procfs, resolve, base->mount);
 }
 
 int path_normalize(struct fd *at, const char *path, char *out, int flags) {
@@ -344,7 +397,7 @@ int path_normalize_via(struct fd *at, const char *path, char *out, int flags, bo
         return 0;
 
     bool uncacheable = false;
-    int result = __path_normalize(at != NULL ? at_path : NULL, path, out, flags, 0, &uncacheable);
+    int result = __path_normalize(at != NULL ? at_path : NULL, path, out, flags, &uncacheable, 0, NULL);
     *via_procfs = uncacheable;
 
     // Only successful results are cached; an error must be re-derived.

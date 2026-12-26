@@ -7,6 +7,17 @@
 #define N_SYMLINK_NOFOLLOW 2
 #define N_PARENT_DIR_WRITE 4
 
+// Linux openat2 resolution constraints, separate from the walk's N_* flags.
+#define RESOLVE_NO_XDEV_ 0x01
+#define RESOLVE_NO_MAGICLINKS_ 0x02
+#define RESOLVE_NO_SYMLINKS_ 0x04
+#define RESOLVE_BENEATH_ 0x08
+#define RESOLVE_IN_ROOT_ 0x10
+#define RESOLVE_CACHED_ 0x20
+
+int path_normalize_scoped(struct fd *base, const char *path, char *out, int flags, unsigned resolve,
+                          size_t *prefix);
+
 // Normalizes the path specified and writes the result into the out buffer.
 //
 // Normalization means:

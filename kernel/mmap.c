@@ -598,7 +598,7 @@ static addr_t do_mmap(addr_t addr, uint64_t len, dword_t prot, dword_t flags, fd
     } else {
         // fd must be valid
         struct fd *fd = f_get(fd_no);
-        if (fd == NULL)
+        if (fd == NULL || (fd->flags & O_PATH_))
             return _EBADF;
         if (fd->ops->mmap == NULL)
             return _ENODEV;

@@ -299,6 +299,18 @@ int fd_close(struct fd *fd) {
     strcpy(job.comm, "codex");
 }
 
+- (void)testCodexErrorReplacesWorkingStatus {
+    ReportingTerminal *terminal = [ReportingTerminal new];
+    [terminal programStatusReported:@"state=working:app=codex"
+                             frame:[@"\033]7501;state=working:app=codex\033\\" dataUsingEncoding:NSUTF8StringEncoding]];
+    XCTAssertEqualObjects(terminal.programStatus, @"working");
+    [terminal programStatusReported:@"state=error:app=codex"
+                             frame:[@"\033]7501;state=error:app=codex\033\\" dataUsingEncoding:NSUTF8StringEncoding]];
+    XCTAssertEqualObjects(terminal.programStatus, @"error");
+    XCTAssertEqualObjects(terminal.programStatusApp, @"codex");
+    XCTAssertEqual(terminal.programStatusGroup, job.pid);
+}
+
 - (void)testProgramStatusNotificationAndClear {
     strcpy(job.comm, "kimi-code");
     ReportingTerminal *terminal = [ReportingTerminal new];

@@ -140,6 +140,8 @@ int_t sys_epoll_pwait(fd_t epoll_f, addr_t events_addr, int_t max_events, int_t 
 int_t sys_eventfd2(uint_t initval, int_t flags);
 int_t sys_signalfd4(fd_t f, addr_t mask_addr, uint_t size, int_t flags);
 int_t sys_pidfd_open(pid_t_ pid, uint_t flags);
+int_t sys_pidfd_send_signal(fd_t f, int_t sig, addr_t info_addr, uint_t flags);
+extern const struct fd_ops pidfd_ops;
 
 // System V shared memory (kernel/shm.c, arm64 guest)
 int_t sys_shmget(int_t key, addr_t size, int_t flags);
@@ -169,6 +171,7 @@ int_t sys_inotify_rm_watch(fd_t fd, int_t wd);
 // file management
 fd_t sys_open(addr_t path_addr, dword_t flags, mode_t_ mode);
 fd_t sys_openat(fd_t at, addr_t path_addr, dword_t flags, mode_t_ mode);
+fd_t sys_openat2(fd_t at, addr_t path_addr, addr_t how_addr, qword_t size);
 dword_t sys_close(fd_t fd);
 dword_t sys_link(addr_t src_addr, addr_t dst_addr);
 dword_t sys_linkat(fd_t src_at_f, addr_t src_addr, fd_t dst_at_f, addr_t dst_addr, int_t flags);

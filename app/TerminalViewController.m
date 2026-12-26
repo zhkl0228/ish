@@ -1166,10 +1166,11 @@ static NSURL *SavedTabsDirectory(void) {
 // the watchdog killed it (0x8BADF00D, scene-update; build/ish-crash-reports
 // of 2026-11-22 174953 and 180445, of 2026-11-23 162024, 193015, 204457 and
 // 204518). So the last of the notices of a
-// turn of the run loop is acted on after it, once, and in the background not
+// turn of the run loop is acted on after it, once, and during snapshots not
 // at all: the last of them when the scene is active again.
 - (void)keyboardDidSomething:(NSNotification *)notification {
     self.pendingKeyboardNotice = notification;
+    self.keyboardNoticeKept = [GhosttyBridge shouldDeferLayoutForSceneState:self.view.window.windowScene.activationState];
     if (!self.keyboardNoticeScheduled)
         [self scheduleKeyboardNotice];
 }
@@ -1179,7 +1180,7 @@ static NSURL *SavedTabsDirectory(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         self.keyboardNoticeScheduled = NO;
         // kept for sceneDidActivate:
-        if (self.view.window.windowScene.activationState == UISceneActivationStateBackground) {
+        if ([GhosttyBridge shouldDeferLayoutForSceneState:self.view.window.windowScene.activationState]) {
             self.keyboardNoticeKept = YES;
             return;
         }
@@ -1254,10 +1255,12 @@ static CGFloat terminalKeyboardPad(CGRect bounds, CGRect keyboard, CGRect keys, 
     printk("keyboard: %s, its frame %s on the screen, %s over the view %s -> pad %.1f%s; extra keys at %s%s\n",
            notification.name.UTF8String, NSStringFromCGRect(screenKeyboardFrame).UTF8String,
            NSStringFromCGRect(keyboardFrame).UTF8String, NSStringFromCGSize(self.view.bounds.size).UTF8String, pad,
-           self.keyboardNoticeKept ? " (kept from the background)" : "",
+           self.keyboardNoticeKept ? " (deferred until activation)" : "",
            NSStringFromCGRect(keysFrame).UTF8String,
            extraKeys.window != nil ? "" : " (not in a window)");
-    self.keyboardNoticeKept = NO;
+    // A deferred keyboard transition has already finished. Replaying its
+    // animation during activation can briefly expose the old terminal size.
+    BOOL deferred = self.keyboardNoticeKept;
     self.keyboardPad = pad;
     self.keyboardUp = pad >= 100;
     self.termView.softwareKeyboardVisible = keyboardFrame.size.height >= 100;
@@ -1272,7 +1275,7 @@ static CGFloat terminalKeyboardPad(CGRect bounds, CGRect keyboard, CGRect keys, 
 
     BOOL initialLayout = self.termView.needsUpdateConstraints;
     [self.view setNeedsUpdateConstraints];
-    if (!initialLayout) {
+    if (!initialLayout && !deferred) {
         // if initial layout hasn't happened yet, the terminal view is going to be at a really weird place, so animating it is going to look really bad
         NSNumber *interval = notification.userInfo[UIKeyboardAnimationDurationUserInfoKey];
         NSNumber *curve = notification.userInfo[UIKeyboardAnimationCurveUserInfoKey];

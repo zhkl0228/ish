@@ -6,6 +6,7 @@
 // - sched_get_priority_min/max of SCHED_FIFO and SCHED_RR, 1 and 99: EINVAL
 //   (and min was max);
 // - pidfd_open of a pid <= 0, EINVAL: ESRCH;
+// - pidfd_send_signal and openat2, used by Codex, both ENOSYS;
 // - futimens, utimensat with no path: it was "." from the fd, a regular
 //   file's only by its path;
 // - chown of a file that is not, with -1 -1: success (nothing looked up);
@@ -24,6 +25,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -49,6 +53,160 @@ static const char *result(int r, int e) {
     static char buf[80];
     snprintf(buf, sizeof(buf), "%d (%s)", r, r < 0 ? strerror(e) : "ok");
     return buf;
+}
+
+static void check_errno(const char *name, int r, int expected) {
+    int e = errno;
+    check(name, r == -1 && e == expected, result(r, e));
+}
+
+static void test_pidfd_signal(void) {
+    int self = syscall(SYS_pidfd_open, getpid(), 0);
+    int r = syscall(SYS_pidfd_send_signal, self, 0, NULL, 0);
+    check("pidfd signal zero", r == 0, result(r, errno));
+    check_errno("not a pidfd", syscall(SYS_pidfd_send_signal, 0, 0, NULL, 0), EBADF);
+    check_errno("invalid signal", syscall(SYS_pidfd_send_signal, self, -1, NULL, 0), EINVAL);
+    check_errno("invalid scope", syscall(SYS_pidfd_send_signal, self, 0, NULL, 3), EINVAL);
+    siginfo_t info = {.si_signo = SIGUSR1, .si_code = SI_QUEUE};
+    info.si_value.sival_int = 42;
+    check_errno("mismatched siginfo", syscall(SYS_pidfd_send_signal, self, SIGUSR2, &info, 0), EINVAL);
+    sigset_t mask, old;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGUSR1);
+    sigprocmask(SIG_BLOCK, &mask, &old);
+    r = syscall(SYS_pidfd_send_signal, self, SIGUSR1, &info, 0);
+    struct timespec timeout = {.tv_sec = 1};
+    siginfo_t received;
+    check("pidfd queued value", r == 0 && sigtimedwait(&mask, &received, &timeout) == SIGUSR1 &&
+          received.si_code == SI_QUEUE && received.si_value.sival_int == 42, result(r, errno));
+    sigprocmask(SIG_SETMASK, &old, NULL);
+    close(self);
+
+    pid_t child = fork();
+    if (child == 0) {
+        for (;;)
+            pause();
+    }
+    if (child < 0) {
+        check("fork for pidfd", 0, strerror(errno));
+        return;
+    }
+    int fd = syscall(SYS_pidfd_open, child, 0);
+    int copy = dup(fd);
+    close(fd);
+    info.si_code = SI_USER;
+    check_errno("pidfd forged sender", syscall(SYS_pidfd_send_signal, copy, SIGUSR1, &info, 0), EPERM);
+    r = syscall(SYS_pidfd_send_signal, copy, SIGTERM, NULL, 0);
+    struct pollfd p = {.fd = copy, .events = POLLIN};
+    int ready = poll(&p, 1, 1000);
+    if (ready != 1)
+        kill(child, SIGKILL);
+    int zombie = syscall(SYS_pidfd_open, child, 0);
+    struct pollfd after = {.fd = zombie, .events = POLLIN};
+    check("pidfd of unreaped child", zombie >= 0 && poll(&after, 1, 0) == 1 && (after.revents & POLLIN),
+          result(zombie, errno));
+    close(zombie);
+    int status;
+    waitpid(child, &status, 0);
+    check("dup pidfd sends SIGTERM and polls readable", r == 0 && ready == 1 && (p.revents & POLLIN) &&
+          WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM, result(r, errno));
+    check_errno("pidfd after reap", syscall(SYS_pidfd_send_signal, copy, 0, NULL, 0), ESRCH);
+    close(copy);
+}
+
+struct open_how {
+    uint64_t flags, mode, resolve;
+};
+
+static void test_openat2(const char *dir, const char *file) {
+    enum { NO_XDEV = 1, NO_MAGICLINKS = 2, NO_SYMLINKS = 4, BENEATH = 8, IN_ROOT = 16, CACHED = 32 };
+    int base = open(dir, O_DIRECTORY | O_RDONLY);
+    struct open_how how = {.flags = O_CLOEXEC};
+    int fd = syscall(SYS_openat2, base, "file", &how, sizeof(how));
+    check("openat2 dirfd and CLOEXEC", fd >= 0 && fcntl(fd, F_GETFD) == FD_CLOEXEC, result(fd, errno));
+    close(fd);
+    check_errno("short open_how", syscall(SYS_openat2, base, "file", &how, sizeof(how) - 1), EINVAL);
+    struct { struct open_how how; uint64_t extension; } larger = {how, 1};
+    check_errno("unknown extension", syscall(SYS_openat2, base, "file", &larger, sizeof(larger)), E2BIG);
+    larger.extension = 0;
+    fd = syscall(SYS_openat2, base, "file", &larger, sizeof(larger));
+    check("zero extension", fd >= 0, result(fd, errno));
+    close(fd);
+    how.flags = 1ULL << 40;
+    check_errno("unknown open flag", syscall(SYS_openat2, base, "file", &how, sizeof(how)), EINVAL);
+    how.flags = 0;
+    how.mode = 0600;
+    check_errno("mode without create", syscall(SYS_openat2, base, "file", &how, sizeof(how)), EINVAL);
+    how.flags = O_CREAT | O_EXCL | O_WRONLY;
+    how.resolve = BENEATH;
+    fd = syscall(SYS_openat2, base, "new", &how, sizeof(how));
+    check("create beneath dirfd", fd >= 0, result(fd, errno));
+    close(fd);
+    unlinkat(base, "new", 0);
+    how.flags = how.mode = 0;
+    symlinkat(".", base, "relative");
+    symlinkat("../", base, "outside");
+    symlinkat("/file", base, "absolute");
+    close(openat(base, "relative/file", O_RDONLY));
+    fd = syscall(SYS_openat2, base, "relative/file", &how, sizeof(how));
+    check("relative link beneath dirfd", fd >= 0, result(fd, errno));
+    close(fd);
+    check_errno("absolute path beneath", syscall(SYS_openat2, base, file, &how, sizeof(how)), EXDEV);
+    check_errno("dotdot beneath", syscall(SYS_openat2, base, "..", &how, sizeof(how)), EXDEV);
+    check_errno("link leaves dirfd", syscall(SYS_openat2, base, "outside/file", &how, sizeof(how)), EXDEV);
+    check_errno("absolute link beneath", syscall(SYS_openat2, base, "absolute", &how, sizeof(how)), EXDEV);
+    mkdirat(base, "sub", 0700);
+    how.flags = O_CREAT | O_WRONLY | O_EXCL;
+    fd = syscall(SYS_openat2, base, "sub/new", &how, sizeof(how));
+    check("create inside a pinned parent", fd >= 0, result(fd, errno));
+    close(fd);
+    unlinkat(base, "sub/new", 0);
+    how.flags = 0;
+    symlinkat("../file", base, "sub/link");
+    fd = syscall(SYS_openat2, base, "sub/link", &how, sizeof(how));
+    check("link returns to dirfd", fd >= 0, result(fd, errno));
+    close(fd);
+    fd = syscall(SYS_openat2, base, "sub", &how, sizeof(how));
+    check("directory beneath dirfd", fd >= 0, result(fd, errno));
+    close(fd);
+    unlinkat(base, "sub/link", 0);
+    unlinkat(base, "sub", AT_REMOVEDIR);
+    how.resolve = IN_ROOT;
+    fd = syscall(SYS_openat2, base, "/../absolute", &how, sizeof(how));
+    struct stat a, b;
+    check("in-root clamps dotdot and rebases absolute links", fd >= 0 && fstat(fd, &a) == 0 &&
+          stat(file, &b) == 0 && a.st_ino == b.st_ino, result(fd, errno));
+    close(fd);
+    how.resolve = NO_SYMLINKS;
+    check_errno("no intermediate links after cached open", syscall(SYS_openat2, base, "relative/file", &how, sizeof(how)), ELOOP);
+    how.flags = O_PATH | O_NOFOLLOW;
+    fd = syscall(SYS_openat2, base, "relative", &how, sizeof(how));
+    check("O_PATH names the link itself", fd >= 0 && fstat(fd, &a) == 0 && S_ISLNK(a.st_mode), result(fd, errno));
+    close(fd);
+    how.flags = O_PATH;
+    fd = syscall(SYS_openat2, base, "file", &how, sizeof(how));
+    check("O_PATH regular file", fd >= 0 && fstat(fd, &a) == 0 && S_ISREG(a.st_mode), result(fd, errno));
+    char byte;
+    check_errno("O_PATH cannot read", read(fd, &byte, 1), EBADF);
+    close(fd);
+    how.flags = 0;
+    how.resolve = NO_XDEV;
+    check_errno("no mount crossing", syscall(SYS_openat2, -1, "/proc/self", &how, sizeof(how)), EXDEV);
+    how.resolve = NO_MAGICLINKS;
+    check_errno("no proc magic link", syscall(SYS_openat2, -1, "/proc/self/exe", &how, sizeof(how)), ELOOP);
+    how.resolve = BENEATH;
+    how.flags = O_NOFOLLOW | O_TRUNC | O_WRONLY;
+    check_errno("do not truncate a link", syscall(SYS_openat2, base, "absolute", &how, sizeof(how)), ELOOP);
+    char target[8];
+    check("link contents intact", readlinkat(base, "absolute", target, sizeof(target)) == 5 &&
+          !memcmp(target, "/file", 5), "expected /file");
+    how.resolve = CACHED;
+    how.flags = O_TRUNC | O_WRONLY;
+    check_errno("cached truncation", syscall(SYS_openat2, base, "file", &how, sizeof(how)), EAGAIN);
+    unlinkat(base, "relative", 0);
+    unlinkat(base, "outside", 0);
+    unlinkat(base, "absolute", 0);
+    close(base);
 }
 
 int main(int argc, char **argv) {
@@ -90,6 +248,9 @@ int main(int argc, char **argv) {
     int r = syscall(SYS_pidfd_open, -1, 0);
     int e = errno;
     check("pidfd_open of pid -1", r == -1 && e == EINVAL, result(r, e));
+
+    test_pidfd_signal();
+    test_openat2(dir, file);
 
     int fd = open(file, O_RDWR);
     struct timespec times[2] = {{1000000, 0}, {2000000, 0}};
