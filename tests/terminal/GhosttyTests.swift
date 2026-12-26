@@ -348,6 +348,53 @@ final class GhosttyTests: XCTestCase {
         try await waitFor("choice navigation") { input == Data("\(self.esc)[B\(self.esc)[A".utf8) }
     }
 
+    func testCodexQuestionsDuringConversation() async throws {
+        let window = try host()
+        defer { window.isHidden = true }
+        let bridge = GhosttyBridge(style: style)
+        try await attach(bridge, to: window)
+        bridge.codexForegroundGroup = { 42 }
+        var outlined = false
+        var input = Data()
+        bridge.codexQuestionsChanged = { outlined = $0 }
+        bridge.input = { input.append($0) }
+        let header = "• Queued follow-up inputs\r\n"
+        let messages = "  ↳ queued text\r\n  ↳ second message\r\n    message second message\r\n"
+        let question = "  ? 1 question\r\n    shift+← to answer\r\n"
+        let prompt = "› Ask Codex"
+        let clear = "\(esc)[H\(esc)[2J"
+        let down = UInt8(ascii: "B")
+        bridge.receive(Data((clear + header + messages + question + prompt).utf8))
+        try await waitFor("question following queued messages") { outlined }
+        bridge.sendShortcutArrow(down, modifiers: [])
+        try await waitFor("open the pending question") { input == Data("\(self.esc)[1;2D".utf8) }
+
+        // Submitting a normal message dismisses the question. Shift+Left now edits the queue.
+        input.removeAll()
+        let edit = "    shift+← edit last queued message\r\n"
+        bridge.receive(Data((clear + header + messages + edit + prompt).utf8))
+        try await waitFor("restore arrows after submission") { !outlined }
+        bridge.sendShortcutArrow(down, modifiers: [])
+        try await waitFor("leave the queue alone") { input == Data("\(self.esc)[B".utf8) }
+
+        input.removeAll()
+        bridge.receive(Data((clear + header + question + "! echo ok").utf8))
+        try await waitFor("question in shell mode") { outlined }
+        bridge.sendShortcutArrow(down, modifiers: [])
+        try await waitFor("open from shell mode") { input == Data("\(self.esc)[1;2D".utf8) }
+
+        // The slash command menu takes the arrow keys even while the hint remains visible.
+        bridge.receive(Data((clear + header + question + "› /model\r\n  /fast\r\n› /").utf8))
+        try await waitFor("leave slash command navigation intact") { !outlined }
+        bridge.receive(Data((clear + header + question + "!").utf8))
+        try await waitFor("empty shell composer") { outlined }
+        bridge.receive(Data((clear + header + question + "› ordinary reply").utf8))
+        try await waitFor("draft reply") { bridge.scrollbackText().contains("› ordinary reply") }
+        XCTAssertTrue(outlined)
+        bridge.receive(Data((clear + "  ↳ ordinary reply\r\n" + prompt).utf8))
+        try await waitFor("dismissed question") { !outlined }
+    }
+
     func testCodexQuestionHintFollowsRedraws() async throws {
         let window = try host()
         defer { window.isHidden = true }

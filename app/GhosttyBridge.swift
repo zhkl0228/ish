@@ -593,13 +593,32 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
               text.contains(hint) else {
             return false
         }
+        // Codex 0.180.0 uses "!" for the shell composer. The hint must sit
+        // directly above the composer: a slash menu can take over the keys.
         let lines = text.split(separator: "\n").reversed().lazy
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        var abovePrompt = lines.drop(while: { !$0.hasPrefix("›") }).dropFirst().makeIterator()
-        return abovePrompt.next() == hint &&
-            abovePrompt.next()?.hasPrefix("? ") == true &&
-            abovePrompt.next() == "• Queued follow-up inputs"
+            .filter { !$0.allSatisfy(\.isWhitespace) }
+        var abovePrompt = lines.drop(while: {
+            let line = $0.trimmingCharacters(in: .whitespaces)
+            return !line.hasPrefix("›") && line != "!" && !line.hasPrefix("! ")
+        }).dropFirst().makeIterator()
+        guard abovePrompt.next()?.trimmingCharacters(in: .whitespaces) == hint,
+              abovePrompt.next()?.trimmingCharacters(in: .whitespaces).hasPrefix("? ") == true else {
+            return false
+        }
+
+        // Each queued message starts with ↳ and may wrap onto indented lines.
+        // Walk backwards so a continuation must lead back to a message.
+        var continuation = false
+        while let line = abovePrompt.next() {
+            if line.hasPrefix("    ") {
+                continuation = true
+            } else if line.hasPrefix("  ↳ ") {
+                continuation = false
+            } else {
+                return !continuation && line.trimmingCharacters(in: .whitespaces) == "• Queued follow-up inputs"
+            }
+        }
+        return false
     }
 
     // Open the question without moving off its initially selected option.
