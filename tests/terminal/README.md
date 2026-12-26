@@ -20,7 +20,9 @@ tests/terminal/run.sh "$UDID" -configuration Release
 
 ## Codex 的待答问题
 
-开启「Keys Follow the Program」后，在 Codex 输入框上方出现 `shift+← to answer` 时，点侧边快捷栏或键盘栏的 ↑ 或 ↓ 展开问题。第一次点按保留初始选项，再点 ↑ 或 ↓ 切换选项，按回车确认。关闭该设置后，方向键始终按原样发送。
+开启「Keys Follow the Program」后，在 Codex 输入框上方出现 `shift+← to answer` 时，侧边快捷栏和键盘栏的上下键会变成空心箭头 ⇧ 和 ⇩。点任一个空心箭头展开问题，保留初始选项。展开后恢复原来的箭头，再点 ↑ 或 ↓ 切换选项，按回车确认。关闭该设置后，方向键始终按原样发送。
+
+`testCodexQuestionHintFollowsRedraws` 检查折叠和展开时的标志变化，以及重新显示标签时能否立即读到当前提示。
 
 `testCodexQuestionArrows` 在 Ghostty 中回放折叠提示，核对发送给终端的按键。前台程序切换、使用 Ctrl 组合键、移动光标、提示留在旧对话中或选项已展开时，都应保持原按键。真机复测时分别使用两个快捷栏，确认问题展开时没有跳过第一项，答完后可以正常浏览输入历史。
 

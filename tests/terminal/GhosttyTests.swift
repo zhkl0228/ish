@@ -347,6 +347,36 @@ final class GhosttyTests: XCTestCase {
         bridge.sendShortcutArrow(up, modifiers: [])
         try await waitFor("choice navigation") { input == Data("\(self.esc)[B\(self.esc)[A".utf8) }
     }
+
+    func testCodexQuestionHintFollowsRedraws() async throws {
+        let window = try host()
+        defer { window.isHidden = true }
+        let bridge = GhosttyBridge(style: style)
+        try await attach(bridge, to: window)
+        bridge.codexForegroundGroup = { 42 }
+        var hints = [Bool]()
+        bridge.codexQuestionsChanged = { hints.append($0) }
+        XCTAssertEqual(hints, [false])
+
+        let queue = "• Queued follow-up inputs\r\n  ? 2 questions\r\n    shift+← to answer\r\n\r\n› Ask Codex"
+        bridge.receive(Data(queue.utf8))
+        try await waitFor("Shift on collapsed questions") { hints == [false, true] }
+        bridge.receive(Data("\(esc)[H\(esc)[2J› First choice\r\n  Second choice".utf8))
+        try await waitFor("plain arrows on expansion") { hints == [false, true, false] }
+
+        bridge.setVisible(false)
+        bridge.receive(Data("\(esc)[H\(esc)[2J\(queue)".utf8))
+        try await waitFor("question in a hidden tab") { bridge.scrollbackText().contains("› Ask Codex") }
+        XCTAssertEqual(hints, [false, true, false])
+        bridge.setVisible(true)
+        XCTAssertEqual(hints, [false, true, false, true])
+        bridge.codexQuestionsChanged = nil
+        bridge.receive(Data("\(esc)[H\(esc)[2J› New prompt".utf8))
+        try await waitFor("ordinary prompt") { bridge.scrollbackText().contains("New prompt") }
+        XCTAssertEqual(hints, [false, true, false, true])
+        bridge.codexQuestionsChanged = { hints.append($0) }
+        XCTAssertEqual(hints.last, false)
+    }
     #endif
 
     func testLongOutputAndTabSwitch() async throws {

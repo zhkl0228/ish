@@ -118,6 +118,8 @@ typedef NS_ENUM(NSInteger, ColumnKeyProfile) {
 // Repeats the arrow key being held down.
 @property NSTimer *arrowRepeat;
 @property (strong, nonatomic) IBOutletCollection(id) NSArray *barButtons;
+@property CGFloat barArrowBase;
+@property (weak, nonatomic) GhosttyBridge *questionBridge;
 
 @property (strong, nonatomic) IBOutlet UIInputView *barView;
 @property (weak, nonatomic) IBOutlet UIStackView *bar;
@@ -593,8 +595,9 @@ static UIImage *_Nullable arrowKeyImage(NSInteger tag, CGFloat base) {
         [key setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
         [key setPreferredSymbolConfiguration:keySymbol forImageInState:UIControlStateNormal];
     }];
+    self.barArrowBase = round(keyFontSize * 11 / 18);
     for (UIButton *button in self.barButtons) {
-        UIImage *arrow = arrowKeyImage(button.tag, round(keyFontSize * 11 / 18));
+        UIImage *arrow = arrowKeyImage(button.tag, self.barArrowBase);
         if (arrow != nil) {
             [button setTitle:nil forState:UIControlStateNormal];
             [button setImage:arrow forState:UIControlStateNormal];
@@ -1126,6 +1129,7 @@ static NSURL *SavedTabsDirectory(void) {
     if (self.termView.inputAccessoryView == accessory)
         return;
     self.termView.inputAccessoryView = accessory;
+    [self updateQuestionArrows];
     if (self.termView.isFirstResponder)
         [self.termView reloadInputViews];
 }
@@ -1865,7 +1869,49 @@ static const CGFloat kColumnKeysBottom = 24;
     return ColumnKeyProfileDefault;
 }
 
+- (void)showQuestionArrows:(BOOL)show {
+    // Mirror the same Shift symbol for Down so the two outlines match.
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:17
+                                                                                         weight:UIImageSymbolWeightMedium];
+    UIImage *outline = show ? [UIImage systemImageNamed:@"shift" withConfiguration:config] : nil;
+    NSString *hint = show ? NSLocalizedString(@"Open Codex questions", @"Action of an outlined arrow key") : nil;
+    for (UIButton *key in [self.barButtons arrayByAddingObjectsFromArray:self.columnKeysEveryProfile]) {
+        BOOL columnUp = key == self.columnKeysEveryProfile.firstObject;
+        BOOL columnDown = key == self.columnKeysEveryProfile.lastObject;
+        if (!columnUp && !columnDown && key.tag != 1 && key.tag != 2)
+            continue;
+        UIImage *image = outline;
+        if (!show)
+            image = columnUp || columnDown ? [UIImage systemImageNamed:columnUp ? @"arrow.up" : @"arrow.down"]
+                                           : arrowKeyImage(key.tag, self.barArrowBase);
+        [key setImage:image forState:UIControlStateNormal];
+        key.imageView.transform = show && (columnDown || key.tag == 2) ? CGAffineTransformMakeScale(1, -1)
+                                                                       : CGAffineTransformIdentity;
+        key.accessibilityHint = hint;
+    }
+}
+
+// Only watch the selected Codex grid while either set of arrows is on screen.
+- (void)updateQuestionArrows {
+    BOOL shown = self.keyboardUp ? self.termView.inputAccessoryView != nil : !self.columnKeys.hidden;
+    GhosttyBridge *bridge = shown && UserPreferences.shared.columnKeysFollowProgram &&
+        [self.selectedSession.displayedPrograms containsObject:@"codex"] ? self.termView.terminal.ghostty : nil;
+    if (bridge == self.questionBridge)
+        return;
+    self.questionBridge.codexQuestionsChanged = nil;
+    self.questionBridge = bridge;
+    if (!bridge) {
+        [self showQuestionArrows:NO];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    bridge.codexQuestionsChanged = ^(BOOL collapsed) {
+        [weakSelf showQuestionArrows:collapsed];
+    };
+}
+
 - (void)updateColumnProfile {
+    [self updateQuestionArrows];
     // The keyboard bar also follows tab and job changes with the column hidden.
     [self updateSymbolKeyForShell:self.termView.softwareKeyboardVisible && self.selectedSession.displaysShell];
     if (self.columnKeys.hidden)
@@ -2012,6 +2058,7 @@ static const CGFloat kColumnKeysBottom = 24;
         self.padShown = NO;
     if (self.columnKeys.hidden == shown)
         self.columnKeys.hidden = !shown;
+    [self updateQuestionArrows];
     // Up, esc (top's q) and tab, where they fit; down, all the profile's
     NSArray<UIView *> *upKeys = self.columnKeysUp[@(self.columnProfile)];
     BOOL upKeysFit = up && [self columnHasRoomForKeys:upKeys];
@@ -2952,6 +2999,7 @@ static NSString *ShellQuoted(NSString *string) {
         [self hideFind];
     _terminal = terminal;
     self.termView.terminal = self.terminal;
+    [self updateQuestionArrows];
 }
 
 @end

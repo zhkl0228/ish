@@ -78,7 +78,7 @@ public final class GhosttyOutput: NSObject {
     private let session: InMemoryTerminalSession
     private weak var bridge: GhosttyBridge?
     private let lock = NSLock()
-    private var tracksCursor = false
+    private var tracksGrid = false
     private static let limit = 256 * 1024
 
     fileprivate init(session: InMemoryTerminalSession, bridge: GhosttyBridge) {
@@ -95,16 +95,16 @@ public final class GhosttyOutput: NSObject {
         }
     }
 
-    fileprivate func trackCursor(_ enabled: Bool) {
-        lock.withLock { tracksCursor = enabled }
+    fileprivate func trackGrid(_ enabled: Bool) {
+        lock.withLock { tracksGrid = enabled }
     }
 
     public func receive(_ data: Data) {
         lock.withLock {
             data.withUnsafeBytes(observeProgramStatus)
             session.receive(data)
-            if tracksCursor {
-                DispatchQueue.main.async { [weak bridge] in bridge?.checkCursorAfterOutput() }
+            if tracksGrid {
+                DispatchQueue.main.async { [weak bridge] in bridge?.checkGridAfterOutput() }
             }
         }
     }
@@ -210,9 +210,16 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
         didSet { terminal.requestKeyboard = requestKeyboard }
     }
     public var cursorMoved: (() -> Void)? {
-        didSet { output.trackCursor(cursorMoved != nil) }
+        didSet { updateGridTracking() }
     }
-    private var cursorCheckPending = false
+    public var codexQuestionsChanged: ((Bool) -> Void)? {
+        didSet {
+            lastQuestionsCollapsed = nil
+            updateGridTracking()
+        }
+    }
+    private var lastQuestionsCollapsed: Bool?
+    private var gridCheckPending = false
     public var findResults: ((Int, Int) -> Void)?
     public var scrollChanged: ((Bool) -> Void)?
     public var codexForegroundGroup: (() -> Int32)?
@@ -376,16 +383,27 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
         output.receive(data)
     }
 
-    // Only the floating letter pad needs to follow a moving cursor. Coalesce
-    // writes and sample after the asynchronous parser has caught up.
-    fileprivate func checkCursorAfterOutput() {
-        guard cursorMoved != nil, !cursorCheckPending else { return }
-        cursorCheckPending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(20)) { [weak self] in
+    private var tracksQuestions: Bool {
+        codexQuestionsChanged != nil && visible && terminal.window?.windowScene?.activationState == .foregroundActive
+    }
+
+    private func updateGridTracking() {
+        output.trackGrid(cursorMoved != nil || tracksQuestions)
+        updateQuestionHint()
+    }
+
+    // Coalesce redraws while the parser catches up. Only the floating
+    // letter pad needs the shorter delay to follow a moving cursor.
+    fileprivate func checkGridAfterOutput() {
+        guard !gridCheckPending, cursorMoved != nil || tracksQuestions else { return }
+        gridCheckPending = true
+        let delay = cursorMoved == nil ? 100 : 20
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
             guard let self else { return }
-            cursorCheckPending = false
+            gridCheckPending = false
             cursorMoved?()
-            if session.pendingOutputByteCount > 0 { checkCursorAfterOutput() }
+            updateQuestionHint()
+            if session.pendingOutputByteCount > 0 { checkGridAfterOutput() }
         }
     }
 
@@ -444,6 +462,7 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     }
 
     private func updateOutputRate() {
+        updateGridTracking()
         guard visible, let scene = terminal.window?.windowScene, scene.activationState == .foregroundActive else {
             outputFrameRateChanged?(0)
             return
@@ -548,20 +567,30 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
         }
     }
 
-    // Match the hint above the current composer only on a shortcut tap.
+    private func updateQuestionHint() {
+        guard tracksQuestions, let codexQuestionsChanged else { return }
+        let collapsed = codexQuestionsCollapsed
+        guard collapsed != lastQuestionsCollapsed else { return }
+        lastQuestionsCollapsed = collapsed
+        codexQuestionsChanged(collapsed)
+    }
+
+    // Match the hint above the current composer both for the icon and at tap time.
     // A terminal title alone cannot distinguish a question from an approval.
     private var codexQuestionsCollapsed: Bool {
         guard let group = codexForegroundGroup?(), group != 0,
               let surface = terminal.surface, rows > 0, columns > 0 else { return false }
         let end = max(totalRows, rows) * columns
-        guard let text = surface.readCells(end - rows * columns ... end - 1, columns: columns)?.text else {
+        let hint = "shift+← to answer"
+        guard let text = surface.readCells(end - rows * columns ... end - 1, columns: columns)?.text,
+              text.contains(hint) else {
             return false
         }
         let lines = text.split(separator: "\n").reversed().lazy
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         var abovePrompt = lines.drop(while: { !$0.hasPrefix("›") }).dropFirst().makeIterator()
-        return abovePrompt.next() == "shift+← to answer" &&
+        return abovePrompt.next() == hint &&
             abovePrompt.next()?.hasPrefix("? ") == true &&
             abovePrompt.next() == "• Queued follow-up inputs"
     }
