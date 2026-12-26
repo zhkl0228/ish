@@ -1554,7 +1554,7 @@ static const char *SceneActivationStateName(UISceneActivationState state) {
 - (IBAction)arrowKeyDown:(UIButton *)sender {
     char direction = arrowKeyFinals[sender.tag];
     UIKeyModifierFlags modifiers = [self.termView takeBarModifiers];
-    [self.termView sendCursorKey:direction modifiers:modifiers];
+    [self.termView sendShortcutArrow:direction modifiers:modifiers];
     [self.arrowRepeat invalidate];
     __weak typeof(self) weakSelf = self;
     self.arrowRepeat = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:NO block:^(NSTimer *_) {
@@ -1812,10 +1812,10 @@ static const CGFloat kColumnKeysBottom = 24;
 
 // The column's up and down arrows, with the bar's modifiers as its arrows'
 - (void)pressColumnUp:(UIView *)key {
-    [self.termView sendCursorKey:'A' modifiers:[self.termView takeBarModifiers]];
+    [self.termView sendShortcutArrow:'A' modifiers:[self.termView takeBarModifiers]];
 }
 - (void)pressColumnDown:(UIView *)key {
-    [self.termView sendCursorKey:'B' modifiers:[self.termView takeBarModifiers]];
+    [self.termView sendShortcutArrow:'B' modifiers:[self.termView takeBarModifiers]];
 }
 - (void)pressColumnRight:(UIView *)key {
     [self.termView sendCursorKey:'C' modifiers:[self.termView takeBarModifiers]];

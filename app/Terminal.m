@@ -155,7 +155,7 @@ NSNotificationName const TerminalProgramStatusDidChangeNotification = @"Terminal
     for (UIGestureRecognizer *gesture in _ghostty.view.gestureRecognizers)
         if ([gesture isKindOfClass:UIPanGestureRecognizer.class])
             [gesture addTarget:self action:@selector(traceTerminalPan:)];
-    _ghostty.codexScrollGroup = ^int {
+    _ghostty.codexForegroundGroup = ^int {
         Terminal *terminal = weakSelf;
         if (![terminal.programStatusApp isEqualToString:@"codex"])
             return 0;

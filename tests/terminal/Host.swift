@@ -114,7 +114,7 @@ private final class FixtureController: UIViewController {
         #if !ISH_TERMINAL_BASELINE
         if codexScroll {
             terminal.setVisible(true)
-            terminal.codexScrollGroup = { 42 }
+            terminal.codexForegroundGroup = { 42 }
             var notches = 0
             terminal.input = { [weak self] data in
                 // Each SGR wheel report ends in M, even when reads coalesce.

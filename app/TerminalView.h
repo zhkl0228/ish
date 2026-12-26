@@ -62,6 +62,7 @@ typedef NS_ENUM(NSInteger, TerminalKeyboardTapMode) {
 // applying the bar's ctrl key again.
 - (void)insertSequence:(nonnull NSString *)sequence;
 - (void)sendCursorKey:(char)direction modifiers:(UIKeyModifierFlags)modifiers;
+- (void)sendShortcutArrow:(char)direction modifiers:(UIKeyModifierFlags)modifiers;
 // What Ctrl and a key send, as xterm sends it (a letter's control character),
 // or the key as it is where it has none: the letter pad's ctrl
 - (void)insertControlChar:(unichar)key;

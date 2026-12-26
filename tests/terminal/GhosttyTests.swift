@@ -313,6 +313,42 @@ final class GhosttyTests: XCTestCase {
         try await waitFor("application arrow") { input.suffix(3) == Data("\(self.esc)OA".utf8) }
     }
 
+    #if !ISH_TERMINAL_BASELINE
+    func testCodexQuestionArrows() async throws {
+        let window = try host()
+        defer { window.isHidden = true }
+        let bridge = GhosttyBridge(style: style)
+        var input = Data()
+        bridge.input = { input.append($0) }
+        try await attach(bridge, to: window)
+        let up = UInt8(ascii: "A"), down = UInt8(ascii: "B")
+        let queue = "• Queued follow-up inputs\r\n  ? 2 questions\r\n    shift+← to answer  \r\n   \r\n› Ask Codex"
+        bridge.receive(Data("\(esc)[?1049h\(queue)".utf8))
+        try await waitFor("collapsed questions") { bridge.scrollbackText().contains("› Ask Codex") }
+        bridge.codexForegroundGroup = { 0 }
+        bridge.sendShortcutArrow(up, modifiers: [])
+        bridge.codexForegroundGroup = { 42 }
+        bridge.sendShortcutArrow(down, modifiers: .control)
+        bridge.sendCursorKey(down, modifiers: [])
+        bridge.sendShortcutArrow(up, modifiers: [])
+        bridge.sendShortcutArrow(down, modifiers: [])
+        try await waitFor("shortcut arrows and unmodified cursor movement") {
+            input == Data("\(self.esc)[A\(self.esc)[1;5B\(self.esc)[B\(self.esc)[1;2D\(self.esc)[1;2D".utf8)
+        }
+        input.removeAll()
+        bridge.receive(Data("\r\nSome output\r\n› New prompt".utf8))
+        try await waitFor("later prompt") { bridge.scrollbackText().contains("New prompt") }
+        bridge.sendShortcutArrow(up, modifiers: [])
+        try await waitFor("ordinary history navigation") { input == Data("\(self.esc)[A".utf8) }
+        input.removeAll()
+        bridge.receive(Data("\(esc)[H\(esc)[2J› First choice\r\n  Second choice".utf8))
+        try await waitFor("expanded choices") { bridge.scrollbackText().contains("Second choice") }
+        bridge.sendShortcutArrow(down, modifiers: [])
+        bridge.sendShortcutArrow(up, modifiers: [])
+        try await waitFor("choice navigation") { input == Data("\(self.esc)[B\(self.esc)[A".utf8) }
+    }
+    #endif
+
     func testLongOutputAndTabSwitch() async throws {
         let window = try host()
         defer { window.isHidden = true }

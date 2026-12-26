@@ -375,6 +375,15 @@ static BOOL takeBarKey(UIButton *key) {
     [self.terminal.ghostty sendCursorKey:direction modifiers:modifiers];
 }
 
+- (void)sendShortcutArrow:(char)direction modifiers:(UIKeyModifierFlags)modifiers {
+    if (UserPreferences.shared.columnKeysFollowProgram) {
+        self.markedText = nil;
+        [self.terminal.ghostty sendShortcutArrow:direction modifiers:modifiers];
+    } else {
+        [self sendCursorKey:direction modifiers:modifiers];
+    }
+}
+
 - (void)insertSequence:(NSString *)sequence {
     self.markedText = nil;
     [self.terminal sendInput:[sequence dataUsingEncoding:NSUTF8StringEncoding]];

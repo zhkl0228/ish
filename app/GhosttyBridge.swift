@@ -215,7 +215,7 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     private var cursorCheckPending = false
     public var findResults: ((Int, Int) -> Void)?
     public var scrollChanged: ((Bool) -> Void)?
-    public var codexScrollGroup: (() -> Int32)?
+    public var codexForegroundGroup: (() -> Int32)?
     private struct CodexDrag {
         let group: Int32
         let rowHeight: CGFloat
@@ -274,7 +274,7 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
     private func codexStep(_ drag: CodexDrag, direction: CGFloat) -> Bool {
         guard visible, terminal.window?.windowScene?.activationState == .foregroundActive,
               let surface = terminal.surface, surface.isMouseCaptured,
-              codexScrollGroup?() == drag.group else { return false }
+              codexForegroundGroup?() == drag.group else { return false }
         surface.sendMouseScroll(x: 0, y: Double(direction > 0 ? drag.rowPixels : -drag.rowPixels))
         return true
     }
@@ -284,7 +284,7 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
         case .began:
             stopCodexScroll()
             guard pan.numberOfTouches == 1, mouseCaptured,
-                  let group = codexScrollGroup?(), group != 0 else { return }
+                  let group = codexForegroundGroup?(), group != 0 else { return }
             let velocity = pan.velocity(in: terminal)
             guard abs(velocity.y) > abs(velocity.x),
                   !terminal.canPerformAction(#selector(UIResponderStandardEditActions.copy(_:)), withSender: nil)
@@ -545,6 +545,34 @@ public final class GhosttyBridge: NSObject, TerminalSurfaceTitleDelegate, Termin
         let size = Self.fontSize(style)
         if terminal.fontSize != size {
             terminal.performBindingAction("set_font_size:\(size)")
+        }
+    }
+
+    // Match the hint above the current composer only on a shortcut tap.
+    // A terminal title alone cannot distinguish a question from an approval.
+    private var codexQuestionsCollapsed: Bool {
+        guard let group = codexForegroundGroup?(), group != 0,
+              let surface = terminal.surface, rows > 0, columns > 0 else { return false }
+        let end = max(totalRows, rows) * columns
+        guard let text = surface.readCells(end - rows * columns ... end - 1, columns: columns)?.text else {
+            return false
+        }
+        let lines = text.split(separator: "\n").reversed().lazy
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        var abovePrompt = lines.drop(while: { !$0.hasPrefix("›") }).dropFirst().makeIterator()
+        return abovePrompt.next() == "shift+← to answer" &&
+            abovePrompt.next()?.hasPrefix("? ") == true &&
+            abovePrompt.next() == "• Queued follow-up inputs"
+    }
+
+    // Open the question without moving off its initially selected option.
+    public func sendShortcutArrow(_ direction: UInt8, modifiers: UIKeyModifierFlags) {
+        if modifiers.isEmpty, direction == UInt8(ascii: "A") || direction == UInt8(ascii: "B"),
+           codexQuestionsCollapsed {
+            sendCursorKey(UInt8(ascii: "D"), modifiers: .shift)
+        } else {
+            sendCursorKey(direction, modifiers: modifiers)
         }
     }
 
