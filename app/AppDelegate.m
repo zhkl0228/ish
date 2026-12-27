@@ -135,6 +135,7 @@ static void ish_memory_governor_tick(bool pressureCritical) {
 static void ish_memory_governor_start(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        ish_set_memory_sampler(ish_memory_governor_tick);
         dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
         // 250ms cadence: guest dirtying is bounded by emulation speed, so the
         // per-tick overshoot stays small against a 10%-of-limit brake margin.
@@ -142,7 +143,7 @@ static void ish_memory_governor_start(void) {
         timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
         dispatch_source_set_timer(timer, DISPATCH_TIME_NOW,
                                   250 * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
-        dispatch_source_set_event_handler(timer, ^{ ish_memory_governor_tick(false); });
+        dispatch_source_set_event_handler(timer, ^{ ish_sample_memory(false); });
         dispatch_resume(timer);
         // OS pressure events arrive faster than any poll -- treat CRITICAL as
         // an immediate brake regardless of our own arithmetic.
@@ -152,13 +153,13 @@ static void ish_memory_governor_start(void) {
                                           q);
         dispatch_source_set_event_handler(pressure, ^{
             bool critical = (dispatch_source_get_data(pressure) & DISPATCH_MEMORYPRESSURE_CRITICAL) != 0;
-            ish_memory_governor_tick(critical);
+            ish_sample_memory(critical);
         });
         dispatch_resume(pressure);
     });
     // Synchronous first feed so footprint mode is active before the first
     // guest process ever runs.
-    ish_memory_governor_tick(false);
+    ish_sample_memory(false);
 }
 
 // [T-ish-anon-cap-page-units] Install the legacy ledger cap from the device's

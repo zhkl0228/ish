@@ -1,5 +1,5 @@
 // [T-ish-footprint-brake] Pins the footprint-governor admission logic:
-// mode switching, hysteresis, staleness fail-closed, the sanity gate, and
+// mode switching, hysteresis, on-demand refresh, the sanity gate, and
 // the two paths that must keep working under BRAKE (growsdown fault page)
 // or start being gated (pt_set_flags' reservation commit — the old
 // admission bypass).
@@ -56,13 +56,26 @@ static void ish_set_memory_status(uint64_t limit, uint64_t avail, bool critical)
     atomic_store(&mem_stamp_ms, monotonic_ms());
 }
 
+// Stand in for the host sampler on the single-threaded admission path.
+static void (*memory_sampler)(bool);
+static unsigned samples;
+static uint64_t sample_limit, sample_avail;
+static void sample_memory(bool critical) {
+    samples++;
+    ish_set_memory_status(sample_limit, sample_avail, critical);
+}
+
 // Mirrors ish_mem_commit_ok().
 static bool ish_mem_commit_ok(uint64_t bytes) {
     uint64_t stamp = atomic_load(&mem_stamp_ms);
     if (stamp == 0) return true;
+    if (monotonic_ms() - stamp > ISH_MEM_STALE_MS) {
+        if (!memory_sampler) return false;
+        memory_sampler(false);
+        if (monotonic_ms() - atomic_load(&mem_stamp_ms) > ISH_MEM_STALE_MS) return false;
+    }
     uint64_t limit = atomic_load(&mem_limit_v);
     if (limit != 0 && bytes > limit) return false;
-    if (monotonic_ms() - stamp > ISH_MEM_STALE_MS) return false;
     return atomic_load(&mem_state_v) == ISH_MEM_OK;
 }
 
@@ -131,6 +144,8 @@ static void reset(void) {
     atomic_store(&mem_limit_v, 0);
     atomic_store(&mem_avail_v, 0);
     atomic_store(&mem_stamp_ms, 0);
+    memory_sampler = NULL;
+    samples = 0;
     fake_now_ms = 100000;
     map_should_fail = false;
     precharged = 0;
@@ -233,6 +248,32 @@ int main(void) {
         map_should_fail = true;
         check("host-mmap failure surfaces", mprotect_commit(64) == -12);
         check("failed commit left the counter balanced", atomic_load(&anon_page_count) == 32768);
+    }
+
+    printf("\n[10] guest resumes before the first timer tick\n");
+    {
+        reset();
+        memory_sampler = sample_memory;
+        sample_limit = 6144 * MB;
+        sample_avail = 6067 * MB;
+        ish_set_memory_status(sample_limit, sample_avail, false);
+        fake_now_ms += ISH_MEM_STALE_MS;
+        check("fresh allocation skips sampling", anon_pages_reserve(1) && samples == 0);
+        fake_now_ms++;
+        check("first allocation after suspension succeeds", anon_pages_reserve(2));
+        check("next allocation reuses the measurement", anon_pages_reserve(4) && samples == 1);
+        fake_now_ms += 60000;
+        sample_limit = 0;
+        check("failed measurement leaves the feed stale", !anon_pages_reserve(2));
+        sample_limit = 2048 * MB;
+        sample_avail = 100 * MB;
+        check("low headroom still refuses a small allocation", !anon_pages_reserve(1));
+        fake_now_ms += 60000;
+        sample_limit = 1024 * MB;
+        sample_avail = 900 * MB;
+        check("a reduced limit applies to the triggering request", !ish_mem_commit_ok(1536 * MB));
+        check("refusals added nothing", atomic_load(&anon_page_count) == 7);
+        check("normal allocation succeeds again", anon_pages_reserve(1));
     }
 
     printf("\n%d checks, %d failures\n", checks, failures);

@@ -40,8 +40,9 @@ static _Atomic uint64_t ish_mem_limit_v;
 static _Atomic uint64_t ish_mem_avail_v;
 static _Atomic uint64_t ish_mem_stamp_ms;
 
-// Feed staleness window. A sampler that stops updating for this long is
-// treated as dead and the brake engages — the governor must fail closed.
+// A suspended app can resume a guest before the periodic sampler runs.
+static void (*memory_sampler)(bool);
+static pthread_mutex_t sample_lock = PTHREAD_MUTEX_INITIALIZER;
 #define ISH_MEM_STALE_MS 2000
 
 static uint64_t ish_monotonic_ms(void) {
@@ -209,18 +210,41 @@ void ish_reclaim_describe(uint64_t *runs, uint64_t *spaces, uint64_t *blocks, ui
     *bytes = atomic_load(&st_reclaim_bytes);
 }
 
+void ish_set_memory_sampler(void (*sample)(bool)) {
+    memory_sampler = sample;
+}
+
+void ish_sample_memory(bool pressure_critical) {
+    pthread_mutex_lock(&sample_lock);
+    memory_sampler(pressure_critical);
+    pthread_mutex_unlock(&sample_lock);
+}
+
+// Serialize with timer and pressure events. If another thread already
+// refreshed the feed, keep its decision (especially a critical event).
+static bool refresh_stale_sample(void) {
+    if (!memory_sampler)
+        return false;
+    pthread_mutex_lock(&sample_lock);
+    uint64_t stamp = atomic_load(&ish_mem_stamp_ms);
+    if (ish_monotonic_ms() - stamp > ISH_MEM_STALE_MS) {
+        memory_sampler(false);
+        stamp = atomic_load(&ish_mem_stamp_ms);
+    }
+    pthread_mutex_unlock(&sample_lock);
+    return ish_monotonic_ms() - stamp <= ISH_MEM_STALE_MS;
+}
+
 bool ish_mem_commit_ok(uint64_t bytes) {
     uint64_t stamp = atomic_load(&ish_mem_stamp_ms);
     if (stamp == 0)
         return true;   // legacy mode: the ledger check in anon_pages_reserve decides
+    if (ish_monotonic_ms() - stamp > ISH_MEM_STALE_MS && !refresh_stale_sample())
+        return false;
+    // Check the current allowance even when the refresh changed the limit.
     uint64_t limit = atomic_load(&ish_mem_limit_v);
-    // Sanity gate: one request larger than the entire allowance can never be
-    // dirtied safely — give it a clean upfront ENOMEM (malloc returns NULL)
-    // instead of admitting it and killing the process mid-memset later.
     if (limit != 0 && bytes > limit)
         return false;
-    if (ish_monotonic_ms() - stamp > ISH_MEM_STALE_MS)
-        return false;  // dead sampler fails closed
     return atomic_load(&ish_mem_state_v) == ISH_MEM_OK;
 }
 
@@ -335,14 +359,16 @@ static void anon_limit_report(const char *where, long requested_pages) {
         atomic_store(&last_ms, now);
         uint64_t limit = atomic_load(&ish_mem_limit_v);
         uint64_t avail = atomic_load(&ish_mem_avail_v);
-        bool stale = now - atomic_load(&ish_mem_stamp_ms) > ISH_MEM_STALE_MS;
-        printk("mmap: memory brake refused %s — requested %ld pages, app footprint "
-               "%lu MB / limit %lu MB (avail %lu MB)%s. Failing the guest allocation "
+        uint64_t stamp = atomic_load(&ish_mem_stamp_ms);
+        uint64_t age = now > stamp ? now - stamp : 0;
+        printk("mmap: memory brake refused %s for pid=%d tid=%d — requested %ld pages, app footprint "
+               "%lu MB / limit %lu MB (avail %lu MB, sample age %llu ms)%s. Failing the guest allocation "
                "to keep the app below the jetsam line.\n",
-               where, requested_pages,
+               where, current->tgid, current->pid, requested_pages,
                (unsigned long)((limit - avail) >> 20), (unsigned long)(limit >> 20),
                (unsigned long)(avail >> 20),
-               stale ? " [sampler stale — failing closed]" : "");
+               (unsigned long long)age,
+               age > ISH_MEM_STALE_MS ? " [sampler stale — failing closed]" : "");
         return;
     }
     static _Atomic long last_report_pages;

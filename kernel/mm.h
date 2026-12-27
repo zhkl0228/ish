@@ -108,8 +108,9 @@ long anon_pages_precharge_peek(void);
 // (mmap/brk ENOMEM, reservation mprotect-commits ENOMEM, lazy fault commits
 // SIGSEGV — the same failure Linux gives when overcommitted memory cannot
 // be backed). Enter BRAKE below 10% headroom, leave above 15% (hysteresis),
-// and a critical memory-pressure event forces it regardless. A stale feed
-// (no update for >2s) also reads as BRAKE: a dead sampler must fail closed.
+// and a critical memory-pressure event forces it regardless. After >2s
+// without an update, ask the host for a fresh sample before refusing.
+// If the sample is still stale, fail closed.
 //
 // Two things stay admitted even under BRAKE, deliberately:
 //   * the growsdown fault page (a refused stack page corrupts the frame;
@@ -125,6 +126,11 @@ enum ish_mem_state { ISH_MEM_OK = 0, ISH_MEM_BRAKE = 1 };
 // jetsam allowance); `avail_bytes` = os_proc_available_memory();
 // `pressure_critical` = the OS sent a critical memory-pressure event.
 void ish_set_memory_status(uint64_t limit_bytes, uint64_t avail_bytes, bool pressure_critical);
+// Install before boot. The sampler publishes via ish_set_memory_status()
+// and may run on a guest thread holding a memory lock. It must not wait
+// for the main queue or take guest locks.
+void ish_set_memory_sampler(void (*sample)(bool pressure_critical));
+void ish_sample_memory(bool pressure_critical);
 // Frees the translated blocks of every address space that has run no
 // translated code for a while (kernel/mmap.c): now, or on a thread of its own
 // (what the brake does, at most every few seconds)
