@@ -16,9 +16,12 @@
 //            app's container is this process's to read); for "enable" "pid"
 //            (the app's) and "forceScript" (iOS 26: the script attaches,
 //            TXM or not, as iSH asks for its region by the protocol)
+//            Optional "progressPort" and "progressToken" are for live
+//            diagnostics on loopback. Only the reply determines success.
 //   reply:   "outcome" "succeeded" | "failed", "detail" (one line), "log"
 //            (StikJIT's progress, line by line), "txm" (if known)
 
+import Darwin
 import Foundation
 import StikJIT
 
@@ -28,27 +31,21 @@ final class JITHelperRequestHandler: NSObject, NSExtensionRequestHandling {
 
     func beginRequest(with context: NSExtensionContext) {
         let request = (context.inputItems.first as! NSExtensionItem).userInfo!
+        let progress = HelperProgress(request)
+        progress.record("request received")
         Self.work.async {
-            // Each line with the seconds since the request began: the lines
-            // come back together at its end, and this says how long each
-            // step took (the device's services found, the tunnel made, the
-            // attach)
-            let start = DispatchTime.now().uptimeNanoseconds
-            var log: [String] = []
+            progress.record("starting helper work")
             var reply: [String: Any] = ["outcome": "failed"]
             if let txm = StikJIT.isTXMPresent {
                 reply["txm"] = txm
             }
             do {
-                reply["detail"] = try Self.perform(request) {
-                    let seconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
-                    log.append(String(format: "%.3f s: ", seconds) + $0)
-                }
+                reply["detail"] = try Self.perform(request, log: progress.record)
                 reply["outcome"] = "succeeded"
             } catch {
                 reply["detail"] = error.localizedDescription
             }
-            reply["log"] = log
+            reply["log"] = progress.lines
             let item = NSExtensionItem()
             item.userInfo = reply
             context.completeRequest(returningItems: [item], completionHandler: nil)
@@ -69,6 +66,7 @@ final class JITHelperRequestHandler: NSObject, NSExtensionRequestHandling {
             let pid = request["pid"] as! Int
             let forceScript = request["forceScript"] as! Bool
             try withPairingFile(request["pairingFile"] as! Data) { pairingFile in
+                log("starting device preparation and debugger attach")
                 try StikJIT.enableJIT(targetPID: Int32(pid), pairingFile: pairingFile, ddiPaths: ddiPaths,
                                       script: .universal, forceScript: forceScript,
                                       preparationProgress: { log(describe($0)) }, progress: log)
@@ -122,6 +120,73 @@ final class JITHelperRequestHandler: NSObject, NSExtensionRequestHandling {
         @unknown default:
             // a StikJIT newer than this: its stage as it says it (a log line only)
             return "\(stage)"
+        }
+    }
+}
+
+// One socket per request. A slow reader must never stall the helper.
+// Keep the complete log for the reply even if a datagram is lost.
+private final class HelperProgress {
+    private let start = DispatchTime.now()
+    private let lock = NSLock()
+    private let token: String
+    private var fd: Int32 = -1
+    private var log: [String] = []
+
+    init(_ request: [AnyHashable: Any]) {
+        guard let port = request["progressPort"] as? UInt16,
+              let token = request["progressToken"] as? String else {
+            self.token = ""
+            return
+        }
+        self.token = token
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
+        address.sin_port = port.bigEndian
+        let socketFD = socket(AF_INET, SOCK_DGRAM, 0)
+        guard socketFD >= 0 else {
+            NSLog("JIT progress socket failed: %s", strerror(errno))
+            return
+        }
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if result == 0 {
+            fd = socketFD
+        } else {
+            NSLog("JIT progress connection failed: %s", strerror(errno))
+            close(socketFD)
+        }
+    }
+
+    deinit {
+        if fd >= 0 { close(fd) }
+    }
+
+    var lines: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return log
+    }
+
+    func record(_ message: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let seconds = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e9
+        let line = String(format: "%.3f s: ", seconds) + message
+        log.append(line)
+        NSLog("JIT helper: %@", line)
+        if fd >= 0 {
+            let packet = Data((token + line).utf8)
+            packet.withUnsafeBytes { bytes in
+                if send(fd, bytes.baseAddress, bytes.count, MSG_DONTWAIT) < 0 {
+                    NSLog("JIT progress send failed: %s", strerror(errno))
+                }
+            }
         }
     }
 }

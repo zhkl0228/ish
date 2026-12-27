@@ -18,6 +18,7 @@
 #import <sys/socket.h>
 #import <sys/sysctl.h>
 #import <unistd.h>
+#import <time.h>
 #import "BuiltinJIT.h"
 #include "fs/proc/ish.h"
 #include "kernel/errno.h"
@@ -195,6 +196,8 @@ static uint16_t RemotePairingPort(NSString **from) {
 
 // One request to the helper (app/JITHelper/JITHelperRequestHandler.swift has
 // what goes and what comes back)
+// The extension returns its full log at completion. For live diagnostics
+// use a per-request loopback socket, without shared container access.
 @interface HelperRequest : NSObject
 @property (nullable) NSDictionary *reply;
 @property (nullable) NSString *failure;
@@ -203,14 +206,71 @@ static uint16_t RemotePairingPort(NSString **from) {
 @implementation HelperRequest {
     // Left when the request ends: waited for as often as need be
     dispatch_group_t _done;
-    // Kept until the request ends: the blocks it holds hold this
+    // Only the waiting thread owns the request. Late callbacks are ignored.
     id<ISHNSExtension> _extension;
     BOOL _finished;
+    int _progressFD;
+    NSString *_token;
+    NSMutableSet<NSString *> *_reported;
+}
+
+- (instancetype)init {
+    if (self = [super init]) {
+        _progressFD = -1;
+        _reported = [NSMutableSet new];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    if (_progressFD >= 0)
+        close(_progressFD);
+}
+
+- (void)openProgress:(NSMutableDictionary *)request {
+    struct sockaddr_in address = {
+        .sin_len = sizeof(address), .sin_family = AF_INET,
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+    };
+    socklen_t size = sizeof(address);
+    _progressFD = socket(AF_INET, SOCK_DGRAM, 0);
+    if (_progressFD < 0 || bind(_progressFD, (struct sockaddr *)&address, size) < 0 ||
+        getsockname(_progressFD, (struct sockaddr *)&address, &size) < 0) {
+        NSLog(@"JIT helper live progress unavailable: %s", strerror(errno));
+        return;
+    }
+    _token = NSUUID.UUID.UUIDString;
+    request[@"progressPort"] = @(ntohs(address.sin_port));
+    request[@"progressToken"] = _token;
+}
+
+// Bound each drain so progress cannot postpone the deadline. Drop messages
+// from other requests, including a late sender after a port was reused.
+- (void)readProgress:(void (^)(NSString *))report {
+    if (!_token)
+        return;
+    char bytes[65536];
+    for (int i = 0; i < 32; i++) {
+        ssize_t n = recv(_progressFD, bytes, sizeof(bytes), MSG_DONTWAIT);
+        if (n < 0)
+            break;
+        NSString *message = [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding];
+        if ([message hasPrefix:_token]) {
+            NSString *line = [message substringFromIndex:_token.length];
+            [_reported addObject:line];
+            report(line);
+        }
+    }
+}
+
+- (void)readRemainingLog:(void (^)(NSString *))report {
+    for (NSString *line in self.reply[@"log"])
+        if (![_reported containsObject:line])
+            report(line);
 }
 
 // Why it could not be started, or nil
 - (nullable NSString *)start:(NSDictionary *)request {
-    _done = dispatch_group_create();
     NSString *identifier = [NSBundle.mainBundle.bundleIdentifier stringByAppendingString:@".JITHelper"];
     Class extensionClass = NSClassFromString(@"NSExtension");
     if (extensionClass == nil)
@@ -219,40 +279,69 @@ static uint16_t RemotePairingPort(NSString **from) {
     id<ISHNSExtension> extension = [(id<ISHNSExtensionClass>) extensionClass extensionWithIdentifier:identifier error:&error];
     if (extension == nil)
         return [NSString stringWithFormat:@"no helper extension %@: %@", identifier, error.localizedDescription];
-    _extension = extension;
-    dispatch_group_enter(_done);
-    [extension setRequestCompletionBlock:^(NSUUID *_, NSArray *items) {
-        [self finishWithReply:((NSExtensionItem *) items.firstObject).userInfo failure:nil];
-    }];
-    [extension setRequestInterruptionBlock:^(NSUUID *_) {
-        [self finishWithReply:nil failure:@"the helper extension ended before it answered"];
-    }];
-    NSExtensionItem *item = [NSExtensionItem new];
-    item.userInfo = request;
-    [extension beginExtensionRequestWithInputItems:@[item] completion:^(NSUUID *_) {}];
+    [self beginRequest:request extension:extension];
     return nil;
 }
 
-- (void)finishWithReply:(nullable NSDictionary *)reply failure:(nullable NSString *)failure {
+- (void)beginRequest:(NSDictionary *)request extension:(id<ISHNSExtension>)extension {
+    _extension = extension;
+    _done = dispatch_group_create();
+    dispatch_group_enter(_done);
+    __weak HelperRequest *weakSelf = self;
+    [extension setRequestCompletionBlock:^(NSUUID *_, NSArray *items) {
+        NSDictionary *reply = ((NSExtensionItem *) items.firstObject).userInfo;
+        [weakSelf finishWithReply:reply failure:reply ? nil : @"the helper returned no reply"];
+    }];
+    [extension setRequestInterruptionBlock:^(NSUUID *_) {
+        [weakSelf finishWithReply:nil failure:@"the helper extension ended before it answered"];
+    }];
+    NSExtensionItem *item = [NSExtensionItem new];
+    NSMutableDictionary *input = [request mutableCopy];
+    [self openProgress:input];
+    item.userInfo = input;
+    [extension beginExtensionRequestWithInputItems:@[item] completion:^(NSUUID *identifier) {
+        if (!identifier)
+            [weakSelf finishWithReply:nil failure:@"the helper request did not start"];
+    }];
+}
+
+// Exactly one of reply, interruption and timeout wins. Publish its
+// result before letting another contender see that the request ended.
+- (BOOL)finishWithReply:(nullable NSDictionary *)reply failure:(nullable NSString *)failure {
     @synchronized (self) {
         if (_finished)
-            return;
+            return NO;
         _finished = YES;
-        _extension = nil;
+        self.reply = reply;
+        self.failure = failure;
+        dispatch_group_leave(_done);
+        return YES;
     }
-    self.reply = reply;
-    self.failure = failure;
-    dispatch_group_leave(_done);
 }
 
-// Whether it ended within seconds
-- (BOOL)waitFor:(NSTimeInterval)seconds {
-    return dispatch_group_wait(_done, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (seconds * NSEC_PER_SEC))) == 0;
-}
-
-// Given up on: what it answers later is dropped
-- (void)abandon:(NSString *)why {
-    [self finishWithReply:nil failure:why];
+// Wait for the reply or, in the first phase on iOS 26+, the debugger.
+// CLOCK_MONOTONIC on Darwin includes sleep. A suspended app must not
+// get another full timeout each time it resumes.
+- (BOOL)waitForSeconds:(NSTimeInterval)seconds
+             attached:(BOOL (^)(void))attached
+             progress:(void (^)(NSString *))report {
+    uint64_t deadline = clock_gettime_nsec_np(CLOCK_MONOTONIC) + (uint64_t)(seconds * NSEC_PER_SEC);
+    for (;;) {
+        @autoreleasepool {
+            [self readProgress:report];
+            if (dispatch_group_wait(_done, DISPATCH_TIME_NOW) == 0 || (attached && attached()))
+                return YES;
+            uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+            if (now >= deadline) {
+                NSString *phase = attached ? @"debugger attach or helper reply" : @"helper reply";
+                NSString *failure = [NSString stringWithFormat:
+                    @"timed out after %.0f seconds waiting for %@", seconds, phase];
+                return ![self finishWithReply:nil failure:failure];
+            }
+            uint64_t interval = MIN(deadline - now, attached ? 100 * NSEC_PER_MSEC : 500 * NSEC_PER_MSEC);
+            dispatch_group_wait(_done, dispatch_time(DISPATCH_TIME_NOW, interval));
+        }
+    }
 }
 
 @end
@@ -287,7 +376,12 @@ static char *TunnelReport(void);
 static int TunnelAction(const char *bytes, size_t size);
 
 @implementation BuiltinJIT {
-    dispatch_queue_t _queue;
+    dispatch_queue_t _jitQueue;
+    // Only tunnel transitions run here. The JIT waits for its helper on
+    // _jitQueue. Keep the manager only for a VPN we started.
+    dispatch_queue_t _tunnelQueue;
+    NETunnelProviderManager *_ownedTunnel;
+    BOOL _jitHasTunnel;
     NSMutableArray<NSString *> *_steps;
     // A program's tunnel (/proc/ish/tunnel), under @synchronized (self):
     // whether one has it up, iSH's own started for it (to stop at its
@@ -317,7 +411,8 @@ static int TunnelAction(const char *bytes, size_t size);
 
 - (instancetype)init {
     if (self = [super init]) {
-        _queue = dispatch_queue_create("app.ish.BuiltinJIT", DISPATCH_QUEUE_SERIAL);
+        _jitQueue = dispatch_queue_create("app.ish.BuiltinJIT", DISPATCH_QUEUE_SERIAL);
+        _tunnelQueue = dispatch_queue_create("app.ish.Tunnel", DISPATCH_QUEUE_SERIAL);
         _steps = [NSMutableArray new];
         _log = @[];
         NSString *region = nil;
@@ -427,7 +522,7 @@ static int TunnelAction(const char *bytes, size_t size);
 - (void)startIfEnabled {
     if (!self.enabledAtStart)
         return;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), _queue, ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), _jitQueue, ^{
         [self enableOnWiFi];
     });
 }
@@ -436,7 +531,7 @@ static int TunnelAction(const char *bytes, size_t size);
 // once one is, the status saying meanwhile that it waits
 - (void)enableOnWiFi {
     nw_path_monitor_t monitor = nw_path_monitor_create_with_type(nw_interface_type_wifi);
-    nw_path_monitor_set_queue(monitor, _queue);
+    nw_path_monitor_set_queue(monitor, _jitQueue);
     __block BOOL waiting = NO;
     nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
         if (nw_path_get_status(path) != nw_path_status_satisfied) {
@@ -457,7 +552,7 @@ static int TunnelAction(const char *bytes, size_t size);
 }
 
 - (void)enable {
-    dispatch_async(_queue, ^{
+    dispatch_async(_jitQueue, ^{
         [self run:@"Enabling the JIT" with:^NSString *{
             return [self enableJIT];
         }];
@@ -465,7 +560,7 @@ static int TunnelAction(const char *bytes, size_t size);
 }
 
 - (void)prepareDevice {
-    dispatch_async(_queue, ^{
+    dispatch_async(_jitQueue, ^{
         [self run:@"Preparing the device" with:^NSString *{
             return [self askHelper:@"prepare"];
         }];
@@ -473,7 +568,7 @@ static int TunnelAction(const char *bytes, size_t size);
 }
 
 - (void)resetDeveloperDiskImage {
-    dispatch_async(_queue, ^{
+    dispatch_async(_jitQueue, ^{
         [self run:@"Removing the developer disk image" with:^NSString *{
             return [self askHelper:@"resetDDI"];
         }];
@@ -529,8 +624,9 @@ static BOOL ScriptStays(void) {
     if (helper.failure != nil)
         return helper.failure;
     NSDictionary *reply = helper.reply;
-    for (NSString *line in reply[@"log"])
+    [helper readRemainingLog:^(NSString *line) {
         [self step:[@"helper: " stringByAppendingString:line]];
+    }];
     NSNumber *txm = reply[@"txm"];
     if (txm != nil)
         [self step:txm.boolValue ? @"TXM: present" : @"TXM: not present"];
@@ -540,6 +636,39 @@ static BOOL ScriptStays(void) {
     return nil;
 }
 
+// Preparation may include the first developer disk image download.
+// Once attached the script has a separate budget to finish and detach.
+- (nullable NSString *)runHelper:(NSString *)operation {
+    HelperRequest *helper = [HelperRequest new];
+    NSString *failure = [helper start:[self request:operation]];
+    if (failure)
+        return failure;
+    [self step:[NSString stringWithFormat:@"Requested %@ from the helper", operation]];
+    void (^progress)(NSString *) = ^(NSString *line) {
+        [self step:[@"helper: " stringByAppendingString:line]];
+    };
+    BOOL enable = [operation isEqualToString:@"enable"];
+    BOOL stays = enable && ScriptStays();
+    __block BOOL attached = NO;
+    BOOL (^check)(void) = nil;
+    if (stays)
+        check = ^BOOL {
+            attached = DebuggerAttached();
+            return attached;
+        };
+    if (![helper waitForSeconds:15 * 60 attached:check progress:progress])
+        return helper.failure;
+    if (attached) {
+        [self step:@"Debugger attached: asking it for the code region"];
+        jit_region_now(true);
+        if (![helper waitForSeconds:5 * 60 attached:nil progress:progress])
+            return helper.failure;
+    } else if (enable && !stays && HadDebugger()) {
+        jit_region_now(false);
+    }
+    return [self takeReply:helper];
+}
+
 // A request that needs no debugger: the device's preparation (which reaches
 // it, over the tunnel), the disk image's removal (which does not)
 - (nullable NSString *)askHelper:(NSString *)operation {
@@ -547,18 +676,10 @@ static BOOL ScriptStays(void) {
     NSString *failure = reachesDevice ? [self preflight] : nil;
     if (failure != nil)
         return failure;
-    BOOL ownTunnel = NO;
-    if (reachesDevice && (failure = [self tunnelUp:&ownTunnel]) != nil)
+    if (reachesDevice && (failure = [self tunnelUp]) != nil)
         return failure;
-    HelperRequest *helper = [HelperRequest new];
-    failure = [helper start:[self request:operation]];
-    if (failure == nil && ![helper waitFor:15 * 60]) {
-        failure = @"the helper did not answer in 15 minutes";
-        [helper abandon:failure];
-    }
-    if (failure == nil)
-        failure = [self takeReply:helper];
-    if (ownTunnel)
+    failure = [self runHelper:operation];
+    if (reachesDevice)
         [self tunnelDown];
     return failure;
 }
@@ -573,44 +694,12 @@ static BOOL ScriptStays(void) {
     NSString *failure = [self preflight];
     if (failure != nil)
         return failure;
-    BOOL ownTunnel = NO;
-    failure = [self tunnelUp:&ownTunnel];
+    failure = [self tunnelUp];
     if (failure != nil)
         return failure;
 
-    HelperRequest *helper = [HelperRequest new];
-    failure = [helper start:[self request:@"enable"]];
-    if (failure == nil) {
-        [self step:@"Helper started: it reaches the device's services, mounts the developer disk image if it is not "
-                    "(the first time it downloads it), and attaches"];
-        if (ScriptStays()) {
-            // The script attached waits for iSH's requests: iSH makes them
-            // once it is attached, and the script detaches at the last
-            BOOL attached = NO;
-            while (!(attached = DebuggerAttached()) && ![helper waitFor:0.1])
-                ;
-            if (attached) {
-                [self step:@"Debugger attached: asking it for the code region"];
-                jit_region_now(true);
-            }
-            if (![helper waitFor:5 * 60]) {
-                failure = @"the helper did not answer in 5 minutes after";
-                [helper abandon:failure];
-            }
-        } else {
-            // It attaches and detaches; then iSH maps its region itself
-            if (![helper waitFor:15 * 60]) {
-                failure = @"the helper did not answer in 15 minutes";
-                [helper abandon:failure];
-            } else if (HadDebugger()) {
-                jit_region_now(false);
-            }
-        }
-        if (failure == nil)
-            failure = [self takeReply:helper];
-    }
-    if (ownTunnel)
-        [self tunnelDown];
+    failure = [self runHelper:@"enable"];
+    [self tunnelDown];
 
     self.translating = JITTranslating(&region);
     if (region != nil)
@@ -628,24 +717,44 @@ static BOOL ScriptStays(void) {
 
 #pragma mark The tunnel
 
-// The tunnel to the device's services: one up already (LocalDevVPN's, or
-// this one from before), or this app's, started (ownTunnel then)
-- (nullable NSString *)tunnelUp:(BOOL *)ownTunnel {
-    if (LoopbackUp()) {
-        [self step:@"A loopback tunnel is up"];
-        return nil;
-    }
-    [self step:@"Starting iSH's loopback tunnel"];
-    NSString *failure = [self startOwnTunnel];
-    if (failure != nil)
-        return failure;
-    *ownTunnel = YES;
-    return nil;
+- (BOOL)loopbackUp {
+    return LoopbackUp();
+}
+
+- (uint16_t)remotePairingPort:(NSString **)source {
+    return RemotePairingPort(source);
+}
+
+// The JIT and a program can each borrow the same tunnel. They may finish
+// in either order. An external tunnel always stays up.
+- (nullable NSString *)tunnelUp {
+    __block NSString *failure = nil;
+    dispatch_sync(_tunnelQueue, ^{
+        if ([self loopbackUp]) {
+            [self step:@"A loopback tunnel is up"];
+        } else {
+            [self step:@"Starting iSH's loopback tunnel"];
+            failure = [self startOwnTunnel];
+        }
+        self->_jitHasTunnel = failure == nil;
+    });
+    return failure;
+}
+
+- (BOOL)stopTunnelIfUnused {
+    if (_jitHasTunnel || _programHasTunnel || !_ownedTunnel)
+        return NO;
+    [_ownedTunnel.connection stopVPNTunnel];
+    _ownedTunnel = nil;
+    return YES;
 }
 
 - (void)tunnelDown {
-    [self stopOwnTunnel];
-    [self step:@"iSH's loopback tunnel stopped"];
+    dispatch_sync(_tunnelQueue, ^{
+        self->_jitHasTunnel = NO;
+        if ([self stopTunnelIfUnused])
+            [self step:@"iSH's loopback tunnel stopped"];
+    });
 }
 
 // iSH's tunnel, started and connected in 15 seconds: why not, or nil
@@ -664,12 +773,8 @@ static BOOL ScriptStays(void) {
         return [NSString stringWithFormat:@"the loopback tunnel did not connect in 15 seconds (status %ld)",
                 (long) manager.connection.status];
     }
+    _ownedTunnel = manager;
     return nil;
-}
-
-- (void)stopOwnTunnel {
-    NETunnelProviderManager *manager = [self tunnelManager:NULL];
-    [manager.connection stopVPNTunnel];
 }
 
 - (NSString *)tunnelIdentifier {
@@ -692,10 +797,12 @@ static BOOL ScriptStays(void) {
         error = loadError;
         dispatch_semaphore_signal(done);
     }];
-    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC))) {
+        *why = @"timed out waiting to read VPN configurations";
+        return nil;
+    }
     if (error != nil) {
-        if (why != NULL)
-            *why = [@"the VPN configurations could not be read: " stringByAppendingString:error.localizedDescription];
+        *why = [@"the VPN configurations could not be read: " stringByAppendingString:error.localizedDescription];
         return nil;
     }
     if (manager == nil) {
@@ -707,16 +814,18 @@ static BOOL ScriptStays(void) {
         manager.localizedDescription = @"iSH JIT loopback";
     }
     if (!manager.enabled) {
-        // iOS asks to allow it, the first time: the wait is the user's
+        // iOS asks to allow it, the first time: allow time for the prompt
         manager.enabled = YES;
         [manager saveToPreferencesWithCompletionHandler:^(NSError *saveError) {
             error = saveError;
             dispatch_semaphore_signal(done);
         }];
-        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC))) {
+            *why = @"timed out waiting to save the VPN configuration";
+            return nil;
+        }
         if (error != nil) {
-            if (why != NULL)
-                *why = [@"the loopback tunnel's VPN configuration was not saved: " stringByAppendingString:error.localizedDescription];
+            *why = [@"the loopback tunnel's VPN configuration was not saved: " stringByAppendingString:error.localizedDescription];
             return nil;
         }
         // A configuration saved is loaded again before it is started
@@ -724,10 +833,12 @@ static BOOL ScriptStays(void) {
             error = loadError;
             dispatch_semaphore_signal(done);
         }];
-        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC))) {
+            *why = @"timed out waiting to reload the VPN configuration";
+            return nil;
+        }
         if (error != nil) {
-            if (why != NULL)
-                *why = [@"the loopback tunnel's VPN configuration was not loaded: " stringByAppendingString:error.localizedDescription];
+            *why = [@"the loopback tunnel's VPN configuration was not loaded: " stringByAppendingString:error.localizedDescription];
             return nil;
         }
     }
@@ -740,8 +851,7 @@ static BOOL ScriptStays(void) {
 // program to reach them by (ipa-install installs an app so). "up" brings it up
 // as the JIT does (one up already, or iSH's, started) and finds the Remote
 // Pairing service's port as StikJIT finds it; "down" stops iSH's if "up"
-// started it. On the JIT's queue: its own uses come before or after, and find
-// the tunnel up, which they then leave up. What a read says:
+// started it and the JIT is done with it. What a read says:
 //   tunnel: up, or down
 //   started: iSH's, for a program; or one up already (up)
 //   address: the device's, the tunnel's other end (up)
@@ -751,14 +861,14 @@ static BOOL ScriptStays(void) {
 - (int)programTunnelUp {
     NSString *failure = nil;
     BOOL started = NO;
-    if (!LoopbackUp()) {
+    if (![self loopbackUp]) {
         failure = [self startOwnTunnel];
         started = failure == nil;
     }
     uint16_t port = 0;
     NSString *from = nil;
     if (failure == nil) {
-        port = RemotePairingPort(&from);
+        port = [self remotePairingPort:&from];
         if (port == 0) {
             // As StikJIT goes on: its default, which a connection then tells
             port = kRemotePairingDefaultPort;
@@ -777,21 +887,18 @@ static BOOL ScriptStays(void) {
 }
 
 - (int)programTunnelDown {
-    BOOL started;
     @synchronized (self) {
-        started = _programStartedTunnel;
         _programHasTunnel = NO;
         _programStartedTunnel = NO;
         _programFailure = nil;
     }
-    if (started)
-        [self stopOwnTunnel];
+    [self stopTunnelIfUnused];
     return 0;
 }
 
 - (BOOL)programTunnelAddress:(NSString **)address port:(uint16_t *)port {
     @synchronized (self) {
-        if (!_programHasTunnel || !LoopbackUp())
+        if (!_programHasTunnel || ![self loopbackUp])
             return NO;
         *address = kDeviceAddress;
         *port = _programPort;
@@ -805,7 +912,7 @@ static BOOL ScriptStays(void) {
             return _programFailure == nil ? @"tunnel: down\n"
                                           : [NSString stringWithFormat:@"tunnel: down\nwhy: %@\n", _programFailure];
         }
-        if (!LoopbackUp())
+        if (![self loopbackUp])
             return @"tunnel: down\nwhy: it went down after it was brought up\n";
         return [NSString stringWithFormat:@"tunnel: up\nstarted: %@\naddress: %@\nremote pairing port: %u\n"
                                           "remote pairing port from: %@\n",
@@ -814,7 +921,7 @@ static BOOL ScriptStays(void) {
     }
 }
 
-// A program's "up" or "down", on the JIT's queue, which the write waits for
+// A program's "up" or "down", on the tunnel queue, which the write waits for
 // (a signal ends the wait, as the write's error)
 - (int)programTunnelAction:(NSString *)action {
     int (^body)(void);
@@ -832,7 +939,7 @@ static BOOL ScriptStays(void) {
     static cond_t tunnel_cond = COND_INITIALIZER;
     __block int result = 1;
     __block BOOL done = NO;
-    dispatch_async(_queue, ^{
+    dispatch_async(_tunnelQueue, ^{
         int outcome = body();
         lock(&tunnel_lock);
         result = outcome;
