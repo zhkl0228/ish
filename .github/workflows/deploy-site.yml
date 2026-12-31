@@ -4,9 +4,11 @@ on:
 
 jobs:
   deploy:
+    if: ${{ !startsWith(github.event.release.tag_name, 'ipa-') }}
     runs-on: ubuntu-latest
+    env:
+      NETLIFY_DEPLOY_HOOK: ${{ secrets.NETLIFY_DEPLOY_HOOK }}
     steps:
-    - name: Trigger Deploy
-      run: curl -d {} $NETLIFY_DEPLOY_HOOK
-      env:
-        NETLIFY_DEPLOY_HOOK: ${{ secrets.NETLIFY_DEPLOY_HOOK }}
+      - name: Trigger Deploy
+        if: env.NETLIFY_DEPLOY_HOOK != ''
+        run: curl -fsS -d '{}' "$NETLIFY_DEPLOY_HOOK"

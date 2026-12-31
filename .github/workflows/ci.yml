@@ -2,6 +2,10 @@ name: CI
 
 on:
   push:
+    # The backup Mac publishes with its own GitHub login. Its release tag
+    # points to the commit we just built and must not queue another Mac.
+    branches: ['**']
+    tags-ignore: ['ipa-*']
   pull_request:
       branches: [master]
   workflow_dispatch:
