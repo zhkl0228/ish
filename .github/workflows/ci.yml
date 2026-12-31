@@ -32,7 +32,7 @@ jobs:
       - name: Build and test
         run: tests/regress/ci.sh "$RUNNER_TEMP/ci"
       - name: Keep the guest's programs
-        # for mac-regress, whatever the tests found: they are compiled before
+        # for the macOS tests, whatever the tests found: they are compiled before
         # each runs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -42,41 +42,11 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  mac-regress:
-    # The CLI on macOS, the app's host as iOS is, and tests/regress run with it
-    # (tests/regress/ci-mac.sh): what only Darwin does, the linux job does not
-    # see. Its guest's programs are the linux job's, compiled in Alpine. On
-    # the mac job's image, xcode-27, which it gets at once: on macos-26 it
-    # waited 15 minutes and GitHub gave up ("not acquired by Runner of type
-    # hosted even after multiple attempts"; macOS arm64 runners short)
+  mac:
+    # One xcode-27 allocation covers both the archive and Darwin regressions.
+    # Wait for the Alpine guest programs before joining the hosted queue.
     needs: linux
     if: ${{ !cancelled() }}
-    runs-on: xcode-27
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v6
-      - name: Install dependencies
-        # lld: the vDSO is linked as a Linux ELF (vdso/arm64, -fuse-ld=lld)
-        run: brew install meson ninja libarchive coreutils lld
-      - uses: actions/download-artifact@v8
-        with:
-          name: guest-programs
-          path: ${{ runner.temp }}/guest-programs
-      - name: Build and test
-        run: tests/regress/ci-mac.sh "$RUNNER_TEMP/ci" "$RUNNER_TEMP/guest-programs"
-      - name: Keep iSH's crash reports
-        # macOS writes one for each iSH that dies of a signal (the trap of a
-        # pthread call's error, util/sync.h): its threads' stacks, iSH's
-        # symbols in them
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: mac-regress-crash-reports
-          path: ~/Library/Logs/DiagnosticReports/ish*
-          retention-days: 7
-          if-no-files-found: warn
-
-  mac:
     # The app as it is built for a phone (archived, unsigned) and its ipa. On
     # master the ipa is published as a release, ipa-<version>-<build>, when
     # its version is not (app/AppARM64.xcconfig's MARKETING_VERSION and
@@ -92,78 +62,96 @@ jobs:
     # macos-26's Xcode 26.6 (the iOS 26.5 SDK), the app stayed the size of a
     # folded phone when the phone unfolded, where a Mac's build with Xcode 27
     # fills the screen
-    runs-on: xcode-27
+    # Only the automatic third attempt can use the private Mac. The Ubuntu
+    # job waits for its result. No self-hosted runner accepts workflow code.
+    runs-on: >-
+      ${{ github.repository == 'zhkl0228/ish' && github.ref == 'refs/heads/master' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          github.triggering_actor == 'github-actions[bot]' && github.run_attempt == 3 &&
+          'ubuntu-24.04' || 'xcode-27' }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     permissions:
       contents: write
+      statuses: read
     steps:
       - uses: actions/checkout@v6
         with:
-            submodules: true
+          submodules: ${{ runner.os == 'macOS' }}
+          persist-credentials: false
+      - name: Wait for backup Mac (${{ (inputs.force == true || contains(join(github.event.commits.*.message, ' '), '[ipa]')) && 'replace' || 'normal' }})
+        if: runner.os == 'Linux'
+        timeout-minutes: 125
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/ci/wait-mac.sh
       - name: Install dependencies
-        run: |
-          brew install llvm lld ninja libarchive meson xcodegen
+        if: runner.os == 'macOS'
+        id: deps
+        run: brew install llvm lld ninja libarchive meson xcodegen coreutils
       - name: Rust
+        if: runner.os == 'macOS'
         # For idevice, which both of the next build (in Rust)
         run: |
           if ! command -v rustup > /dev/null; then
               brew install rustup
-              export PATH="$(brew --prefix rustup)/bin:$PATH"
-              echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"
+              rustup_bin="$(brew --prefix rustup)/bin"
+              export PATH="$rustup_bin:$PATH"
+              echo "$rustup_bin" >> "$GITHUB_PATH"
           fi
           rustup default stable
           rustup target add aarch64-apple-ios
       - name: StikJIT
+        if: runner.os == 'macOS'
         # The JIT helper extension's framework, with its idevice
         # (app/StikJIT/build.sh)
         run: app/StikJIT/build.sh
       - name: idevice
+        if: runner.os == 'macOS'
         # The on-device pairing's library (app/idevice/build.sh)
         run: app/idevice/build.sh
       - name: ipa-install
+        if: runner.os == 'macOS'
         # The root's ipa-install, built into RootfsPatch.bundle (tools/ipa-install/build.sh)
         run: tools/ipa-install/build.sh
       - name: Build
-        run: |
-          # ARCHS, not -arch: xcodebuild refuses -arch with a destination
-          # ("destination implies architecture")
-          xcodebuild -project iSH.xcodeproj -scheme iSH-ARM64 -sdk iphoneos \
-              -destination 'generic/platform=iOS' \
-              -archivePath "$RUNNER_TEMP/iSH-ARM64.xcarchive" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO archive
+        if: runner.os == 'macOS'
+        run: tools/ci/archive.sh
       - name: Package
+        if: runner.os == 'macOS'
         id: package
         run: python3 app/package-ipa.py "$RUNNER_TEMP/iSH-ARM64.xcarchive" "$RUNNER_TEMP/ipa"
       - name: Release
-        if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: runner.os == 'macOS' && github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.package.outputs.version }}
           BUILD: ${{ steps.package.outputs.build }}
           FORCE: ${{ inputs.force == true || contains(join(github.event.commits.*.message, ' '), '[ipa]') }}
+        run: tools/ci/release.sh
+
+      # Keep release independent of the tests. Even a failed app build should
+      # still exercise the CLI on Darwin once the shared dependencies are ready.
+      - uses: actions/download-artifact@v8
+        id: guest
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        with:
+          name: guest-programs
+          path: ${{ runner.temp }}/guest-programs
+      - name: mac-regress
+        id: regress
+        if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
+        timeout-minutes: 90
         run: |
-          set -o pipefail
-          tag="ipa-$VERSION-$BUILD"
-          if gh release view "$tag" > /dev/null 2>&1; then
-              if [ "$FORCE" != true ]; then
-                  echo "$tag is published: a new version (app/AppARM64.xcconfig) or [ipa] in a commit's message publishes one"
-                  exit 0
-              fi
-              gh release delete "$tag" --cleanup-tag --yes
-          fi
-          sha=${GITHUB_SHA::8}
-          printf '%s (%s)\n\nUnsigned: sign it with your own developer account to install it.\n' \
-              "$(git log -1 --format=%s "$GITHUB_SHA")" "$sha" > "$RUNNER_TEMP/notes.md"
-          python3 app/altsource.py "$RUNNER_TEMP/ipa/iSH-ARM64-unsigned.ipa" "$GH_REPO" "$tag" \
-              "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RUNNER_TEMP/ipa/source.json"
-          gh release create "$tag" --target "$GITHUB_SHA" --latest \
-              --title "iSH-ARM64 $VERSION ($BUILD)" --notes-file "$RUNNER_TEMP/notes.md" \
-              "$RUNNER_TEMP/ipa/iSH-ARM64-unsigned.ipa" "$RUNNER_TEMP/ipa/iSH-ARM64-dSYMs.zip" \
-              "$RUNNER_TEMP/ipa/source.json"
-          # the newest five ipa releases kept, the rest removed with their tags
-          gh release list --limit 100 --json tagName,createdAt \
-              --jq '[.[] | select(.tagName | startswith("ipa-"))] | sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
-          while read -r old; do
-              gh release delete "$old" --cleanup-tag --yes
-          done
+          # Use the image's default Xcode for the CLI as before.
+          unset DEVELOPER_DIR
+          tests/regress/ci-mac.sh "$RUNNER_TEMP/ci" "$RUNNER_TEMP/guest-programs"
+      - name: Keep iSH's crash reports
+        if: ${{ failure() && steps.regress.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mac-regress-crash-reports
+          path: ~/Library/Logs/DiagnosticReports/ish*
+          retention-days: 7
+          if-no-files-found: warn

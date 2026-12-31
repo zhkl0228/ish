@@ -15,18 +15,20 @@ permissions:
 
 jobs:
   retry:
-    # aot-images.yml dispatches CI after updating master. Both paths can
-    # hit the same queue, which has taken up to six attempts to clear.
+    # Attempt 2 retries the hosted Mac. Only two confirmed queue misses
+    # in a row can send attempt 3 to the private Mac.
     if: >-
+      github.repository == 'zhkl0228/ish' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
       (github.event.workflow_run.event == 'push' ||
        github.event.workflow_run.event == 'workflow_dispatch') &&
       github.event.workflow_run.conclusion == 'failure' &&
       github.event.workflow_run.head_sha == github.sha &&
-      github.event.workflow_run.run_attempt < 6
+      github.event.workflow_run.run_attempt <= 2
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Retry only if every unsuccessful job missed its macOS runner
+      - name: Retry only if the sole unsuccessful job missed its macOS runner
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
@@ -35,17 +37,17 @@ jobs:
         run: |
           repo="repos/$GITHUB_REPOSITORY"
           run="$repo/actions/runs/$RUN_ID"
-          jobs=$(gh api "$run/attempts/$ATTEMPT/jobs" | jq -r '
-            [.jobs[] | select(.conclusion != "success")] |
-            if all(.[];
-              (.name == "mac" or .name == "mac-regress") and
-              .conclusion == "cancelled" and .runner_name == "" and (.steps | length) == 0
-            ) then .[].id else empty end')
-          if [ -z "$jobs" ]; then
-            echo "No eligible macOS jobs"
-            exit 0
-          fi
-          for job in $jobs; do
+          for ((attempt = 1; attempt <= ATTEMPT; attempt++)); do
+            job=$(gh api "$run/attempts/$attempt/jobs" | jq -r '
+              [.jobs[] | select(.conclusion != "success")] |
+              select(length == 1) | .[] |
+              select(.name == "mac" and .labels == ["xcode-27"] and
+                .conclusion == "cancelled" and
+                .runner_name == "" and (.steps | length) == 0) | .id')
+            if [ -z "$job" ]; then
+              echo "No eligible macOS job in attempt $attempt"
+              exit 0
+            fi
             reason=$(gh api "$repo/check-runs/$job/annotations" |
               jq -r '.[] | select(.annotation_level == "failure") | .message')
             if [ "$reason" != "The job was not acquired by Runner of type hosted even after multiple attempts" ]; then
@@ -57,6 +59,6 @@ jobs:
           head=$(gh api "$repo/commits/master" --jq .sha)
           current=$(gh api "$run" --jq '[.run_attempt, .conclusion] | join(" ")')
           if [ "$head" = "$GITHUB_SHA" ] && [ "$current" = "$ATTEMPT failure" ]; then
-            echo "Retrying unassigned macOS jobs for run $RUN_ID after attempt $ATTEMPT"
+            echo "Retrying unassigned macOS job $job for run $RUN_ID after attempt $ATTEMPT"
             gh api -X POST "$run/rerun-failed-jobs"
           fi
