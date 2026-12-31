@@ -613,7 +613,7 @@ const char *sock_tmp_prefix = "/tmp/ishsock";
 // For a unix address, *unix_socket_id (if not NULL) is set to the id behind
 // the name.
 static int sockaddr_read_bind(addr_t sockaddr_addr, void *sockaddr, uint_t *sockaddr_len, struct fd *bind_fd,
-                              uint32_t *unix_socket_id) {
+                              uint32_t *unix_socket_id, bool allow_disconnect) {
     // Make sure we can read things without overflowing buffers
     if (*sockaddr_len < 2)
         return _EINVAL;
@@ -624,6 +624,11 @@ static int sockaddr_read_bind(addr_t sockaddr_addr, void *sockaddr, uint_t *sock
         return _EFAULT;
     struct sockaddr *real_addr = sockaddr;
     struct sockaddr_ *fake_addr = sockaddr;
+    // Only UDP connect uses AF_UNSPEC to drop the current peer.
+    if (allow_disconnect && fake_addr->family == AF_UNSPEC_) {
+        real_addr->sa_family = AF_UNSPEC;
+        return 0;
+    }
     real_addr->sa_family = sock_family_to_real(fake_addr->family);
 
     switch (real_addr->sa_family) {
@@ -697,7 +702,7 @@ static int sockaddr_read_bind(addr_t sockaddr_addr, void *sockaddr, uint_t *sock
 
 static int sockaddr_read(addr_t sockaddr_addr, void *sockaddr, uint_t *sockaddr_len) {
     struct inode_data *inode = NULL;
-    int err = sockaddr_read_bind(sockaddr_addr, sockaddr, sockaddr_len, NULL, NULL);
+    int err = sockaddr_read_bind(sockaddr_addr, sockaddr, sockaddr_len, NULL, NULL, false);
     inode_release_if_exist(inode);
     return err;
 }
@@ -758,7 +763,7 @@ int_t sys_bind(fd_t sock_fd, addr_t sockaddr_addr, uint_t sockaddr_len) {
     struct sockaddr_max_ sockaddr;
     struct inode_data *inode = NULL;
     uint32_t unix_socket_id = 0;
-    int err = sockaddr_read_bind(sockaddr_addr, &sockaddr, &sockaddr_len, sock, &unix_socket_id);
+    int err = sockaddr_read_bind(sockaddr_addr, &sockaddr, &sockaddr_len, sock, &unix_socket_id, false);
     if (err < 0)
         return err;
 
@@ -804,10 +809,22 @@ int_t sys_connect(fd_t sock_fd, addr_t sockaddr_addr, uint_t sockaddr_len) {
         return sock_fd_error(sock_fd);
     struct sockaddr_max_ sockaddr;
     uint32_t unix_socket_id = 0;
-    int err = sockaddr_read_bind(sockaddr_addr, &sockaddr, &sockaddr_len, NULL, &unix_socket_id);
+    bool udp = (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) &&
+               sock->socket.type == SOCK_DGRAM_ &&
+               (sock->socket.protocol == 0 || sock->socket.protocol == IPPROTO_UDP);
+    int err = sockaddr_read_bind(sockaddr_addr, &sockaddr, &sockaddr_len, NULL, &unix_socket_id, udp);
     if (err < 0)
         return err;
 
+#ifdef __APPLE__
+    // Darwin's connect(AF_UNSPEC) can drop the peer yet return an error.
+    // Linux also succeeds if there was no peer to begin with.
+    if (((struct sockaddr *) &sockaddr)->sa_family == AF_UNSPEC) {
+        if (disconnectx(sock->real_fd, SAE_ASSOCID_ANY, SAE_CONNID_ANY) < 0 && errno != ENOTCONN)
+            return errno_map();
+        return 0;
+    }
+#endif
     err = connect(sock->real_fd, (void *) &sockaddr, sockaddr_len);
     if (netcap_on()) {
         int saved_errno = errno;
@@ -1546,6 +1563,18 @@ static void sock_opt_unknown(const char *call, struct fd *sock, dword_t level, d
            value_len, hex);
 }
 
+#ifdef __APPLE__
+// OpenJDK saves and restores IP_DONTFRAGMENT when repairing the local
+// binding after a UDP disconnect. Linux expresses it as a PMTU mode.
+static int darwin_dontfrag(int level, int option) {
+    if (level == IPPROTO_IP && option == IP_MTU_DISCOVER_)
+        return IP_DONTFRAG;
+    if (level == IPPROTO_IPV6 && option == IPV6_MTU_DISCOVER_)
+        return HOST_IPV6_DONTFRAG;
+    return 0;
+}
+#endif
+
 int_t sys_setsockopt(fd_t sock_fd, dword_t level, dword_t option, addr_t value_addr, dword_t value_len) {
     STRACE("setsockopt(%d, %d, %d, 0x%x, %d)", sock_fd, level, option, value_addr, value_len);
     struct fd *packet = f_get(sock_fd);
@@ -1587,10 +1616,7 @@ int_t sys_setsockopt(fd_t sock_fd, dword_t level, dword_t option, addr_t value_a
     // ICMP6_FILTER can only be set on real SOCK_RAW
     if (level == IPPROTO_ICMPV6 && option == ICMP6_FILTER_)
         return 0;
-    // IP_MTU_DISCOVER has no equivalent on Darwin
-    if (level == IPPROTO_IP && option == IP_MTU_DISCOVER_)
-        return 0;
-    // Nor do IP_RECVERR / IPV6_RECVERR (the extended error queue). libuv sets
+    // Darwin has no IP_RECVERR / IPV6_RECVERR (the extended error queue). libuv sets
     // them on every UDP socket and gives up on the socket when they fail, so
     // bind 9.20's dig, host and nslookup could not send a query. Accepted,
     // the error queue stays empty (recv with MSG_ERRQUEUE says EAGAIN), and
@@ -1630,8 +1656,21 @@ int_t sys_setsockopt(fd_t sock_fd, dword_t level, dword_t option, addr_t value_a
         TRACE("SOCKOPT SO_BINDTODEVICE ignored (no iface model)\n");
         return 0;
     }
-    // TCP_CONGESTION also has no equivalent on Darwin
 #if defined(__APPLE__)
+    int df = darwin_dontfrag(level, option);
+    if (df) {
+        int mode;
+        if (value_len < sizeof(mode))
+            return _EINVAL;
+        memcpy(&mode, value, sizeof(mode));
+        // Preserve the existing treatment of other IPv4 discovery modes.
+        if (mode != IP_PMTUDISC_DONT_ && mode != IP_PMTUDISC_DO_)
+            return level == IPPROTO_IP ? 0 : _ENOPROTOOPT;
+        int on = mode == IP_PMTUDISC_DO_;
+        if (sockrestart_setsockopt(sock, level, df, &on, sizeof(on)) < 0)
+            return errno_map();
+        return 0;
+    }
     if (level == IPPROTO_TCP && option == TCP_CONGESTION_) {
         if (strncmp(value, DEFAULT_TCP_CONGESTION, sizeof(value)) == 0)
             return 0;
@@ -1766,6 +1805,15 @@ int_t sys_getsockopt(fd_t sock_fd, dword_t level, dword_t option, addr_t value_a
         value_len = strlen(DEFAULT_TCP_CONGESTION);
         memcpy(value, DEFAULT_TCP_CONGESTION, value_len);
 #if defined(__APPLE__)
+    } else if (darwin_dontfrag(level, option)) {
+        int on;
+        socklen_t len = sizeof(on);
+        if (getsockopt(sock->real_fd, level, darwin_dontfrag(level, option), &on, &len) < 0)
+            return errno_map();
+        int mode = on ? IP_PMTUDISC_DO_ : IP_PMTUDISC_DONT_;
+        if (value_len > sizeof(mode))
+            value_len = sizeof(mode);
+        memcpy(value, &mode, value_len);
     } else if (level == IPPROTO_TCP && option == TCP_INFO_) {
         // This one's fun. On Linux, the struct is not ABI dependent, so no
         // special handling is needed. On Darwin, the struct is completely

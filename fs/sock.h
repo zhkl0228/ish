@@ -98,6 +98,7 @@ struct scm {
 #define PF_INET_ 2
 #define PF_INET6_ 10
 #define PF_PACKET_ 17
+#define AF_UNSPEC_ 0
 #define AF_LOCAL_ PF_LOCAL_
 #define AF_INET_ PF_INET_
 #define AF_INET6_ PF_INET6_
@@ -241,7 +242,12 @@ static inline int sock_flags_from_real(int real) {
 #define IP_RECVERR_ 11
 #define IP_RECVTTL_ 12
 #define IP_RECVTOS_ 13
+#define IP_MULTICAST_IF_ 32
+#define IP_MULTICAST_TTL_ 33
+#define IP_MULTICAST_LOOP_ 34
 #define IP_MULTICAST_ALL_ 49
+#define IP_PMTUDISC_DONT_ 0
+#define IP_PMTUDISC_DO_ 2
 #define TCP_NODELAY_ 1
 #define TCP_CORK_ 3
 #define TCP_KEEPIDLE_ 4
@@ -252,7 +258,10 @@ static inline int sock_flags_from_real(int real) {
 #define TCP_CONGESTION_ 13
 #define TCP_USER_TIMEOUT_ 18
 #define IPV6_UNICAST_HOPS_ 16
+#define IPV6_MULTICAST_IF_ 17
 #define IPV6_MULTICAST_HOPS_ 18
+#define IPV6_MULTICAST_LOOP_ 19
+#define IPV6_MTU_DISCOVER_ 23
 #define IPV6_RECVERR_ 25
 #define IPV6_V6ONLY_ 26
 #define IPV6_MULTICAST_ALL_ 29
@@ -268,6 +277,7 @@ static inline int sock_flags_from_real(int real) {
 // XNU's netinet6/in6.h defines them only with __APPLE_USE_RFC_3542 (and
 // RFC 2292's otherwise, which mean other things); its kernel takes both.
 #if defined(__APPLE__)
+#define HOST_IPV6_DONTFRAG 62
 #define HOST_IPV6_RECVPKTINFO 61
 #define HOST_IPV6_RECVHOPLIMIT 37
 #define HOST_IPV6_RECVTCLASS 35
@@ -334,6 +344,12 @@ static inline int sock_opt_to_real(int fake, int level) {
         case IPPROTO_IP: switch (fake) {
             case IP_TOS_: return IP_TOS;
             case IP_TTL_: return IP_TTL;
+            case IP_MULTICAST_IF_: return IP_MULTICAST_IF;
+            case IP_MULTICAST_TTL_: return IP_MULTICAST_TTL;
+            case IP_MULTICAST_LOOP_: return IP_MULTICAST_LOOP;
+#ifdef __linux__
+            case IP_MTU_DISCOVER_: return IP_MTU_DISCOVER;
+#endif
             case IP_HDRINCL_: return IP_HDRINCL;
             case IP_RETOPTS_: return IP_RETOPTS;
             case IP_RECVTTL_: return IP_RECVTTL;
@@ -342,6 +358,11 @@ static inline int sock_opt_to_real(int fake, int level) {
         } break;
         case IPPROTO_IPV6: switch (fake) {
             case IPV6_UNICAST_HOPS_: return IPV6_UNICAST_HOPS;
+            case IPV6_MULTICAST_IF_: return IPV6_MULTICAST_IF;
+            case IPV6_MULTICAST_LOOP_: return IPV6_MULTICAST_LOOP;
+#ifdef __linux__
+            case IPV6_MTU_DISCOVER_: return IPV6_MTU_DISCOVER;
+#endif
             case IPV6_MULTICAST_HOPS_: return IPV6_MULTICAST_HOPS; // Java sets 1 on every UDP socket
             case IPV6_TCLASS_: return IPV6_TCLASS;
             case IPV6_V6ONLY_: return IPV6_V6ONLY;
