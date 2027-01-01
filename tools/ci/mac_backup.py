@@ -9,7 +9,6 @@ import subprocess
 import traceback
 
 REPO = 'zhkl0228/ish'
-QUEUE_MISS = 'The job was not acquired by Runner of type hosted even after multiple attempts'
 WORK = Path(__file__).resolve().parent
 
 
@@ -18,31 +17,17 @@ def api(path, *args):
         ['gh', 'api', f'repos/{REPO}/{path}', *args], timeout=45))
 
 
-def missed(run_id, attempt):
-    jobs = api(f'actions/runs/{run_id}/attempts/{attempt}/jobs')['jobs']
-    failed = [job for job in jobs if job['conclusion'] != 'success']
-    if len(failed) != 1:
-        return False
-    job = failed[0]
-    if (job['name'] != 'mac' or job['labels'] != ['xcode-27'] or
-            job['conclusion'] != 'cancelled' or job['runner_name'] or job['steps']):
-        return False
-    annotations = api(f"check-runs/{job['id']}/annotations")
-    return [a['message'] for a in annotations if a['annotation_level'] == 'failure'] == [QUEUE_MISS]
-
-
 def trusted(run):
     return (run['path'] == '.github/workflows/ci.yml' and
             run['event'] in ('push', 'workflow_dispatch') and
             run['head_repository']['full_name'] == REPO and run['head_branch'] == 'master' and
-            run['status'] == 'in_progress' and run['run_attempt'] == 3 and
-            run['triggering_actor']['login'] == 'github-actions[bot]')
+            run['status'] == 'in_progress')
 
 
 def request(run):
     if not trusted(run):
         return None
-    jobs = api(f"actions/runs/{run['id']}/attempts/3/jobs")['jobs']
+    jobs = api(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs")['jobs']
     for job in jobs:
         if job['name'] == 'mac' and job['status'] == 'in_progress' and job['labels'] == ['ubuntu-24.04']:
             for step in job['steps']:
@@ -54,15 +39,16 @@ def request(run):
 
 def require_current(run, force):
     current = api(f"actions/runs/{run['id']}")
-    if (current['head_sha'] != run['head_sha'] or request(current) != force or
+    if (current['run_attempt'] != run['run_attempt'] or
+            current['head_sha'] != run['head_sha'] or request(current) != force or
             api('commits/master')['sha'] != run['head_sha']):
         raise RuntimeError(f"CI run {run['id']} is no longer waiting for this build on master")
 
 
 def report(run, state, description):
     api(f"statuses/{run['head_sha']}", '-f', f'state={state}',
-        '-f', f"context=ish/mac/{run['id']}/3", '-f', f'description={description}',
-        '-f', f"target_url={run['html_url']}/attempts/3")
+        '-f', f"context=ish/mac/{run['id']}/{run['run_attempt']}", '-f', f'description={description}',
+        '-f', f"target_url={run['html_url']}/attempts/{run['run_attempt']}")
 
 
 def build(run, force, work, log):
@@ -109,8 +95,8 @@ def poll():
         force = request(run)
         if force is None:
             continue
-        log_path = WORK / f"run-{run['id']}.log"
-        if log_path.exists() or not all(missed(run['id'], i) for i in (1, 2)):
+        log_path = WORK / f"run-{run['id']}-{run['run_attempt']}.log"
+        if log_path.exists():
             continue
         if api('commits/master')['sha'] != run['head_sha']:
             continue
